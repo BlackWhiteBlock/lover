@@ -77,6 +77,9 @@ import com.lover.app.core.media.PickGalleryImage
 import com.lover.app.core.media.listMediaImageRequest
 import com.lover.app.core.media.signedMediaImageRequest
 import com.lover.app.core.model.*
+import com.lover.app.feature.outing.OutingHomeBanner
+import com.lover.app.feature.outing.OutingMemoryScreen
+import com.lover.app.feature.outing.OutingScreen
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
@@ -155,6 +158,8 @@ fun MainScreen(
     var letterOpenAnimated by remember { mutableStateOf(false) }
     var anniversaryEdit by remember { mutableStateOf<Anniversary?>(null) }
     var showUnreadMedia by remember { mutableStateOf(false) }
+    var showOuting by remember { mutableStateOf(false) }
+    var outingMemory by remember { mutableStateOf<PendingOutingMemory?>(null) }
     var togetherDraft by rememberSaveable {
         mutableStateOf(java.time.LocalDate.now().minusYears(1).toString())
     }
@@ -166,7 +171,8 @@ fun MainScreen(
     val anniversaryEditOpen = anniversaryEdit != null
     val letterDetailOpen = letterDetail != null
     val overlayOpen =
-        composing || mediaDetailOpen || mediaEditOpen || anniversaryEditOpen || showUnreadMedia || letterDetailOpen
+        composing || mediaDetailOpen || mediaEditOpen || anniversaryEditOpen ||
+            showUnreadMedia || letterDetailOpen || showOuting || outingMemory != null
     val incomingBind = remember(state.pendingIncomingBinds, state.couple?.pendingIncomingBinds, state.linked) {
         if (state.linked) {
             null
@@ -211,6 +217,24 @@ fun MainScreen(
                             shape = RoundedCornerShape(22.dp),
                             elevation = FloatingActionButtonDefaults.elevation(4.dp, 6.dp),
                         ) { Icon(Icons.Rounded.Add, "新增", tint = Color.White) }
+                    } else if (tab == MainTab.HOME && state.linked) {
+                        val waitingForMe = state.currentOuting?.role == "recipient"
+                        Box {
+                            FloatingActionButton(
+                                onClick = { showOuting = true },
+                                containerColor = mood.soft,
+                                shape = CircleShape,
+                                elevation = FloatingActionButtonDefaults.elevation(4.dp, 6.dp),
+                            ) { Icon(Icons.Rounded.Place, "去哪儿玩", tint = Color.White) }
+                            if (waitingForMe) {
+                                Box(
+                                    Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(8.dp)
+                                        .background(Color(0xFFE53935), CircleShape),
+                                )
+                            }
+                        }
                     }
                 }
             },
@@ -246,8 +270,11 @@ fun MainScreen(
                             },
                             onViewAllTimeline = { viewModel.selectTab(MainTab.TIMELINE) },
                             onGoSetTogetherDate = { viewModel.selectTab(MainTab.PROFILE) },
+                            onOpenOuting = { showOuting = true },
                         )
                         MainTab.TIMELINE -> TimelinePage(
+                            pendingOutings = state.pendingOutingMemories,
+                            onOpenOuting = { outingMemory = it },
                             media = state.media,
                             pendingUploads = pendingUploads,
                             unreadCount = mediaUnreadCount,
@@ -476,6 +503,35 @@ fun MainScreen(
             }
         }
 
+        if (showOuting) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(mood.background),
+            ) {
+                OutingScreen(onClose = { showOuting = false })
+            }
+        }
+
+        val memory = outingMemory
+        if (memory != null) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(mood.background),
+            ) {
+                OutingMemoryScreen(
+                    inviteId = memory.id,
+                    mediaId = memory.mediaItemId,
+                    placeName = memory.placeName,
+                    area = memory.area,
+                    initialDate = memory.mediaDate,
+                    initialCaption = memory.caption.ifBlank { memory.placeName },
+                    onClose = { outingMemory = null },
+                )
+            }
+        }
+
         if (showUnreadMedia) {
             UnreadMediaSheet(
                 loadPage = viewModel::loadUnreadMediaPage,
@@ -691,6 +747,7 @@ private fun HomePage(
     onMedia: (MediaItem) -> Unit,
     onViewAllTimeline: () -> Unit,
     onGoSetTogetherDate: () -> Unit,
+    onOpenOuting: () -> Unit,
 ) {
     val mood = LocalMood.current
     val days = state.lovingDays
@@ -707,6 +764,16 @@ private fun HomePage(
             HomeTopBar(
                 modifier = Modifier.padding(horizontal = 22.dp, vertical = 16.dp),
             )
+        }
+        val incoming = state.currentOuting?.takeIf { it.role == "recipient" && it.status == "pending" }
+        if (incoming != null) {
+            item {
+                OutingHomeBanner(
+                    placeName = incoming.place.name,
+                    onClick = onOpenOuting,
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                )
+            }
         }
         item {
             Card(
@@ -854,6 +921,8 @@ private fun HomePage(
 
 @Composable
 private fun TimelinePage(
+    pendingOutings: List<PendingOutingMemory>,
+    onOpenOuting: (PendingOutingMemory) -> Unit,
     media: List<MediaItem>,
     pendingUploads: List<PendingMediaUpload>,
     unreadCount: Int,
@@ -885,7 +954,7 @@ private fun TimelinePage(
                 onYearSelected = onYearSelected,
             )
         }
-        if (media.isEmpty() && pendingUploads.isEmpty()) {
+        if (media.isEmpty() && pendingUploads.isEmpty() && pendingOutings.isEmpty()) {
             EmptyHint(
                 if (selectedYear != null) "这一年还没有时光记录"
                 else if (mood.solo) "选择照片或视频，记录这一刻"
@@ -894,6 +963,8 @@ private fun TimelinePage(
             )
         } else {
             TimelineGalleryContent(
+                pendingOutings = pendingOutings,
+                onOpenOuting = onOpenOuting,
                 media = media,
                 pendingUploads = pendingUploads,
                 onMedia = onMedia,

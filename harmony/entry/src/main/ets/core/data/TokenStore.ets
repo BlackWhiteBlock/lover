@@ -5,7 +5,7 @@
  */
 import { common } from '@kit.AbilityKit'
 import { preferences } from '@kit.ArkData'
-import { AppState, User, CoupleSpace, MediaItem, Anniversary, Letter, DailyQuote, IncomingBindRequest, OutgoingBindRequest, MediaAssetPart, JsonMap } from '../model/Models'
+import { AppState, User, CoupleSpace, MediaItem, Anniversary, Letter, DailyQuote, IncomingBindRequest, OutgoingBindRequest, MediaAssetPart, JsonMap, OutingInvite, PendingOutingMemory } from '../model/Models'
 
 const PREF_NAME = 'lover_session'
 const STATE_KEY = 'app_state_v2'
@@ -121,6 +121,8 @@ export class TokenStore {
     result.needsTogetherDate = state.needsTogetherDate
     result.dailyQuote = dailyQuoteJson
     result.media = mediaJson
+    result.currentOuting = state.currentOuting ? JSON.parse(JSON.stringify(state.currentOuting)) as JsonMap : null
+    result.pendingOutingMemories = state.pendingOutingMemories.map((item) => JSON.parse(JSON.stringify(item)) as JsonMap)
     result.anniversaries = annivJson
     result.letters = lettersJson
     result.coupleThemeRevealShownLinkId = state.coupleThemeRevealShownLinkId
@@ -155,6 +157,11 @@ export class TokenStore {
     }
     const mediaArr = (raw.media as JsonMap[]) ?? []
     s.media = mediaArr.map((m: JsonMap) => MediaItem.fromJson(m))
+    if (raw.currentOuting) {
+      s.currentOuting = OutingInvite.fromJson(raw.currentOuting as JsonMap)
+    }
+    const pendingOutings = (raw.pendingOutingMemories as JsonMap[]) ?? []
+    s.pendingOutingMemories = pendingOutings.map((item: JsonMap) => PendingOutingMemory.fromJson(item))
     const annivArr = (raw.anniversaries as JsonMap[]) ?? []
     s.anniversaries = annivArr.map((a: JsonMap) => Anniversary.fromJson(a))
     const lettersArr = (raw.letters as JsonMap[]) ?? []

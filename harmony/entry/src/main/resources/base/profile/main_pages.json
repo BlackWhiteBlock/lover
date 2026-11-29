@@ -12,6 +12,7 @@
     "pages/LetterComposePage",
     "pages/MediaComposePage",
     "pages/SpaceEditPage",
-    "pages/AvatarEditPage"
+    "pages/AvatarEditPage",
+    "pages/OutingPage"
   ]
 }

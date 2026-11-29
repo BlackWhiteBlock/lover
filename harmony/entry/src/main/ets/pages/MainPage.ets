@@ -12,6 +12,7 @@ import { LoverNoticeBar } from '../core/design/LoverNotice'
 import {
   MediaItem, Anniversary, Letter, AnniversaryType, LetterType, MediaType,
   CoupleMember, IncomingBindRequest, OutgoingBindRequest, UnbindingRequest,
+  PendingOutingMemory,
 } from '../core/model/Models'
 import { DateUtils } from '../core/util/DateUtils'
 import { SoftTextField } from '../core/design/SoftInputs'
@@ -20,6 +21,7 @@ import {
   HomeTopBar, LovingJourneyCard, DailyQuoteCard, RecentGlimpseSection,
 } from './HomeSections'
 import { TimelineGalleryContent } from './TimelineGallery'
+import { OutingPageParams } from './OutingPage'
 import {
   EmptyCoupleCard, IncomingBindCard, BoundCoupleCard, ProfileSettingRow, bindInviterLabel,
 } from './ProfileSections'
@@ -152,6 +154,14 @@ struct MainPage {
     return items
   }
 
+  incomingOuting(): boolean {
+    const outing = this.vm.data.currentOuting
+    if (outing === null) {
+      return false
+    }
+    return outing.role === 'recipient' && outing.status === 'pending'
+  }
+
   showFab(): boolean {
     return this.currentIndex === (MainTab.TIMELINE as number) ||
       this.currentIndex === (MainTab.ANNIVERSARY as number) ||
@@ -254,6 +264,33 @@ struct MainPage {
       .width('100%')
       .height('100%')
       .backgroundColor(this.mood.background)
+
+      if (this.currentIndex === (MainTab.HOME as number) && this.vm.data.linked) {
+        Stack({ alignContent: Alignment.TopEnd }) {
+          Button() {
+            Text('去')
+              .fontSize(16)
+              .fontColor(Color.White)
+          }
+          .width(56)
+          .height(56)
+          .borderRadius(28)
+          .backgroundColor(this.mood.soft)
+          .onClick(() => AppNav.push('pages/OutingPage'))
+          if (this.incomingOuting()) {
+            Row()
+              .width(8)
+              .height(8)
+              .borderRadius(4)
+              .backgroundColor('#E53935')
+              .margin({ top: 4, right: 4 })
+          }
+        }
+        .width(56)
+        .height(56)
+        .align(Alignment.BottomEnd)
+        .margin({ right: 18, bottom: 96 })
+      }
 
       // Notices
       Column({ space: 8 }) {
@@ -375,6 +412,7 @@ struct HomeTabContent {
   onGoTimeline: () => void = () => {}
   onGoProfile: () => void = () => {}
   @State mediaPreview: MediaItem[] = []
+  @State incomingPlace: string = ''
   private vm: AppViewModel = AppViewModel.getInstance()
 
   aboutToAppear(): void { this.reload() }
@@ -382,12 +420,28 @@ struct HomeTabContent {
 
   reload(): void {
     this.mediaPreview = this.vm.data.media.slice(0, 8)
+    const invite = this.vm.data.currentOuting
+    if (invite && invite.role === 'recipient' && invite.status === 'pending') {
+      this.incomingPlace = invite.place.name
+    } else {
+      this.incomingPlace = ''
+    }
   }
 
   build() {
     Scroll() {
       Column({ space: 18 }) {
         HomeTopBar({ mood: this.mood, fontEpoch: this.fontEpoch })
+        if (this.incomingPlace.length > 0) {
+          Text(`你的另一半随机了一个地方，我们一起去 ${this.incomingPlace} 玩呀`)
+            .width('100%')
+            .fontSize(FontSizes.titleLarge)
+            .fontColor(this.mood.accent)
+            .padding({ left: 20, right: 20, top: 16, bottom: 16 })
+            .borderRadius(28)
+            .backgroundColor(this.mood.blush)
+            .onClick(() => AppNav.push('pages/OutingPage'))
+        }
         LovingJourneyCard({
           mood: this.mood,
           linked: this.vm.data.linked,
@@ -427,6 +481,7 @@ struct TimelineTabContent {
   @State selectedYear: number | null = null
   @State hasMore: boolean = false
   @State showUnreadSheet: boolean = false
+  @State pendingOutings: PendingOutingMemory[] = []
   private vm: AppViewModel = AppViewModel.getInstance()
 
   aboutToAppear(): void { this.reload() }
@@ -439,6 +494,7 @@ struct TimelineTabContent {
     this.years = [...this.vm.mediaYears]
     this.selectedYear = this.vm.mediaYearFilter
     this.hasMore = this.vm.mediaHasMore
+    this.pendingOutings = [...this.vm.data.pendingOutingMemories]
   }
 
   emptyHint(): string {
@@ -498,7 +554,7 @@ struct TimelineTabContent {
         })
       }
 
-      if (this.mediaItems.length === 0 && this.pendingUploads.length === 0) {
+      if (this.mediaItems.length === 0 && this.pendingUploads.length === 0 && this.pendingOutings.length === 0) {
         Column({ space: 12 }) {
           Image($r('app.media.ic_nav_photo_library'))
             .width(58)
@@ -521,8 +577,20 @@ struct TimelineTabContent {
           mood: this.mood,
           media: this.mediaItems,
           pendingUploads: this.pendingUploads,
+          pendingOutings: this.pendingOutings,
           hasMore: this.hasMore,
           onLoadMore: () => this.vm.loadMoreMedia(),
+          onOpenOuting: (item: PendingOutingMemory) => {
+            const params = new OutingPageParams()
+            params.mode = 'memory'
+            params.inviteId = item.id
+            params.mediaId = item.mediaItemId
+            params.placeName = item.placeName
+            params.area = item.area
+            params.mediaDate = item.mediaDate
+            params.caption = item.caption.length > 0 ? item.caption : item.placeName
+            AppNav.push('pages/OutingPage', params)
+          },
         })
       }
     }

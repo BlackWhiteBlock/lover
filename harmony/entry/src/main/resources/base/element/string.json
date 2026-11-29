@@ -7,6 +7,10 @@
     {
       "name": "entry_label",
       "value": "Lover"
+    },
+    {
+      "name": "location_reason",
+      "value": "只用来帮你选中城市"
     }
   ]
 }

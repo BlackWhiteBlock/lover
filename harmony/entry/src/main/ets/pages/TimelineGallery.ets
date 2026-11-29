@@ -5,7 +5,7 @@
 import { Fonts } from '../core/design/Fonts'
 import { Colors, FontSizes, Radii } from '../core/design/Theme'
 import type { MoodPalette } from '../core/design/Theme'
-import { MediaAssetPart, MediaItem, MediaType } from '../core/model/Models'
+import { MediaAssetPart, MediaItem, MediaType, PendingOutingMemory } from '../core/model/Models'
 import { AppNav } from '../core/nav/AppNav'
 import { PendingMediaUpload } from '../core/data/AppViewModel'
 
@@ -125,8 +125,10 @@ export struct TimelineGalleryContent {
   @Prop mood: MoodPalette
   @Prop @Watch('onMediaChange') media: MediaItem[] = []
   @Prop pendingUploads: PendingMediaUpload[] = []
+  @Prop pendingOutings: PendingOutingMemory[] = []
   @Prop hasMore: boolean = false
   onLoadMore: () => void = () => {}
+  onOpenOuting: (item: PendingOutingMemory) => void = (_item: PendingOutingMemory) => {}
 
   @State private featured: MediaItem | null = null
   @State private leftPlans: TimelineCardPlan[] = []
@@ -165,6 +167,26 @@ export struct TimelineGalleryContent {
   build() {
     Scroll() {
       Column({ space: 20 }) {
+        if (this.pendingOutings.length > 0) {
+          ForEach(this.pendingOutings, (outing: PendingOutingMemory) => {
+            Column({ space: 6 }) {
+              Text('待完成 · 邀约')
+                .fontSize(FontSizes.labelSmall)
+                .fontColor(this.mood.soft)
+              Text(outing.placeName)
+                .fontSize(FontSizes.headlineMedium)
+                .fontColor(this.mood.accent)
+              Text(`${outing.mediaDate}${outing.area.length > 0 ? ' · ' + outing.area : ''}`)
+                .fontSize(FontSizes.bodyMedium)
+                .fontColor(this.mood.stone)
+            }
+            .width('100%')
+            .padding({ left: 22, right: 22, top: 20, bottom: 20 })
+            .borderRadius(34)
+            .backgroundColor(this.mood.blush)
+            .onClick(() => this.onOpenOuting(outing))
+          }, (outing: PendingOutingMemory) => outing.id)
+        }
         if (this.pendingUploads.length > 0) {
           // Android LazyRow of UploadingMediaCard — width ~148, aspect 0.8
           Scroll() {

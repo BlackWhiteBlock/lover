@@ -194,6 +194,8 @@ data class AppState(
     val needsTogetherDate: Boolean = false,
     val dailyQuote: DailyQuote? = null,
     val media: List<MediaItem> = emptyList(),
+    val currentOuting: OutingInvite? = null,
+    val pendingOutingMemories: List<PendingOutingMemory> = emptyList(),
     val anniversaries: List<Anniversary> = emptyList(),
     val letters: List<Letter> = emptyList(),
     val loading: Boolean = false,
@@ -435,3 +437,51 @@ data class MarkActivityReadResponse(
     val ok: Boolean = true,
     val marked: Int = 0,
 )
+
+@Serializable
+data class OutingPlace(
+    val id: String,
+    val city: String = "南京",
+    val name: String,
+    val blurb: String = "",
+    val area: String = "",
+)
+
+@Serializable
+data class OutingPlacesResponse(
+    val city: String = "南京",
+    val places: List<OutingPlace> = emptyList(),
+)
+
+@Serializable
+data class OutingInvite(
+    val id: String,
+    val status: String = "pending",
+    /** initiator 或 recipient */
+    val role: String = "",
+    val mediaItemId: String? = null,
+    val createdAt: String = "",
+    val place: OutingPlace,
+)
+
+@Serializable
+data class CurrentOutingResponse(val invite: OutingInvite? = null)
+
+@Serializable
+data class CreateOutingRequest(val placeId: String)
+
+@Serializable
+data class PendingOutingMemory(
+    val id: String,
+    val mediaItemId: String,
+    val placeName: String,
+    val blurb: String = "",
+    val area: String = "",
+    val city: String = "南京",
+    val mediaDate: String = "",
+    val caption: String = "",
+    val assetCount: Int = 0,
+)
+
+@Serializable
+data class PendingOutingList(val items: List<PendingOutingMemory> = emptyList())

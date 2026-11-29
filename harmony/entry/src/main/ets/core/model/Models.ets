@@ -686,6 +686,92 @@ export class PartnerActivityEvent {
   }
 }
 
+export class OutingPlace {
+  id: string = ''
+  city: string = '南京'
+  name: string = ''
+  blurb: string = ''
+  area: string = ''
+
+  static fromJson(json: JsonMap): OutingPlace {
+    const obj = json as JsonObject
+    const place = new OutingPlace()
+    place.id = (obj.id as string) ?? ''
+    place.city = (obj.city as string) ?? '南京'
+    place.name = (obj.name as string) ?? ''
+    place.blurb = (obj.blurb as string) ?? ''
+    place.area = (obj.area as string) ?? ''
+    return place
+  }
+}
+
+export class OutingInvite {
+  id: string = ''
+  status: string = 'pending'
+  role: string = ''
+  mediaItemId: string | null = null
+  createdAt: string = ''
+  place: OutingPlace = new OutingPlace()
+
+  static fromJson(json: JsonMap): OutingInvite {
+    const obj = json as JsonObject
+    const invite = new OutingInvite()
+    invite.id = (obj.id as string) ?? ''
+    invite.status = (obj.status as string) ?? 'pending'
+    invite.role = (obj.role as string) ?? ''
+    invite.mediaItemId = (obj.mediaItemId as string | null) ?? null
+    invite.createdAt = (obj.createdAt as string) ?? ''
+    if (obj.place) {
+      invite.place = OutingPlace.fromJson(obj.place as JsonMap)
+    }
+    return invite
+  }
+}
+
+export class PendingOutingMemory {
+  id: string = ''
+  mediaItemId: string = ''
+  placeName: string = ''
+  blurb: string = ''
+  area: string = ''
+  city: string = '南京'
+  mediaDate: string = ''
+  caption: string = ''
+  assetCount: number = 0
+
+  static fromJson(json: JsonMap): PendingOutingMemory {
+    const obj = json as JsonObject
+    const item = new PendingOutingMemory()
+    item.id = (obj.id as string) ?? ''
+    item.mediaItemId = (obj.mediaItemId as string) ?? ''
+    item.placeName = (obj.placeName as string) ?? ''
+    item.blurb = (obj.blurb as string) ?? ''
+    item.area = (obj.area as string) ?? ''
+    item.city = (obj.city as string) ?? '南京'
+    item.mediaDate = (obj.mediaDate as string) ?? ''
+    item.caption = (obj.caption as string) ?? ''
+    item.assetCount = (obj.assetCount as number) ?? 0
+    return item
+  }
+}
+
+export interface OutingPlacesResponse {
+  city: string
+  places: JsonMap[]
+}
+
+export interface CurrentOutingResponse {
+  invite: JsonMap | null
+}
+
+export interface PendingOutingList {
+  items: JsonMap[]
+}
+
+export interface CreateOutingRequest {
+  placeId: string
+}
+
 // ─── App State ──────────────────────────────────────────
 
 @Observed
@@ -706,6 +792,8 @@ export class AppState {
   needsTogetherDate: boolean = false
   dailyQuote: DailyQuote | null = null
   media: MediaItem[] = []
+  currentOuting: OutingInvite | null = null
+  pendingOutingMemories: PendingOutingMemory[] = []
   anniversaries: Anniversary[] = []
   letters: Letter[] = []
   loading: boolean = false
@@ -731,6 +819,8 @@ export class AppState {
     s.needsTogetherDate = this.needsTogetherDate
     s.dailyQuote = this.dailyQuote
     s.media = [...this.media]
+    s.currentOuting = this.currentOuting
+    s.pendingOutingMemories = [...this.pendingOutingMemories]
     s.anniversaries = [...this.anniversaries]
     s.letters = [...this.letters]
     s.loading = this.loading

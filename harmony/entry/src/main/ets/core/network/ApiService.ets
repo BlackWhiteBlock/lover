@@ -20,6 +20,7 @@ import type {
   ItemPage, DailyQuote, PartnerActivityPage, MarkActivityReadRequest,
   MarkActivityReadResponse, CoupleSpace,
   MediaYearsResponse, MediaUnreadSummary, MediaUnreadPage, MarkMediaReadRequest,
+  OutingPlacesResponse, CurrentOutingResponse, PendingOutingList, OutingInvite, CreateOutingRequest,
 } from '../model/Models'
 
 export class ApiService {
@@ -278,5 +279,41 @@ export class ApiService {
 
   async markActivityRead(request: MarkActivityReadRequest): Promise<MarkActivityReadResponse> {
     return this.http.post<MarkActivityReadResponse>('api/activity/read', request as Object)
+  }
+
+  async outingPlaces(): Promise<OutingPlacesResponse> {
+    return this.http.get<OutingPlacesResponse>('api/outing-places')
+  }
+
+  async currentOuting(): Promise<CurrentOutingResponse> {
+    return this.http.get<CurrentOutingResponse>('api/outings/current')
+  }
+
+  async pendingOutingMemories(): Promise<PendingOutingList> {
+    return this.http.get<PendingOutingList>('api/outings/pending-memories')
+  }
+
+  async createOuting(request: CreateOutingRequest): Promise<OutingInvite> {
+    return this.http.post<OutingInvite>('api/outings', request as Object)
+  }
+
+  async cancelOuting(id: string): Promise<OkResponse> {
+    return this.http.post<OkResponse>(`api/outings/${id}/cancel`)
+  }
+
+  async acceptOuting(id: string): Promise<OutingInvite> {
+    return this.http.post<OutingInvite>(`api/outings/${id}/accept`)
+  }
+
+  async declineOuting(id: string): Promise<OkResponse> {
+    return this.http.post<OkResponse>(`api/outings/${id}/decline`)
+  }
+
+  async completeOuting(id: string): Promise<OkResponse> {
+    return this.http.post<OkResponse>(`api/outings/${id}/complete`)
+  }
+
+  async abandonOuting(id: string): Promise<OkResponse> {
+    return this.http.delete<OkResponse>(`api/outings/${id}`)
   }
 }

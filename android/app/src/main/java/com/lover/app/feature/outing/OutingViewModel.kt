@@ -1,0 +1,116 @@
+package com.lover.app.feature.outing
+
+import android.net.Uri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.lover.app.core.data.AppRepository
+import com.lover.app.core.model.MediaItem
+import com.lover.app.core.model.OutingPlace
+import com.lover.app.core.notice.NoticeStore
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+@HiltViewModel
+class OutingViewModel @Inject constructor(
+    private val repository: AppRepository,
+    private val noticeStore: NoticeStore,
+) : ViewModel() {
+    val data = repository.state
+
+    private val _places = MutableStateFlow<List<OutingPlace>>(emptyList())
+    val places = _places.asStateFlow()
+
+    private val _busy = MutableStateFlow(false)
+    val busy = _busy.asStateFlow()
+
+    private val _cityNote = MutableStateFlow<String?>(null)
+    val cityNote = _cityNote.asStateFlow()
+
+    fun loadMedia(id: String, onLoaded: (MediaItem) -> Unit) {
+        viewModelScope.launch {
+            runCatching { repository.loadMedia(id) }
+                .onSuccess(onLoaded)
+                .onFailure { noticeStore.error(it.message ?: "时光加载失败") }
+        }
+    }
+
+    fun load() {
+        viewModelScope.launch {
+            runCatching { repository.refreshOutingState() }
+            runCatching { _places.value = repository.outingPlaces() }
+                .onFailure { noticeStore.error(it.message ?: "地点加载失败") }
+        }
+    }
+
+    fun noteCity(city: String?) {
+        val inNanjing = city?.contains("南京") == true
+        _cityNote.value = if (inNanjing) null else "现在先从南京抽"
+    }
+
+    fun invite(placeId: String, onDone: () -> Unit = {}) {
+        act("已邀请，等 TA 回应") {
+            repository.createOuting(placeId)
+            onDone()
+        }
+    }
+
+    fun cancel(id: String) = act("已取消邀请") { repository.cancelOuting(id) }
+
+    fun accept(id: String) = act("要约成功") { repository.acceptOuting(id) }
+
+    fun decline(id: String) = act("已告诉对方，这次先不去") { repository.declineOuting(id) }
+
+    fun abandon(id: String, onDone: () -> Unit = {}) = act("已取消这次邀约") {
+        repository.abandonOuting(id)
+        onDone()
+    }
+
+    fun saveAndComplete(
+        inviteId: String,
+        mediaId: String,
+        caption: String,
+        date: String,
+        existingPartIds: List<String>,
+        newUris: List<Uri>,
+        onDone: () -> Unit,
+    ) {
+        act("这次时光已完成") {
+            repository.saveOutingMemory(mediaId, caption, date, existingPartIds, newUris)
+            repository.completeOuting(inviteId)
+            onDone()
+        }
+    }
+
+    fun saveDraft(
+        mediaId: String,
+        caption: String,
+        date: String,
+        existingPartIds: List<String>,
+        newUris: List<Uri>,
+        onDone: () -> Unit = {},
+    ) {
+        act("已保存") {
+            repository.saveOutingMemory(mediaId, caption, date, existingPartIds, newUris)
+            onDone()
+        }
+    }
+
+    private fun act(success: String, block: suspend () -> Unit) {
+        if (_busy.value) return
+        viewModelScope.launch {
+            _busy.value = true
+            noticeStore.clear()
+            try {
+                block()
+                noticeStore.success(success)
+            } catch (error: Throwable) {
+                noticeStore.error(error.message ?: "操作失败")
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+}

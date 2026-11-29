@@ -14,8 +14,9 @@ import {
   UserLookupResponse, AcceptBindResponse, BootstrapResponse,
   CreateMediaAssetRequest, MediaAssetOrderItem,
   IncomingBindRequest, OutgoingBindRequest,
-  PartnerActivityEvent, JsonMap, DailyQuote, MediaFileInput,
+  PartnerActivityEvent, JsonMap, DailyQuote,
   MediaUnreadPage, MediaUnreadSummary,
+  OutingPlace, OutingInvite, PendingOutingMemory, MediaFileInput,
 } from '../model/Models'
 import type {
   SendSmsRequest, LoginRequest, OnboardingRequest,
@@ -24,7 +25,7 @@ import type {
   CreateMediaRequest, UpdateMediaRequest,
   CreateAnniversaryRequest, UpdateAnniversaryRequest,
   CreateLetterRequest, CreateUnbindingRequest,
-  PatchMeRequest, MarkActivityReadRequest, MarkMediaReadRequest,
+  PatchMeRequest, MarkActivityReadRequest, MarkMediaReadRequest, CreateOutingRequest,
 } from '../model/Models'
 
 export class AppRepository {
@@ -465,6 +466,112 @@ export class AppRepository {
       s.sessionReady = true
       return s
     })
+    await this.refreshOutingState(linked)
+  }
+
+  async refreshOutingState(linked: boolean = this.tokenStore.snapshot.linked): Promise<void> {
+    if (!linked) {
+      this.tokenStore.update((s) => {
+        s.currentOuting = null
+        s.pendingOutingMemories = []
+        return s
+      })
+      return
+    }
+    let current: OutingInvite | null = this.tokenStore.snapshot.currentOuting
+    let pending: PendingOutingMemory[] = this.tokenStore.snapshot.pendingOutingMemories
+    try {
+      const response = await this.call(() => this.api.currentOuting())
+      current = response.invite ? OutingInvite.fromJson(response.invite) : null
+    } catch (_e) {
+      current = this.tokenStore.snapshot.currentOuting
+    }
+    try {
+      const response = await this.call(() => this.api.pendingOutingMemories())
+      const rows = response.items ?? []
+      pending = rows.map((row) => PendingOutingMemory.fromJson(row))
+    } catch (_e) {
+      pending = this.tokenStore.snapshot.pendingOutingMemories
+    }
+    this.tokenStore.update((s) => {
+      s.currentOuting = current
+      s.pendingOutingMemories = pending
+      return s
+    })
+  }
+
+  async outingPlaces(): Promise<OutingPlace[]> {
+    const response = await this.call(() => this.api.outingPlaces())
+    return (response.places ?? []).map((row) => OutingPlace.fromJson(row))
+  }
+
+  async createOuting(placeId: string): Promise<void> {
+    const body: CreateOutingRequest = { placeId }
+    await this.call(() => this.api.createOuting(body))
+    await this.refreshOutingState(true)
+  }
+
+  async cancelOuting(id: string): Promise<void> {
+    await this.call(() => this.api.cancelOuting(id))
+    await this.refreshOutingState(true)
+  }
+
+  async acceptOuting(id: string): Promise<void> {
+    await this.call(() => this.api.acceptOuting(id))
+    await this.refreshOutingState(true)
+    try { await this.refreshMedia() } catch (_e) { /* list refresh is best-effort */ }
+  }
+
+  async declineOuting(id: string): Promise<void> {
+    await this.call(() => this.api.declineOuting(id))
+    await this.refreshOutingState(true)
+  }
+
+  async completeOuting(id: string): Promise<void> {
+    await this.call(() => this.api.completeOuting(id))
+    await this.refreshOutingState(true)
+    try { await this.refreshMedia() } catch (_e) { /* gallery refresh is best-effort */ }
+  }
+
+  async abandonOuting(id: string): Promise<void> {
+    await this.call(() => this.api.abandonOuting(id))
+    await this.refreshOutingState(true)
+    try { await this.refreshMedia() } catch (_e) { /* gallery refresh is best-effort */ }
+  }
+
+  async loadMedia(id: string): Promise<MediaItem> {
+    const raw = await this.call(() => this.api.mediaDetail(id))
+    return MediaItem.fromJson(raw as JsonMap)
+  }
+
+  async saveOutingMemory(
+    mediaId: string,
+    caption: string,
+    date: string,
+    existingPartIds: string[],
+    files: MediaFileInput[],
+  ): Promise<void> {
+    const order: MediaAssetOrderItem[] = []
+    for (const partId of existingPartIds) {
+      const kept: MediaAssetOrderItem = { partId }
+      order.push(kept)
+    }
+    for (const file of files) {
+      let thumbnailAssetId: string | null = null
+      if (file.isVideo) {
+        thumbnailAssetId = await this.tryUploadVideoThumbnail(file)
+      }
+      const assetId = await this.uploadAsset(
+        file.fileName, file.mimeType, file.data.byteLength, file.data, 'media',
+      )
+      const added: MediaAssetOrderItem = {
+        type: file.isVideo ? MediaType.VIDEO : MediaType.IMAGE,
+        assetId,
+        thumbnailAssetId,
+      }
+      order.push(added)
+    }
+    await this.updateMedia(mediaId, caption, date, order.length > 0 ? order : null)
   }
 
   /** 登录后不阻塞进首页：后台补齐时光列表、年份、未读与纪念/信封 */
@@ -526,6 +633,9 @@ export class AppRepository {
       signed = previous
     }
     this.tokenStore.update((s) => { s.media = signed; return s })
+    if (this.tokenStore.snapshot.linked) {
+      await this.refreshOutingState(true)
+    }
   }
 
   async setMediaYearFilter(year: number | null): Promise<void> {

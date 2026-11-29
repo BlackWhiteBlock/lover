@@ -1,0 +1,314 @@
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import type { AppContext, AuthHandler } from '../types.js';
+import { badRequest, conflict, forbidden, notFound } from '../errors.js';
+import { canCompleteOuting, outingRole } from '../outing-rules.js';
+import { getActiveCoupleLink, partnerIdFromLink } from './spaces.js';
+
+const idSchema = z.object({ id: z.string().uuid() }).strict();
+const createSchema = z.object({ placeId: z.string().uuid() }).strict();
+
+function shanghaiToday(now = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(now);
+}
+
+function isUniqueViolation(error: unknown) {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === '23505';
+}
+
+type PlaceRow = {
+  id: string;
+  city: string;
+  name: string;
+  blurb: string;
+  area: string;
+};
+
+type InviteRow = {
+  id: string;
+  initiatorId: string;
+  recipientId: string;
+  status: string;
+  mediaItemId: string | null;
+  createdAt: Date;
+  placeId: string;
+  city: string;
+  name: string;
+  blurb: string;
+  area: string;
+};
+
+function presentInvite(row: InviteRow, userId: string) {
+  return {
+    id: row.id,
+    status: row.status,
+    role: outingRole(row.initiatorId, row.recipientId, userId),
+    mediaItemId: row.mediaItemId,
+    createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : row.createdAt,
+    place: {
+      id: row.placeId,
+      city: row.city,
+      name: row.name,
+      blurb: row.blurb,
+      area: row.area,
+    },
+  };
+}
+
+const inviteSelect = `
+  select i.id, i.initiator_id as "initiatorId", i.recipient_id as "recipientId",
+         i.status, i.media_item_id as "mediaItemId", i.created_at as "createdAt",
+         p.id as "placeId", p.city, p.name, p.blurb, p.area
+  from outing_invites i
+  join outing_places p on p.id = i.place_id
+`;
+
+async function requireLink(context: AppContext, userId: string) {
+  const link = await getActiveCoupleLink(context, userId);
+  if (!link) throw forbidden('绑定另一半后才能一起去玩');
+  return link;
+}
+
+export function registerOutings(app: FastifyInstance, context: AppContext, auth: AuthHandler) {
+  const { db } = context;
+
+  app.get('/api/outing-places', { preHandler: auth }, async (request) => {
+    await requireLink(context, request.user.id);
+    const result = await db.query<PlaceRow>(
+      `select id, city, name, blurb, area
+       from outing_places
+       where active
+       order by city, sort_order, name`,
+    );
+    const city = result.rows[0]?.city ?? '南京';
+    return { city, places: result.rows };
+  });
+
+  app.get('/api/outings/current', { preHandler: auth }, async (request) => {
+    const link = await requireLink(context, request.user.id);
+    const result = await db.query<InviteRow>(
+      `${inviteSelect}
+       where i.couple_link_id = $1 and i.status = 'pending'
+       limit 1`,
+      [link.id],
+    );
+    const row = result.rows[0];
+    return { invite: row ? presentInvite(row, request.user.id) : null };
+  });
+
+  app.get('/api/outings/pending-memories', { preHandler: auth }, async (request) => {
+    const link = await requireLink(context, request.user.id);
+    const result = await db.query<{
+      id: string;
+      mediaItemId: string;
+      placeName: string;
+      blurb: string;
+      area: string;
+      city: string;
+      mediaDate: string;
+      caption: string;
+      assetCount: number;
+    }>(
+      `select i.id, m.id as "mediaItemId", p.name as "placeName", p.blurb, p.area, p.city,
+              m.media_date as "mediaDate", m.caption,
+              (select count(*)::int from media_item_assets a where a.media_item_id = m.id) as "assetCount"
+       from outing_invites i
+       join outing_places p on p.id = i.place_id
+       join media_items m on m.id = i.media_item_id
+       where i.couple_link_id = $1
+         and i.status = 'accepted'
+         and m.origin = 'outing'
+         and m.outing_completed_at is null
+       order by i.resolved_at desc nulls last, i.created_at desc`,
+      [link.id],
+    );
+    return { items: result.rows };
+  });
+
+  app.post('/api/outings', { preHandler: auth }, async (request, reply) => {
+    const link = await requireLink(context, request.user.id);
+    const input = createSchema.parse(request.body);
+    const place = await db.query<PlaceRow>(
+      `select id, city, name, blurb, area from outing_places where id = $1 and active`,
+      [input.placeId],
+    );
+    if (!place.rows[0]) throw notFound('地点不存在');
+    const recipientId = partnerIdFromLink(link, request.user.id);
+    try {
+      const created = await db.query<InviteRow>(
+        `with inserted as (
+           insert into outing_invites(couple_link_id, initiator_id, recipient_id, place_id)
+           values ($1, $2, $3, $4)
+           returning id, initiator_id, recipient_id, status, media_item_id, created_at, place_id
+         )
+         select i.id, i.initiator_id as "initiatorId", i.recipient_id as "recipientId",
+                i.status, i.media_item_id as "mediaItemId", i.created_at as "createdAt",
+                p.id as "placeId", p.city, p.name, p.blurb, p.area
+         from inserted i
+         join outing_places p on p.id = i.place_id`,
+        [link.id, request.user.id, recipientId, input.placeId],
+      );
+      return reply.code(201).send(presentInvite(created.rows[0]!, request.user.id));
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        throw conflict('OUTING_PENDING', '已经有一条邀约在等回应');
+      }
+      throw error;
+    }
+  });
+
+  app.post('/api/outings/:id/cancel', { preHandler: auth }, async (request) => {
+    const link = await requireLink(context, request.user.id);
+    const { id } = idSchema.parse(request.params);
+    const result = await db.query(
+      `update outing_invites
+       set status = 'cancelled', resolved_at = now()
+       where id = $1 and couple_link_id = $2 and initiator_id = $3 and status = 'pending'`,
+      [id, link.id, request.user.id],
+    );
+    if (!result.rowCount) throw conflict('OUTING_CLOSED', '邀约已处理');
+    return { ok: true };
+  });
+
+  app.post('/api/outings/:id/decline', { preHandler: auth }, async (request) => {
+    const link = await requireLink(context, request.user.id);
+    const { id } = idSchema.parse(request.params);
+    const result = await db.query(
+      `update outing_invites
+       set status = 'declined', resolved_at = now()
+       where id = $1 and couple_link_id = $2 and recipient_id = $3 and status = 'pending'`,
+      [id, link.id, request.user.id],
+    );
+    if (!result.rowCount) throw conflict('OUTING_CLOSED', '邀约已处理');
+    return { ok: true };
+  });
+
+  app.post('/api/outings/:id/accept', { preHandler: auth }, async (request) => {
+    const link = await requireLink(context, request.user.id);
+    const { id } = idSchema.parse(request.params);
+    const today = shanghaiToday();
+    try {
+      const invite = await db.transaction(async (client) => {
+        const locked = await client.query<InviteRow & { placeName: string }>(
+          `select i.id, i.initiator_id as "initiatorId", i.recipient_id as "recipientId",
+                  i.status, i.media_item_id as "mediaItemId", i.created_at as "createdAt",
+                  p.id as "placeId", p.city, p.name, p.blurb, p.area, p.name as "placeName"
+           from outing_invites i
+           join outing_places p on p.id = i.place_id
+           where i.id = $1 and i.couple_link_id = $2
+           for update of i`,
+          [id, link.id],
+        );
+        const row = locked.rows[0];
+        if (!row) throw notFound('邀约不存在');
+        if (row.recipientId !== request.user.id) throw forbidden('只有被邀请的一方可以接受');
+        if (row.status !== 'pending') throw conflict('OUTING_CLOSED', '邀约已处理');
+        const media = await client.query<{ id: string }>(
+          `insert into media_items(
+             space_id, uploader_id, caption, media_date, ownership, couple_link_id, origin
+           ) values ($1, $2, $3, $4, 'couple', $5, 'outing')
+           returning id`,
+          [link.loverSpaceId, row.initiatorId, row.name, today, link.id],
+        );
+        const mediaId = media.rows[0]!.id;
+        const updated = await client.query<InviteRow>(
+          `update outing_invites
+           set status = 'accepted', media_item_id = $2, resolved_at = now()
+           where id = $1 and status = 'pending'
+           returning id, initiator_id as "initiatorId", recipient_id as "recipientId",
+                     status, media_item_id as "mediaItemId", created_at as "createdAt", place_id as "placeId"`,
+          [id, mediaId],
+        );
+        if (!updated.rowCount) throw conflict('OUTING_CLOSED', '邀约已处理');
+        return {
+          ...presentInvite({ ...row, mediaItemId: mediaId, status: 'accepted' }, request.user.id),
+          mediaDate: today,
+        };
+      });
+      return invite;
+    } catch (error) {
+      if (isUniqueViolation(error)) throw conflict('OUTING_CLOSED', '邀约已处理');
+      throw error;
+    }
+  });
+
+  app.post('/api/outings/:id/complete', { preHandler: auth }, async (request) => {
+    const link = await requireLink(context, request.user.id);
+    const { id } = idSchema.parse(request.params);
+    const found = await db.query<{
+      initiatorId: string;
+      recipientId: string;
+      status: string;
+      mediaItemId: string | null;
+      assetCount: number;
+      completedAt: Date | null;
+    }>(
+      `select i.initiator_id as "initiatorId", i.recipient_id as "recipientId", i.status,
+              i.media_item_id as "mediaItemId", m.outing_completed_at as "completedAt",
+              (select count(*)::int from media_item_assets a where a.media_item_id = m.id) as "assetCount"
+       from outing_invites i
+       join media_items m on m.id = i.media_item_id
+       where i.id = $1 and i.couple_link_id = $2`,
+      [id, link.id],
+    );
+    const row = found.rows[0];
+    if (!row || row.status !== 'accepted' || !row.mediaItemId) throw notFound('邀约时光不存在');
+    if (!outingRole(row.initiatorId, row.recipientId, request.user.id)) throw forbidden();
+    if (row.completedAt) return { ok: true, mediaItemId: row.mediaItemId };
+    if (!canCompleteOuting(row.assetCount)) {
+      throw badRequest('OUTING_NEEDS_MEDIA', '先补上一张照片或一段视频，再完成这次时光');
+    }
+    await db.query(
+      `update media_items set outing_completed_at = now(), updated_at = now()
+       where id = $1 and origin = 'outing' and outing_completed_at is null`,
+      [row.mediaItemId],
+    );
+    return { ok: true, mediaItemId: row.mediaItemId };
+  });
+
+  app.delete('/api/outings/:id', { preHandler: auth }, async (request) => {
+    const link = await requireLink(context, request.user.id);
+    const { id } = idSchema.parse(request.params);
+    const found = await db.query<{
+      initiatorId: string;
+      recipientId: string;
+      status: string;
+      mediaItemId: string | null;
+      completedAt: Date | null;
+    }>(
+      `select i.initiator_id as "initiatorId", i.recipient_id as "recipientId", i.status,
+              i.media_item_id as "mediaItemId", m.outing_completed_at as "completedAt"
+       from outing_invites i
+       left join media_items m on m.id = i.media_item_id
+       where i.id = $1 and i.couple_link_id = $2`,
+      [id, link.id],
+    );
+    const row = found.rows[0];
+    if (!row) throw notFound('邀约不存在');
+    const role = outingRole(row.initiatorId, row.recipientId, request.user.id);
+    if (!role) throw forbidden();
+    if (row.status === 'pending') {
+      if (role !== 'initiator') throw forbidden('只有发起人可以取消等待中的邀约');
+      await db.query(
+        `update outing_invites set status = 'cancelled', resolved_at = now()
+         where id = $1 and status = 'pending'`,
+        [id],
+      );
+      return { ok: true };
+    }
+    if (row.status !== 'accepted' || !row.mediaItemId) {
+      throw conflict('OUTING_CLOSED', '邀约已处理');
+    }
+    if (row.completedAt) throw conflict('OUTING_COMPLETED', '完成后请在时光里删除');
+    await db.transaction(async (client) => {
+      await client.query(
+        `update outing_invites
+         set status = 'cancelled', media_item_id = null, resolved_at = now()
+         where id = $1`,
+        [id],
+      );
+      await client.query(`delete from media_items where id = $1 and origin = 'outing'`, [row.mediaItemId]);
+    });
+    return { ok: true };
+  });
+}

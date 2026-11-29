@@ -6,6 +6,9 @@ import { emitPartnerActivity } from './activity.js';
 import { getActiveCoupleLink, readableSpaceIds, writeSpaceId } from './spaces.js';
 
 const MAX_MEDIA_ASSETS = 20;
+/** 未完成的邀约时光不进瀑布、掠影和未读。 */
+const publishedMedia = `(origin = 'upload' or outing_completed_at is not null)`;
+const publishedMediaAliased = `(m.origin = 'upload' or m.outing_completed_at is not null)`;
 
 const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const mediaAssetPart = z.object({
@@ -103,6 +106,7 @@ export function registerMedia(app: FastifyInstance, context: AppContext, auth: A
               created_at as "createdAt", updated_at as "updatedAt"
        from media_items
        where space_id = any($1::uuid[])
+         and ${publishedMedia}
          and ($4::int is null or extract(year from media_date)::int = $4)
          and (
            $2::date is null
@@ -134,6 +138,7 @@ export function registerMedia(app: FastifyInstance, context: AppContext, auth: A
       `select distinct extract(year from media_date)::int as year
        from media_items
        where space_id = any($1::uuid[])
+         and ${publishedMedia}
        order by year desc`,
       [spaceIds],
     );
@@ -149,6 +154,7 @@ export function registerMedia(app: FastifyInstance, context: AppContext, auth: A
        from media_items m
        join media_unread_baselines b on b.user_id = $1
        where m.space_id = any($2::uuid[])
+         and ${publishedMediaAliased}
          and m.uploader_id <> $1
          and greatest(m.created_at, m.updated_at) > b.baseline_at
          and not exists (
@@ -175,6 +181,7 @@ export function registerMedia(app: FastifyInstance, context: AppContext, auth: A
        from media_items m
        join media_unread_baselines b on b.user_id = $1
        where m.space_id = any($2::uuid[])
+         and ${publishedMediaAliased}
          and m.uploader_id <> $1
          and greatest(m.created_at, m.updated_at) > b.baseline_at
          and not exists (
@@ -231,6 +238,7 @@ export function registerMedia(app: FastifyInstance, context: AppContext, auth: A
          from media_items m
          join media_unread_baselines b on b.user_id = $1
          where m.space_id = any($2::uuid[])
+           and ${publishedMediaAliased}
            and m.uploader_id <> $1
            and greatest(m.created_at, m.updated_at) > b.baseline_at
          on conflict (user_id, media_item_id)
@@ -316,16 +324,18 @@ export function registerMedia(app: FastifyInstance, context: AppContext, auth: A
     const spaceIds = await readableSpaceIds(context, request.user.id);
     const { id } = idParams.parse(request.params);
     const input = mediaUpdate.parse(request.body);
-    const current = await findMediaRow(context, spaceIds, id);
+    const current = await findMediaMeta(context, spaceIds, id);
     if (!current) throw notFound('媒体记录不存在');
     const isUploader = current.uploaderId === request.user.id;
+    const coupleEditable = await canEditOuting(context, request.user.id, current);
     const mutatesAssets = (input.addAssets?.length ?? 0) > 0
       || (input.removeAssetPartIds?.length ?? 0) > 0
       || (input.assetOrder?.length ?? 0) > 0;
     const needsUploader = input.mediaDate !== undefined || mutatesAssets;
-    if (needsUploader && !isUploader) {
+    if (needsUploader && !isUploader && !coupleEditable) {
       throw forbidden('仅创建者可修改日期或增删照片/视频');
     }
+    const pendingOuting = current.origin === 'outing' && current.outingCompletedAt == null;
 
     const target = await writeSpaceId(context, request.user.id);
 
@@ -339,8 +349,8 @@ export function registerMedia(app: FastifyInstance, context: AppContext, auth: A
       if (input.mediaDate !== undefined) {
         await client.query(
           `update media_items set media_date = $2, updated_at = now()
-           where id = $1 and uploader_id = $3`,
-          [id, input.mediaDate, request.user.id],
+           where id = $1 and ($3::boolean or uploader_id = $4)`,
+          [id, input.mediaDate, coupleEditable, request.user.id],
         );
       }
 
@@ -368,7 +378,7 @@ export function registerMedia(app: FastifyInstance, context: AppContext, auth: A
         }
         const remaining = existing.rows.length - input.removeAssetPartIds.length
           + (input.addAssets?.length ?? 0);
-        if (remaining < 1) {
+        if (remaining < 1 && !pendingOuting) {
           throw badRequest('MIN_ASSETS', '至少需要保留一张照片或视频');
         }
         await client.query(
@@ -427,9 +437,15 @@ export function registerMedia(app: FastifyInstance, context: AppContext, auth: A
   app.delete('/api/media/:id', { preHandler: auth }, async (request) => {
     const spaceIds = await readableSpaceIds(context, request.user.id);
     const { id } = idParams.parse(request.params);
+    const current = await findMediaMeta(context, spaceIds, id);
+    if (!current) throw notFound('媒体记录不存在或无权删除');
+    const coupleEditable = await canEditOuting(context, request.user.id, current);
+    if (current.uploaderId !== request.user.id && !coupleEditable) {
+      throw notFound('媒体记录不存在或无权删除');
+    }
     const result = await db.query(
-      `delete from media_items where id = $1 and space_id = any($2::uuid[]) and uploader_id = $3`,
-      [id, spaceIds, request.user.id],
+      `delete from media_items where id = $1 and space_id = any($2::uuid[])`,
+      [id, spaceIds],
     );
     if (!result.rowCount) throw notFound('媒体记录不存在或无权删除');
     return { ok: true };
@@ -522,6 +538,7 @@ export async function listRecentMedia(context: AppContext, spaceIds: string | st
     `select id, caption, media_date as "mediaDate", uploader_id as "uploaderId",
             created_at as "createdAt", updated_at as "updatedAt"
      from media_items where space_id = any($1::uuid[])
+       and ${publishedMedia}
      order by media_date desc, created_at desc
      limit $2`,
     [ids, limit],
@@ -534,6 +551,31 @@ async function findMedia(context: AppContext, spaceIds: string[], id: string) {
   if (!row) return null;
   const [item] = await hydrateMediaItems(context, [row]);
   return item ?? null;
+}
+
+type MediaMeta = MediaRow & {
+  origin: string;
+  outingCompletedAt: Date | string | null;
+  coupleLinkId: string | null;
+};
+
+async function findMediaMeta(context: AppContext, spaceIds: string[], id: string) {
+  const result = await context.db.query<MediaMeta>(
+    `select id, caption, media_date as "mediaDate", uploader_id as "uploaderId",
+            created_at as "createdAt", updated_at as "updatedAt",
+            origin, outing_completed_at as "outingCompletedAt",
+            couple_link_id as "coupleLinkId"
+     from media_items where id = $1 and space_id = any($2::uuid[])`,
+    [id, spaceIds],
+  );
+  return result.rows[0] ?? null;
+}
+
+async function canEditOuting(context: AppContext, userId: string, media: MediaMeta) {
+  if (media.origin !== 'outing' || !media.coupleLinkId) return false;
+  const link = await getActiveCoupleLink(context, userId);
+  if (!link || link.id !== media.coupleLinkId) return false;
+  return link.userAId === userId || link.userBId === userId;
 }
 
 async function findMediaRow(context: AppContext, spaceIds: string[], id: string) {
@@ -564,7 +606,8 @@ async function countUnreadMedia(
     `select count(*)::text as count
      from media_items m
      join media_unread_baselines b on b.user_id = $1
-     where m.space_id = any($2::uuid[])
+       where m.space_id = any($2::uuid[])
+       and ${publishedMediaAliased}
        and m.uploader_id <> $1
        and greatest(m.created_at, m.updated_at) > b.baseline_at
        and not exists (

@@ -179,6 +179,33 @@ interface ApiService {
 
     @POST("api/activity/read")
     suspend fun markActivityRead(@Body request: MarkActivityReadRequest): MarkActivityReadResponse
+
+    @GET("api/outing-places")
+    suspend fun outingPlaces(): OutingPlacesResponse
+
+    @GET("api/outings/current")
+    suspend fun currentOuting(): CurrentOutingResponse
+
+    @GET("api/outings/pending-memories")
+    suspend fun pendingOutingMemories(): PendingOutingList
+
+    @POST("api/outings")
+    suspend fun createOuting(@Body request: CreateOutingRequest): OutingInvite
+
+    @POST("api/outings/{id}/cancel")
+    suspend fun cancelOuting(@Path("id") id: String): OkResponse
+
+    @POST("api/outings/{id}/accept")
+    suspend fun acceptOuting(@Path("id") id: String): OutingInvite
+
+    @POST("api/outings/{id}/decline")
+    suspend fun declineOuting(@Path("id") id: String): OkResponse
+
+    @POST("api/outings/{id}/complete")
+    suspend fun completeOuting(@Path("id") id: String): OkResponse
+
+    @DELETE("api/outings/{id}")
+    suspend fun abandonOuting(@Path("id") id: String): OkResponse
 }
 
 interface RefreshApi {

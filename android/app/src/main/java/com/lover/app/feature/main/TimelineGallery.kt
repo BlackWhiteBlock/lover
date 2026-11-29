@@ -47,6 +47,7 @@ import com.lover.app.core.media.listMediaImageRequest
 import com.lover.app.core.model.MediaAssetPart
 import com.lover.app.core.model.MediaItem
 import com.lover.app.core.model.MediaType
+import com.lover.app.core.model.PendingOutingMemory
 
 private enum class TimelineCardVariant { SINGLE, DUO, STRIP }
 
@@ -119,6 +120,8 @@ private fun resolveVariant(item: MediaItem, previous: TimelineCardVariant?): Tim
 
 @Composable
 internal fun TimelineGalleryContent(
+    pendingOutings: List<PendingOutingMemory> = emptyList(),
+    onOpenOuting: (PendingOutingMemory) -> Unit = {},
     media: List<MediaItem>,
     pendingUploads: List<PendingMediaUpload>,
     onMedia: (MediaItem) -> Unit,
@@ -138,6 +141,16 @@ internal fun TimelineGalleryContent(
         verticalArrangement = Arrangement.spacedBy(20.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
+        if (pendingOutings.isNotEmpty()) {
+            item(key = "outing-pending") {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    pendingOutings.forEach { outing ->
+                        PendingOutingCard(outing = outing, onClick = { onOpenOuting(outing) })
+                    }
+                }
+            }
+        }
+
         if (pendingUploads.isNotEmpty()) {
             item(key = "pending-row") {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -220,6 +233,28 @@ internal fun TimelineGalleryContent(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PendingOutingCard(outing: PendingOutingMemory, onClick: () -> Unit) {
+    val mood = LocalMood.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(34.dp))
+            .background(mood.blush)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 22.dp, vertical = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text("待完成 · 邀约", style = MaterialTheme.typography.labelSmall, color = mood.soft)
+        Text(outing.placeName, style = MaterialTheme.typography.headlineMedium, color = mood.accent)
+        Text(
+            listOf(outing.mediaDate, outing.area).filter { it.isNotBlank() }.joinToString(" · "),
+            color = mood.stone,
+            style = MaterialTheme.typography.bodyMedium,
+        )
     }
 }
 

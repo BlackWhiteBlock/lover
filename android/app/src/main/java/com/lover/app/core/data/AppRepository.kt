@@ -367,6 +367,8 @@ class AppRepository @Inject constructor(
                 sessionReady = true,
             )
         }
+        val linkedNow = me?.linked == true || bootstrap?.linked == true || couple?.linked == true
+        refreshOutingState(linkedNow)
     }
 
     private fun warmSecondaryHomeData() {
@@ -426,6 +428,7 @@ class AppRepository @Inject constructor(
             signMediaCovers(sortMediaByRecordDate(page.items), previous)
         }.getOrDefault(previous)
         tokenStore.update { it.copy(media = signed) }
+        if (tokenStore.snapshot.linked) refreshOutingState(true)
     }
 
     suspend fun setMediaYearFilter(year: Int?) {
@@ -776,6 +779,20 @@ class AppRepository @Inject constructor(
         data class New(val uri: Uri) : MediaEditOrderItem()
     }
 
+    suspend fun loadMedia(id: String) = call { api.mediaDetail(id) }
+
+    suspend fun saveOutingMemory(
+        mediaId: String,
+        caption: String,
+        date: String,
+        existingPartIds: List<String>,
+        newUris: List<Uri>,
+    ) {
+        val order = existingPartIds.map { MediaEditOrderItem.Existing(it) } +
+            newUris.map { MediaEditOrderItem.New(it) }
+        updateMedia(mediaId, caption, date, order.takeIf { it.isNotEmpty() })
+    }
+
     suspend fun deleteMedia(id: String) {
         call { api.deleteMedia(id) }
         refreshMedia()
@@ -893,6 +910,63 @@ class AppRepository @Inject constructor(
         call { assetUploader.upload(token, fileName, body, onBytes) }
         call { api.completeAsset(AssetRequest(token.assetId)) }
         return token.assetId
+    }
+
+    suspend fun refreshOutingState(linked: Boolean = tokenStore.snapshot.linked) {
+        if (!linked) {
+            tokenStore.update { it.copy(currentOuting = null, pendingOutingMemories = emptyList()) }
+            return
+        }
+        val current = runCatching { call { api.currentOuting() } }
+        val pending = runCatching { call { api.pendingOutingMemories() } }
+        tokenStore.update {
+            it.copy(
+                currentOuting = if (current.isSuccess) current.getOrNull()?.invite else it.currentOuting,
+                pendingOutingMemories = if (pending.isSuccess) {
+                    pending.getOrNull()?.items.orEmpty()
+                } else {
+                    it.pendingOutingMemories
+                },
+            )
+        }
+    }
+
+    suspend fun outingPlaces(): List<OutingPlace> =
+        call { api.outingPlaces() }.places
+
+    suspend fun createOuting(placeId: String): OutingInvite {
+        val created = call { api.createOuting(CreateOutingRequest(placeId)) }
+        refreshOutingState(true)
+        return created
+    }
+
+    suspend fun cancelOuting(id: String) {
+        call { api.cancelOuting(id) }
+        refreshOutingState(true)
+    }
+
+    suspend fun acceptOuting(id: String) {
+        call { api.acceptOuting(id) }
+        refreshOutingState(true)
+        runCatching { refreshMedia() }
+    }
+
+    suspend fun declineOuting(id: String) {
+        call { api.declineOuting(id) }
+        refreshOutingState(true)
+    }
+
+    suspend fun completeOuting(id: String) {
+        call { api.completeOuting(id) }
+        refreshOutingState(true)
+        runCatching { refreshMedia() }
+        runCatching { refreshHomeEssentials(fetchMe = false) }
+    }
+
+    suspend fun abandonOuting(id: String) {
+        call { api.abandonOuting(id) }
+        refreshOutingState(true)
+        runCatching { refreshMedia() }
     }
 
     suspend fun fetchUnreadPartnerActivity(): List<PartnerActivityEvent> {

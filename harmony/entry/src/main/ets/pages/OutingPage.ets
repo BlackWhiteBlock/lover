@@ -1,0 +1,402 @@
+/**
+ * 去哪儿玩 — 对齐安卓 OutingScreen / OutingMemoryScreen。
+ */
+import { AppNav } from '../core/nav/AppNav'
+import { AppViewModel } from '../core/data/AppViewModel'
+import { CoupleMood, FontSizes, Radii } from '../core/design/Theme'
+import { SoftTextField, LoverDateField } from '../core/design/SoftInputs'
+import { MediaPicker } from '../core/media/MediaPicker'
+import { MediaFileInput, OutingInvite, OutingPlace } from '../core/model/Models'
+import { geoLocationManager } from '@kit.LocationKit'
+import { abilityAccessCtrl, common } from '@kit.AbilityKit'
+
+export class OutingPageParams {
+  mode: string = 'play'
+  inviteId: string = ''
+  mediaId: string = ''
+  placeName: string = ''
+  area: string = ''
+  mediaDate: string = ''
+  caption: string = ''
+}
+
+@Entry
+@Component
+struct OutingPage {
+  @State mode: string = 'play'
+  @State places: OutingPlace[] = []
+  @State drawnId: string = ''
+  @State invite: OutingInvite | null = null
+  @State cityNote: string = ''
+  @State busy: boolean = false
+  @State message: string = ''
+  @State placeName: string = ''
+  @State area: string = ''
+  @State date: string = ''
+  @State caption: string = ''
+  @State partIds: string[] = []
+  @State newCount: number = 0
+  private files: MediaFileInput[] = []
+  private inviteId: string = ''
+  private mediaId: string = ''
+  private vm: AppViewModel = AppViewModel.getInstance()
+  private picker: MediaPicker = new MediaPicker()
+  private mood = CoupleMood
+
+  aboutToAppear(): void {
+    const params = AppNav.params<OutingPageParams>()
+    if (params && params.mode === 'memory') {
+      this.mode = 'memory'
+      this.inviteId = params.inviteId
+      this.mediaId = params.mediaId
+      this.placeName = params.placeName
+      this.area = params.area
+      this.date = params.mediaDate
+      this.caption = params.caption
+      this.loadMemory()
+      return
+    }
+    this.reload()
+  }
+
+  private async reload(): Promise<void> {
+    try {
+      this.places = await this.vm.repository.outingPlaces()
+      await this.vm.repository.refreshOutingState(true)
+      this.invite = this.vm.data.currentOuting
+    } catch (e) {
+      this.message = e instanceof Error ? e.message : '加载失败'
+    }
+  }
+
+  private async loadMemory(): Promise<void> {
+    try {
+      const item = await this.vm.repository.loadMedia(this.mediaId)
+      const ids: string[] = []
+      for (const part of item.assets) {
+        ids.push(part.id)
+      }
+      this.partIds = ids
+      if (this.caption.length === 0) {
+        this.caption = item.caption
+      }
+      if (item.mediaDate.length > 0) {
+        this.date = item.mediaDate
+      }
+    } catch (e) {
+      this.message = e instanceof Error ? e.message : '时光加载失败'
+    }
+  }
+
+  private drawnPlace(): OutingPlace | null {
+    for (const place of this.places) {
+      if (place.id === this.drawnId) {
+        return place
+      }
+    }
+    return null
+  }
+
+  private pickNext(): void {
+    const pool: OutingPlace[] = []
+    for (const place of this.places) {
+      if (place.id !== this.drawnId) {
+        pool.push(place)
+      }
+    }
+    const source = pool.length > 0 ? pool : this.places
+    if (source.length === 0) {
+      return
+    }
+    const index = Math.floor(Math.random() * source.length)
+    this.drawnId = source[index].id
+  }
+
+  private async useLocation(): Promise<void> {
+    try {
+      const context = getContext(this) as common.UIAbilityContext
+      const atManager = abilityAccessCtrl.createAtManager()
+      await atManager.requestPermissionsFromUser(context, ['ohos.permission.APPROXIMATELY_LOCATION'])
+      const request: geoLocationManager.CurrentLocationRequest = {
+        priority: geoLocationManager.LocationRequestPriority.FIRST_FIX,
+        scenario: geoLocationManager.LocationRequestScenario.UNSET,
+        maxAccuracy: 5000,
+      }
+      const location = await geoLocationManager.getCurrentLocation(request)
+      const addresses = await geoLocationManager.getAddressesFromLocation({
+        latitude: location.latitude,
+        longitude: location.longitude,
+        maxItems: 1,
+      })
+      const city = addresses.length > 0 ? (addresses[0].locality || addresses[0].placeName || '') : ''
+      this.cityNote = city.indexOf('南京') >= 0 ? '' : '现在先从南京抽'
+    } catch (_e) {
+      this.cityNote = '现在先从南京抽'
+    }
+  }
+
+  private async run(action: () => Promise<void>, success: string): Promise<void> {
+    if (this.busy) {
+      return
+    }
+    this.busy = true
+    this.message = ''
+    try {
+      await action()
+      this.message = success
+      this.invite = this.vm.data.currentOuting
+    } catch (e) {
+      this.message = e instanceof Error ? e.message : '操作失败'
+    }
+    this.busy = false
+  }
+
+  build() {
+    Column() {
+      Row() {
+        Text('返回')
+          .fontSize(FontSizes.bodyMedium)
+          .fontColor(this.mood.accent)
+          .onClick(() => AppNav.back())
+        Column() {
+          Text(this.mode === 'memory' ? '待完成 · 邀约' : '去哪儿玩')
+            .fontSize(FontSizes.headlineMedium)
+            .fontColor(this.mood.accent)
+          if (this.mode !== 'memory') {
+            Text('WHERE NEXT')
+              .fontSize(FontSizes.labelSmall)
+              .fontColor(this.mood.stone)
+          }
+        }
+        .layoutWeight(1)
+        .margin({ left: 12 })
+      }
+      .width('100%')
+      .padding({ top: 16, bottom: 8 })
+
+      if (this.mode === 'memory') {
+        this.memoryBody()
+      } else {
+        this.playBody()
+      }
+
+      if (this.message.length > 0) {
+        Text(this.message)
+          .fontSize(FontSizes.bodySmall)
+          .fontColor(this.mood.stone)
+          .margin({ top: 12 })
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .padding({ left: 22, right: 22 })
+    .backgroundColor(this.mood.background)
+  }
+
+  @Builder
+  playBody() {
+    Scroll() {
+      Column({ space: 12 }) {
+        Text('南京')
+          .fontSize(FontSizes.labelMedium)
+          .fontColor(this.mood.stone)
+        Text('使用当前位置')
+          .fontSize(FontSizes.bodyMedium)
+          .fontColor(this.mood.stone)
+          .onClick(() => { void this.useLocation() })
+        if (this.cityNote.length > 0) {
+          Text(this.cityNote).fontSize(FontSizes.bodySmall).fontColor(this.mood.stone)
+        }
+        this.placeCard(this.cardPlace(), this.cardIdle())
+        if (this.invite === null) {
+          if (this.drawnPlace() === null) {
+            this.roseButton('去哪儿玩', () => { this.pickNext() })
+          } else {
+            this.roseButton('邀请 TA', () => {
+              const place = this.drawnPlace()
+              if (place) {
+                void this.run(() => this.vm.repository.createOuting(place.id), '已邀请，等 TA 回应')
+              }
+            })
+            Text('换一个')
+              .fontColor(this.mood.stone)
+              .width('100%')
+              .textAlign(TextAlign.Center)
+              .onClick(() => { this.pickNext() })
+          }
+        } else if (this.inviteRole() === 'recipient') {
+          Text(`你的另一半随机了一个地方，我们一起去 ${this.currentPlaceName()} 玩呀`)
+            .fontSize(FontSizes.bodyLarge)
+            .fontColor(this.mood.accent)
+            .textAlign(TextAlign.Center)
+          this.roseButton('没问题', () => {
+            const id = this.currentInviteId()
+            void this.run(async () => {
+              await this.vm.repository.acceptOuting(id)
+              AppNav.back()
+            }, '要约成功')
+          })
+          Text('下次再说')
+            .fontColor(this.mood.stone)
+            .width('100%')
+            .textAlign(TextAlign.Center)
+            .onClick(() => {
+              const id = this.currentInviteId()
+              void this.run(() => this.vm.repository.declineOuting(id), '已告诉对方，这次先不去')
+            })
+        } else {
+          Text('已邀请，等 TA 回应')
+            .fontColor(this.mood.stone)
+            .width('100%')
+            .textAlign(TextAlign.Center)
+          Text('取消邀请')
+            .fontColor(this.mood.stone)
+            .width('100%')
+            .textAlign(TextAlign.Center)
+            .onClick(() => {
+              const id = this.currentInviteId()
+              void this.run(() => this.vm.repository.cancelOuting(id), '已取消邀请')
+            })
+        }
+      }
+      .width('100%')
+    }
+    .layoutWeight(1)
+    .scrollBar(BarState.Off)
+  }
+
+  @Builder
+  memoryBody() {
+    Column({ space: 12 }) {
+      Text(this.placeName)
+        .fontSize(FontSizes.headlineMedium)
+        .fontColor(this.mood.accent)
+      if (this.area.length > 0) {
+        Text(this.area).fontSize(FontSizes.bodySmall).fontColor(this.mood.stone)
+      }
+      LoverDateField({
+        mood: this.mood,
+        value: $date,
+        label: '日期',
+      })
+      SoftTextField({
+        mood: this.mood,
+        value: $caption,
+        label: '这一次',
+        placeholder: '想补一句就写在这里',
+      })
+      Text(`已有 ${this.partIds.length} 张，新选 ${this.newCount} 张`)
+        .fontSize(FontSizes.bodySmall)
+        .fontColor(this.mood.stone)
+      Text('添加照片或视频')
+        .fontColor(this.mood.soft)
+        .onClick(() => { void this.pickFiles() })
+      this.roseButton('完成这次时光', () => { void this.finish() })
+      Text('取消这次邀约')
+        .fontColor(this.mood.stone)
+        .width('100%')
+        .textAlign(TextAlign.Center)
+        .onClick(() => {
+          void this.run(async () => {
+            await this.vm.repository.abandonOuting(this.inviteId)
+            AppNav.back()
+          }, '已取消这次邀约')
+        })
+    }
+    .width('100%')
+  }
+
+  @Builder
+  placeCard(place: OutingPlace | null, idle: string) {
+    Column() {
+      if (place === null) {
+        Text(idle)
+          .fontSize(FontSizes.headlineMedium)
+          .fontColor(this.mood.accent)
+      } else {
+        Text(place.name)
+          .fontSize(FontSizes.headlineMedium)
+          .fontColor(this.mood.accent)
+          .textAlign(TextAlign.Center)
+        Text(place.blurb)
+          .fontSize(FontSizes.bodyLarge)
+          .fontColor(this.mood.stone)
+          .textAlign(TextAlign.Center)
+          .margin({ top: 8 })
+        Text(place.area)
+          .fontSize(FontSizes.labelSmall)
+          .fontColor(this.mood.stone)
+          .margin({ top: 8 })
+      }
+    }
+    .width('100%')
+    .height(280)
+    .borderRadius(Radii.large)
+    .linearGradient({
+      angle: 135,
+      colors: [[this.mood.blush, 0], [this.mood.peach, 1]],
+    })
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+    .padding(28)
+  }
+
+  @Builder
+  roseButton(label: string, action: () => void) {
+    Button() {
+      Text(label).fontColor(Color.White).fontSize(FontSizes.bodyLarge)
+    }
+      .width('100%')
+      .height(48)
+      .backgroundColor(this.mood.soft)
+      .borderRadius(28)
+      .enabled(!this.busy)
+      .onClick(action)
+  }
+
+  private cardPlace(): OutingPlace | null {
+    const invite = this.invite
+    if (invite !== null) {
+      return invite.place
+    }
+    return this.drawnPlace()
+  }
+
+  private inviteRole(): string {
+    const invite = this.invite
+    return invite !== null ? invite.role : ''
+  }
+
+  private currentInviteId(): string {
+    const invite = this.invite
+    return invite !== null ? invite.id : ''
+  }
+
+  private currentPlaceName(): string {
+    const place = this.cardPlace()
+    return place !== null ? place.name : ''
+  }
+
+  private cardIdle(): string {
+    return this.invite === null && this.drawnPlace() === null ? '今天去哪儿' : ''
+  }
+
+  private async pickFiles(): Promise<void> {
+    const picked = await this.picker.pickMedia(20, true)
+    const inputs = MediaPicker.toMediaInputs(picked)
+    this.files = inputs
+    this.newCount = inputs.length
+  }
+
+  private async finish(): Promise<void> {
+    if (this.partIds.length === 0 && this.files.length === 0) {
+      this.message = '先补上一张照片或一段视频'
+      return
+    }
+    await this.run(async () => {
+      await this.vm.repository.saveOutingMemory(this.mediaId, this.caption, this.date, this.partIds, this.files)
+      await this.vm.repository.completeOuting(this.inviteId)
+      AppNav.back()
+    }, '这次时光已完成')
+  }
+}
