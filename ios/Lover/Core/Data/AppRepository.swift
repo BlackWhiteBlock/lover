@@ -152,4 +152,36 @@ final class AppRepository {
         _ = pending
         session.applyHome(me: me, bootstrap: bootstrap, couple: couple)
     }
+
+    func outingPlaces() async throws -> OutingPlacesPage {
+        try await api.outingPlaces()
+    }
+
+    func outingCategories() async throws -> [String] {
+        try await api.outingCategories().items.map(\.name).filter { !$0.isEmpty }
+    }
+
+    func visitedOutingPlaces() async throws -> [String] {
+        try await api.visitedOutingPlaces().placeIds
+    }
+
+    func currentOuting() async throws -> OutingInviteDTO? {
+        try await api.currentOuting().invite
+    }
+
+    func createOuting(placeId: String, recordMemory: Bool) async throws {
+        _ = try await api.createOuting(placeId: placeId, recordMemory: recordMemory)
+    }
+
+    func cancelOuting(id: String) async throws {
+        try await api.cancelOuting(id: id)
+    }
+
+    func acceptOuting(id: String) async throws {
+        try await api.acceptOuting(id: id)
+    }
+
+    func declineOuting(id: String) async throws {
+        try await api.declineOuting(id: id)
+    }
 }

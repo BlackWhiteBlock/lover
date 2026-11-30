@@ -56,6 +56,8 @@ const form = reactive<OutingPlace>({
   blurb: '',
   category: '经典必游',
   city: '南京',
+  latitude: null,
+  longitude: null,
   name: '',
   sortOrder: 1,
 });
@@ -120,6 +122,8 @@ function blank() {
   form.blurb = '';
   form.sortOrder = items.value.length + 1;
   form.active = true;
+  form.latitude = null;
+  form.longitude = null;
   resetImage();
   open.value = true;
 }
@@ -135,6 +139,8 @@ function edit(row: OutingPlace | Record<string, any>) {
   form.blurb = place.blurb;
   form.sortOrder = place.sortOrder;
   form.active = place.active;
+  form.latitude = place.latitude ?? null;
+  form.longitude = place.longitude ?? null;
   resetImage();
   currentImage.value = place.imageUrl || '';
   open.value = true;
@@ -167,6 +173,8 @@ async function save() {
     category: form.category,
     blurb: form.blurb,
     city: form.city,
+    latitude: form.latitude ?? null,
+    longitude: form.longitude ?? null,
     name: form.name,
     sortOrder: form.sortOrder,
   };
@@ -348,6 +356,12 @@ onMounted(load);
         </FormItem>
         <FormItem label="地址">
           <Input v-model:value="form.address" placeholder="例如：玄武巷 1 号" />
+        </FormItem>
+        <FormItem label="纬度">
+          <InputNumber v-model:value="form.latitude" :step="0.000001" placeholder="留空则按地址定位" style="width: 100%" />
+        </FormItem>
+        <FormItem label="经度">
+          <InputNumber v-model:value="form.longitude" :step="0.000001" placeholder="留空则按地址定位" style="width: 100%" />
         </FormItem>
         <FormItem label="一句话"><Input v-model:value="form.blurb" /></FormItem>
         <FormItem label="排序"><InputNumber v-model:value="form.sortOrder" :min="0" /></FormItem>

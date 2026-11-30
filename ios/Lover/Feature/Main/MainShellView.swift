@@ -121,6 +121,8 @@ struct MainShellView: View {
 
 private struct HomeShellPage: View {
     @Environment(\.mood) private var mood
+    @Environment(AppRepository.self) private var repository
+    @State private var showOuting = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -138,6 +140,27 @@ private struct HomeShellPage: View {
                 .padding(.top, 12)
             emptyLine("还没有影像，存下第一个瞬间吧")
             Spacer()
+            if repository.session.linked {
+                HStack {
+                    Spacer()
+                    Button {
+                        showOuting = true
+                    } label: {
+                        Text("去哪玩")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 12)
+                            .background(mood.soft, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 22)
+                .padding(.bottom, 8)
+            }
+        }
+        .fullScreenCover(isPresented: $showOuting) {
+            OutingPlayView()
         }
     }
 

@@ -26,6 +26,9 @@ class OutingViewModel @Inject constructor(
     private val _categories = MutableStateFlow<List<String>>(emptyList())
     val categories = _categories.asStateFlow()
 
+    private val _visited = MutableStateFlow<Set<String>>(emptySet())
+    val visited = _visited.asStateFlow()
+
     private val _busy = MutableStateFlow(false)
     val busy = _busy.asStateFlow()
 
@@ -44,6 +47,7 @@ class OutingViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching { repository.refreshOutingState() }
             runCatching { _categories.value = repository.outingPlaceCategories() }
+            runCatching { _visited.value = repository.visitedOutingPlaces().toSet() }
             runCatching { _places.value = repository.outingPlaces() }
                 .onFailure { noticeStore.error(it.message ?: "地点加载失败") }
         }
@@ -54,9 +58,9 @@ class OutingViewModel @Inject constructor(
         _cityNote.value = if (inNanjing) null else "现在先从南京抽"
     }
 
-    fun invite(placeId: String, onDone: () -> Unit = {}) {
+    fun invite(placeId: String, recordMemory: Boolean = true, onDone: () -> Unit = {}) {
         act("已邀请，等 TA 回应") {
-            repository.createOuting(placeId)
+            repository.createOuting(placeId, recordMemory)
             onDone()
         }
     }

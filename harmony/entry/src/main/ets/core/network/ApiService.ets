@@ -289,6 +289,11 @@ export class ApiService {
     return this.http.get<OutingPlacesResponse>('api/outing-places')
   }
 
+  async visitedOutingPlaces(): Promise<string[]> {
+    const response = await this.http.get<{ placeIds?: string[] }>('api/outings/visited-places')
+    return response.placeIds ?? []
+  }
+
   async currentOuting(): Promise<CurrentOutingResponse> {
     return this.http.get<CurrentOutingResponse>('api/outings/current')
   }

@@ -694,6 +694,8 @@ export class OutingPlace {
   area: string = ''
   address: string = ''
   category: string = ''
+  latitude: number | null = null
+  longitude: number | null = null
   imageUrl: string = ''
 
   static fromJson(json: JsonMap): OutingPlace {
@@ -706,6 +708,8 @@ export class OutingPlace {
     place.area = (obj.area as string) ?? ''
     place.address = (obj.address as string) ?? ''
     place.category = (obj.category as string) ?? ''
+    place.latitude = typeof obj.latitude === 'number' ? obj.latitude as number : null
+    place.longitude = typeof obj.longitude === 'number' ? obj.longitude as number : null
     place.imageUrl = (obj.imageUrl as string) ?? ''
     return place
   }
@@ -793,6 +797,7 @@ export interface PendingOutingList {
 
 export interface CreateOutingRequest {
   placeId: string
+  recordMemory?: boolean
 }
 
 // ─── App State ──────────────────────────────────────────

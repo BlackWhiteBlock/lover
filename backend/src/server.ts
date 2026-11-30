@@ -1,5 +1,6 @@
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
+import { backfillOutingPlaceCoordinates } from './outing-geocode.js';
 import { seedOutingPlaceImages } from './seed-outing-place-images.js';
 
 const config = loadConfig();
@@ -29,5 +30,12 @@ if (!process.exitCode) {
     })
     .catch((error) => {
       app.log.error(error, 'outing place image seed failed');
+    });
+  void backfillOutingPlaceCoordinates(config)
+    .then((updated) => {
+      if (updated) app.log.info({ updated }, 'outing place coordinates stored');
+    })
+    .catch((error) => {
+      app.log.error(error, 'outing place geocode failed');
     });
 }

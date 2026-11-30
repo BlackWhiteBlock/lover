@@ -75,6 +75,87 @@ final class APIClient {
         try await send(PendingBindsResponse.self, method: "GET", path: "api/couple-binds/pending")
     }
 
+    func outingPlaces() async throws -> OutingPlacesPage {
+        try await send(OutingPlacesPage.self, method: "GET", path: "api/outing-places")
+    }
+
+    func outingCategories() async throws -> OutingCategoryPage {
+        try await send(OutingCategoryPage.self, method: "GET", path: "api/outing-place-categories")
+    }
+
+    func visitedOutingPlaces() async throws -> VisitedPlacesPage {
+        try await send(VisitedPlacesPage.self, method: "GET", path: "api/outings/visited-places")
+    }
+
+    func currentOuting() async throws -> CurrentOutingPage {
+        try await send(CurrentOutingPage.self, method: "GET", path: "api/outings/current")
+    }
+
+    func createOuting(placeId: String, recordMemory: Bool) async throws -> OutingInviteDTO {
+        try await sendJSON(
+            OutingInviteDTO.self,
+            method: "POST",
+            path: "api/outings",
+            body: CreateOutingBody(placeId: placeId, recordMemory: recordMemory)
+        )
+    }
+
+    func cancelOuting(id: String) async throws {
+        _ = try await sendJSON(DiscardBody.self, method: "POST", path: "api/outings/\(id)/cancel", body: EmptyJSON())
+    }
+
+    func acceptOuting(id: String) async throws {
+        _ = try await sendJSON(DiscardBody.self, method: "POST", path: "api/outings/\(id)/accept", body: EmptyJSON())
+    }
+
+    func declineOuting(id: String) async throws {
+        _ = try await sendJSON(DiscardBody.self, method: "POST", path: "api/outings/\(id)/decline", body: EmptyJSON())
+    }
+
+    private func sendJSON<T: Decodable, Body: Encodable>(
+        _ type: T.Type,
+        method: String,
+        path: String,
+        body: Body?,
+        retryUnauthorized: Bool = true
+    ) async throws -> T {
+        let usedToken = sessionStore.accessToken
+        let payload = try body.map { try encoder.encode($0) }
+        let (data, status) = try await executeData(method: method, path: path, body: payload, token: usedToken)
+        if status == 401 && retryUnauthorized {
+            try await refreshSingleFlight(failedAccessToken: usedToken)
+            return try await sendJSON(type, method: method, path: path, body: body, retryUnauthorized: false)
+        }
+        if (200..<300).contains(status) {
+            if data.isEmpty || T.self == DiscardBody.self {
+                return DiscardBody() as! T
+            }
+            return try decoder.decode(T.self, from: data)
+        }
+        throw parseError(data: data, status: status)
+    }
+
+    private func executeData(method: String, path: String, body: Data?, token: String?) async throws -> (Data, Int) {
+        let url = endpoint(path)
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = body
+        }
+        if let token, !token.isEmpty, isAPIHost(url) {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        do {
+            let (data, response) = try await urlSession.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            return (data, status)
+        } catch {
+            throw networkError(error)
+        }
+    }
+
     private func send<T: Decodable>(
         _ type: T.Type,
         method: String,

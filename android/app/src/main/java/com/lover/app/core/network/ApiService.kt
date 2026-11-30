@@ -186,6 +186,9 @@ interface ApiService {
     @GET("api/outing-places")
     suspend fun outingPlaces(): OutingPlacesResponse
 
+    @GET("api/outings/visited-places")
+    suspend fun visitedOutingPlaces(): VisitedOutingPlacesResponse
+
     @GET("api/outings/current")
     suspend fun currentOuting(): CurrentOutingResponse
 

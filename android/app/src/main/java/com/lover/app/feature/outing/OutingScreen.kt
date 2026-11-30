@@ -50,6 +50,8 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -107,12 +109,35 @@ fun OutingScreen(
     val state by viewModel.data.collectAsStateWithLifecycle()
     val places by viewModel.places.collectAsStateWithLifecycle()
     val categories by viewModel.categories.collectAsStateWithLifecycle()
+    val visited by viewModel.visited.collectAsStateWithLifecycle()
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val cityNote by viewModel.cityNote.collectAsStateWithLifecycle()
     val invite = state.currentOuting?.takeIf { it.status == "pending" }
     var drawn by remember { mutableStateOf<String?>(null) }
     var category by remember { mutableStateOf("") }
-    val pool = if (category.isBlank()) places else places.filter { it.category == category }
+    var skipVisited by remember { mutableStateOf(false) }
+    var radiusKm by remember { mutableStateOf<Int?>(null) }
+    var here by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    var recordMemory by remember { mutableStateOf(true) }
+    val byCategory = if (category.isBlank()) places else places.filter { it.category == category }
+    val byVisited = if (skipVisited) byCategory.filter { it.id !in visited } else byCategory
+    val located = byVisited.filter { it.latitude != null && it.longitude != null }
+    val pool = when {
+        radiusKm == null -> byVisited
+        here == null -> emptyList()
+        else -> located.filter { place ->
+            distanceKm(here!!.first, here!!.second, place.latitude!!, place.longitude!!) <= radiusKm!!
+        }
+    }
+    val filterNote = when {
+        invite != null -> null
+        category.isNotBlank() && byCategory.isEmpty() -> "这一类还没有地点"
+        skipVisited && byVisited.isEmpty() && byCategory.isNotEmpty() -> "去过的都抽过了"
+        radiusKm != null && here == null -> "要按距离抽，需要允许定位"
+        radiusKm != null && located.isEmpty() && byVisited.isNotEmpty() -> "这些地点还没能定位，暂时不能按距离抽"
+        radiusKm != null && pool.isEmpty() -> "这个范围内还没有地点"
+        else -> null
+    }
     val drawnPlace = pool.firstOrNull { it.id == drawn }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -127,8 +152,30 @@ fun OutingScreen(
     ) { granted ->
         if (granted) checkCity() else viewModel.noteCity(null)
     }
+    fun readHere() {
+        scope.launch {
+            here = withContext(Dispatchers.IO) { readFinePoint(context) }
+        }
+    }
+    val finePermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) readHere() else here = null
+    }
+    fun chooseRadius(km: Int?) {
+        radiusKm = km
+        if (km == null) return
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION,
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (granted) readHere() else finePermission.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+    }
 
     LaunchedEffect(Unit) { viewModel.load() }
+    LaunchedEffect(pool.map { it.id }, drawn) {
+        if (drawn != null && pool.none { it.id == drawn }) drawn = null
+    }
 
     val mood = LocalMood.current
     Column(
@@ -184,15 +231,24 @@ fun OutingScreen(
             )
         }
         Spacer(modifier = Modifier.height(8.dp))
-        if (invite == null && categories.isNotEmpty()) {
-            CategoryFilters(
-                categories = categories,
-                selected = category,
-                onSelect = { category = it },
+        if (invite == null) {
+            if (categories.isNotEmpty()) {
+                CategoryFilters(
+                    categories = categories,
+                    selected = category,
+                    onSelect = { category = it },
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+            FilterChecks(
+                skipVisited = skipVisited,
+                onSkipVisited = { skipVisited = it },
+                radiusKm = radiusKm,
+                onRadius = ::chooseRadius,
             )
-            if (category.isNotBlank() && pool.isEmpty()) {
+            if (!filterNote.isNullOrBlank()) {
                 Text(
-                    "这一类还没有地点",
+                    filterNote,
                     modifier = Modifier.padding(start = 4.dp, top = 8.dp),
                     color = mood.stone,
                     style = MaterialTheme.typography.bodySmall,
@@ -203,14 +259,17 @@ fun OutingScreen(
         when {
             invite == null -> DrawStage(
                 place = drawnPlace,
+                distance = distanceLabel(here, drawnPlace),
                 busy = busy,
                 enabled = pool.isNotEmpty() && !busy,
+                recordMemory = recordMemory,
+                onRecordMemory = { recordMemory = it },
                 onDraw = {
                     drawn = pickPlace(pool, drawn)?.id
                 },
                 onInvite = {
                     val id = drawnPlace?.id ?: return@DrawStage
-                    viewModel.invite(id)
+                    viewModel.invite(id, recordMemory)
                 },
             )
             invite.role == "recipient" -> RespondStage(
@@ -327,19 +386,39 @@ fun OutingMemoryScreen(
 @Composable
 private fun DrawStage(
     place: OutingPlace?,
+    distance: String?,
     busy: Boolean,
     enabled: Boolean,
+    recordMemory: Boolean,
+    onRecordMemory: (Boolean) -> Unit,
     onDraw: () -> Unit,
     onInvite: () -> Unit,
 ) {
-    PlaceCard(place = place, idle = "今天去哪儿")
+    val mood = LocalMood.current
+    PlaceCard(place = place, idle = "今天去哪儿", distance = distance)
     Spacer(modifier = Modifier.height(18.dp))
     if (place == null) {
         RoseButton("去哪玩", enabled = enabled, onClick = onDraw)
     } else {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(
+                checked = recordMemory,
+                onCheckedChange = onRecordMemory,
+                colors = CheckboxDefaults.colors(
+                    checkedColor = mood.soft,
+                    uncheckedColor = mood.stone.copy(alpha = 0.45f),
+                    checkmarkColor = Color.White,
+                ),
+            )
+            Text(
+                "对方同意后，记一条待完成的时光",
+                color = mood.stone,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
         RoseButton("邀请 TA", enabled = !busy, onClick = onInvite)
         TextButton(onClick = onDraw, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-            Text("换一个", color = LocalMood.current.stone)
+            Text("换一个", color = mood.stone)
         }
     }
 }
@@ -383,7 +462,7 @@ private fun RespondStage(
 }
 
 @Composable
-private fun PlaceCard(place: OutingPlace?, idle: String) {
+private fun PlaceCard(place: OutingPlace?, idle: String, distance: String? = null) {
     AnimatedContent(
         targetState = place?.id ?: "idle",
         transitionSpec = {
@@ -457,6 +536,10 @@ private fun PlaceCard(place: OutingPlace?, idle: String) {
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
+                    }
+                    if (!distance.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(distance, color = Color.White.copy(alpha = 0.86f), style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
@@ -632,6 +715,39 @@ private fun CategoryFilters(
 }
 
 @Composable
+private fun FilterChecks(
+    skipVisited: Boolean,
+    onSkipVisited: (Boolean) -> Unit,
+    radiusKm: Int?,
+    onRadius: (Int?) -> Unit,
+) {
+    val mood = LocalMood.current
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(
+            checked = skipVisited,
+            onCheckedChange = onSkipVisited,
+            colors = CheckboxDefaults.colors(
+                checkedColor = mood.soft,
+                uncheckedColor = mood.stone.copy(alpha = 0.45f),
+                checkmarkColor = Color.White,
+            ),
+        )
+        Text("不去已经去过的", color = mood.stone, style = MaterialTheme.typography.bodySmall)
+    }
+    Spacer(modifier = Modifier.height(4.dp))
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        listOf(null to "不限", 1 to "1 公里", 3 to "3 公里", 5 to "5 公里", 10 to "10 公里").forEach { (km, label) ->
+            CategoryChip(label, radiusKm == km) { onRadius(km) }
+        }
+    }
+}
+
+@Composable
 private fun CategoryChip(label: String, selected: Boolean, onClick: () -> Unit) {
     val mood = LocalMood.current
     Text(
@@ -644,6 +760,37 @@ private fun CategoryChip(label: String, selected: Boolean, onClick: () -> Unit) 
         color = if (selected) Color.White else mood.stone,
         style = MaterialTheme.typography.bodySmall,
     )
+}
+
+private fun distanceLabel(here: Pair<Double, Double>?, place: OutingPlace?): String? {
+    val point = here ?: return null
+    val latitude = place?.latitude ?: return null
+    val longitude = place.longitude ?: return null
+    val km = distanceKm(point.first, point.second, latitude, longitude)
+    val text = if (km < 10) String.format(Locale.CHINA, "%.1f", km) else String.format(Locale.CHINA, "%.0f", km)
+    return "约 $text 公里"
+}
+
+private fun distanceKm(fromLatitude: Double, fromLongitude: Double, toLatitude: Double, toLongitude: Double): Double {
+    val earth = 6371.0
+    val dLat = Math.toRadians(toLatitude - fromLatitude)
+    val dLng = Math.toRadians(toLongitude - fromLongitude)
+    val a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(Math.toRadians(fromLatitude)) * Math.cos(Math.toRadians(toLatitude)) *
+        Math.sin(dLng / 2) * Math.sin(dLng / 2)
+    return earth * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+}
+
+@android.annotation.SuppressLint("MissingPermission")
+private fun readFinePoint(context: Context): Pair<Double, Double>? {
+    val manager = context.getSystemService(LocationManager::class.java) ?: return null
+    val location = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+        .firstNotNullOfOrNull { provider ->
+            runCatching {
+                if (manager.isProviderEnabled(provider)) manager.getLastKnownLocation(provider) else null
+            }.getOrNull()
+        } ?: return null
+    return location.latitude to location.longitude
 }
 
 private fun pickPlace(places: List<OutingPlace>, excludeId: String?): OutingPlace? {

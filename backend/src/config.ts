@@ -49,6 +49,8 @@ const envSchema = z.object({
   ADMIN_USERNAME: z.string().default(''),
   ADMIN_PASSWORD: z.string().default(''),
   ADMIN_DISPLAY_NAME: z.string().default('管理员'),
+  // 高德 Web 服务钥匙。只用来把景点地址换成坐标，不接收用户的实时位置。空着则跳过定位。
+  AMAP_WEB_KEY: z.string().default(''),
 });
 
 export type Config = ReturnType<typeof loadConfig>;
@@ -166,6 +168,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
       username: value.ADMIN_USERNAME.trim(),
       password: value.ADMIN_PASSWORD,
       displayName: value.ADMIN_DISPLAY_NAME.trim() || '管理员',
+    },
+    amap: {
+      webKey: value.AMAP_WEB_KEY.trim(),
     },
   } as const;
 }

@@ -37,6 +37,8 @@
 	<string>Light</string>
 	<key>LoverAPIBaseURL</key>
 	<string>http://127.0.0.1:4000/</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>用来判断你是否在南京，以及按附近距离挑选地点。不会上传你的位置。</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

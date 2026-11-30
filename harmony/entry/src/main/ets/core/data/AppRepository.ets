@@ -517,8 +517,12 @@ export class AppRepository {
     return names
   }
 
-  async createOuting(placeId: string): Promise<void> {
-    const body: CreateOutingRequest = { placeId }
+  async visitedOutingPlaces(): Promise<string[]> {
+    return this.call(() => this.api.visitedOutingPlaces())
+  }
+
+  async createOuting(placeId: string, recordMemory: boolean = true): Promise<void> {
+    const body: CreateOutingRequest = { placeId, recordMemory }
     await this.call(() => this.api.createOuting(body))
     await this.refreshOutingState(true)
   }

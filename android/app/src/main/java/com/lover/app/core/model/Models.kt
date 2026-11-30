@@ -447,6 +447,8 @@ data class OutingPlace(
     val area: String = "",
     val address: String = "",
     val category: String = "",
+    val latitude: Double? = null,
+    val longitude: Double? = null,
     val imageUrl: String? = null,
 )
 
@@ -483,7 +485,10 @@ data class OutingInvite(
 data class CurrentOutingResponse(val invite: OutingInvite? = null)
 
 @Serializable
-data class CreateOutingRequest(val placeId: String)
+data class CreateOutingRequest(val placeId: String, val recordMemory: Boolean = true)
+
+@Serializable
+data class VisitedOutingPlacesResponse(val placeIds: List<String> = emptyList())
 
 @Serializable
 data class PendingOutingMemory(

@@ -7,6 +7,7 @@ import { formatCalendarDate, lovingDays } from '../domain.js';
 import { badRequest, conflict, notFound, unauthorized } from '../errors.js';
 import { hasOutingCityArea, listOutingCities } from '../outing-cities.js';
 import { putStoredObject, saveOutingPlaceImage, signOutingPlaceImage } from '../outing-place-image.js';
+import { geocodeOutingAddress } from '../outing-geocode.js';
 import { buildPlaceImportTemplate, confirmPlaceImport, previewPlaceImport } from '../outing-place-import.js';
 import { createStorageProvider } from '../storage/provider.js';
 import type { AppContext } from '../types.js';
@@ -48,6 +49,8 @@ const placeSchema = z.object({
   category: z.string().trim().min(1).max(40),
   sortOrder: z.number().int().min(0).max(10000),
   active: z.boolean(),
+  latitude: z.number().finite().gte(-90).lte(90).nullable().optional(),
+  longitude: z.number().finite().gte(-180).lte(180).nullable().optional(),
 }).strict();
 
 const categorySchema = z.object({
@@ -80,6 +83,18 @@ async function parsePlace(db: AppContext['db'], body: unknown) {
   );
   if (!known.rowCount) throw badRequest('UNKNOWN_CATEGORY', '请从列表中选择景点类型');
   return input;
+}
+
+async function resolvePlacePoint(
+  context: AppContext,
+  input: { city: string; address: string; latitude?: number | null; longitude?: number | null },
+) {
+  const hasLatitude = input.latitude != null;
+  const hasLongitude = input.longitude != null;
+  if (hasLatitude !== hasLongitude) throw badRequest('COORDINATES', '纬度和经度要一起填');
+  if (hasLatitude && hasLongitude) return { latitude: input.latitude!, longitude: input.longitude! };
+  return await geocodeOutingAddress(context.config, input.city, input.address)
+    ?? { latitude: null, longitude: null };
 }
 
 const quoteSchema = z.object({
@@ -561,12 +576,15 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
       area: string;
       address: string;
       category: string;
+      latitude: number | null;
+      longitude: number | null;
       sortOrder: number;
       active: boolean;
       imageKey: string | null;
       imageMime: string | null;
     }>(
-      `select id, city, name, blurb, area, address, category, sort_order as "sortOrder", active,
+      `select id, city, name, blurb, area, address, category, latitude, longitude,
+              sort_order as "sortOrder", active,
               image_key as "imageKey", image_mime as "imageMime"
        from outing_places
        order by city asc, sort_order asc, name asc`,
@@ -579,6 +597,8 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
       area: row.area,
       address: row.address,
       category: row.category,
+      latitude: row.latitude,
+      longitude: row.longitude,
       sortOrder: row.sortOrder,
       active: row.active,
       imageUrl: await signOutingPlaceImage(context, row),
@@ -604,6 +624,7 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
       db,
       await readImportZip(request),
       (objectKey, body, mime) => putStoredObject(context.config, objectKey, body, mime),
+      (city, address) => geocodeOutingAddress(context.config, city, address),
     );
     await writeAudit(
       db,
@@ -619,30 +640,33 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
   app.post('/api/admin/outing-places', auth, async (request, reply) => {
     const admin = requireAdmin(request);
     const input = await parsePlace(db, request.body);
+    const point = await resolvePlacePoint(context, input);
     const created = await db.query<{ id: string }>(
-      `insert into outing_places(city, name, blurb, area, address, category, sort_order, active)
-       values ($1, $2, $3, $4, $5, $6, $7, $8)
+      `insert into outing_places(city, name, blurb, area, address, category, sort_order, active, latitude, longitude)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
        returning id`,
-      [input.city, input.name, input.blurb, input.area, input.address, input.category, input.sortOrder, input.active],
+      [input.city, input.name, input.blurb, input.area, input.address, input.category, input.sortOrder, input.active, point.latitude, point.longitude],
     );
     const id = created.rows[0]!.id;
     await writeAudit(db, admin.id, 'outing_place.create', 'outing_place', id, input.name);
-    return reply.code(201).send({ id, ...input });
+    return reply.code(201).send({ id, ...input, ...point });
   });
 
   app.post('/api/admin/outing-places/:id', auth, async (request) => {
     const admin = requireAdmin(request);
     const { id } = uuidParams.parse(request.params);
     const input = await parsePlace(db, request.body);
+    const point = await resolvePlacePoint(context, input);
     const updated = await db.query(
       `update outing_places
-       set city = $2, name = $3, blurb = $4, area = $5, address = $6, category = $7, sort_order = $8, active = $9
+       set city = $2, name = $3, blurb = $4, area = $5, address = $6, category = $7,
+           sort_order = $8, active = $9, latitude = $10, longitude = $11
        where id = $1`,
-      [id, input.city, input.name, input.blurb, input.area, input.address, input.category, input.sortOrder, input.active],
+      [id, input.city, input.name, input.blurb, input.area, input.address, input.category, input.sortOrder, input.active, point.latitude, point.longitude],
     );
     if (!updated.rowCount) throw notFound('地点不存在');
     await writeAudit(db, admin.id, 'outing_place.update', 'outing_place', id, input.name);
-    return { id, ...input };
+    return { id, ...input, ...point };
   });
 
   app.post('/api/admin/outing-places/:id/image', auth, async (request) => {

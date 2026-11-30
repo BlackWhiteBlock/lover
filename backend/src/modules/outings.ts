@@ -7,7 +7,10 @@ import { readOutingPlaceImage, signOutingPlaceImage } from '../outing-place-imag
 import { getActiveCoupleLink, partnerIdFromLink } from './spaces.js';
 
 const idSchema = z.object({ id: z.string().uuid() }).strict();
-const createSchema = z.object({ placeId: z.string().uuid() }).strict();
+const createSchema = z.object({
+  placeId: z.string().uuid(),
+  recordMemory: z.boolean().default(true),
+}).strict();
 
 function shanghaiToday(now = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(now);
@@ -25,6 +28,8 @@ type PlaceRow = {
   area: string;
   address: string;
   category: string;
+  latitude: number | null;
+  longitude: number | null;
   imageKey: string | null;
   imageMime: string | null;
 };
@@ -43,9 +48,27 @@ type InviteRow = {
   area: string;
   address: string;
   category: string;
+  latitude: number | null;
+  longitude: number | null;
+  recordMemory: boolean;
   imageKey: string | null;
   imageMime: string | null;
 };
+
+function placePayload(row: { placeId?: string; id?: string; city: string; name: string; blurb: string; area: string; address: string; category: string; latitude: number | null; longitude: number | null }, imageUrl: string | null) {
+  return {
+    id: row.placeId ?? row.id ?? '',
+    city: row.city,
+    name: row.name,
+    blurb: row.blurb,
+    area: row.area,
+    address: row.address,
+    category: row.category,
+    latitude: row.latitude,
+    longitude: row.longitude,
+    imageUrl,
+  };
+}
 
 async function presentInvite(context: AppContext, row: InviteRow, userId: string) {
   return {
@@ -54,20 +77,11 @@ async function presentInvite(context: AppContext, row: InviteRow, userId: string
     role: outingRole(row.initiatorId, row.recipientId, userId),
     mediaItemId: row.mediaItemId,
     createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : row.createdAt,
-    place: {
+    place: placePayload(row, await signOutingPlaceImage(context, {
       id: row.placeId,
-      city: row.city,
-      name: row.name,
-      blurb: row.blurb,
-      area: row.area,
-      address: row.address,
-      category: row.category,
-      imageUrl: await signOutingPlaceImage(context, {
-        id: row.placeId,
-        imageKey: row.imageKey,
-        imageMime: row.imageMime,
-      }),
-    },
+      imageKey: row.imageKey,
+      imageMime: row.imageMime,
+    })),
   };
 }
 
@@ -76,7 +90,9 @@ const placeImageColumns = `p.image_key as "imageKey", p.image_mime as "imageMime
 const inviteSelect = `
   select i.id, i.initiator_id as "initiatorId", i.recipient_id as "recipientId",
          i.status, i.media_item_id as "mediaItemId", i.created_at as "createdAt",
-         p.id as "placeId", p.city, p.name, p.blurb, p.area, p.address, p.category, ${placeImageColumns}
+         i.record_memory as "recordMemory",
+         p.id as "placeId", p.city, p.name, p.blurb, p.area, p.address, p.category,
+         p.latitude, p.longitude, ${placeImageColumns}
   from outing_invites i
   join outing_places p on p.id = i.place_id
 `;
@@ -109,24 +125,32 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
   app.get('/api/outing-places', { preHandler: auth }, async (request) => {
     await requireLink(context, request.user.id);
     const result = await db.query<PlaceRow>(
-      `select id, city, name, blurb, area, address, category,
+      `select id, city, name, blurb, area, address, category, latitude, longitude,
               image_key as "imageKey", image_mime as "imageMime"
        from outing_places
        where active
        order by city, sort_order, name`,
     );
     const city = result.rows[0]?.city ?? '南京';
-    const places = await Promise.all(result.rows.map(async (row) => ({
-      id: row.id,
-      city: row.city,
-      name: row.name,
-      blurb: row.blurb,
-      area: row.area,
-      address: row.address,
-      category: row.category,
-      imageUrl: await signOutingPlaceImage(context, row),
-    })));
+    const places = await Promise.all(result.rows.map(async (row) => (
+      placePayload(row, await signOutingPlaceImage(context, row))
+    )));
     return { city, places };
+  });
+
+  app.get('/api/outings/visited-places', { preHandler: auth }, async (request) => {
+    const link = await requireLink(context, request.user.id);
+    const rows = await db.query<{ placeId: string }>(
+      `select distinct i.place_id as "placeId"
+       from outing_invites i
+       join media_items m on m.id = i.media_item_id
+       where i.couple_link_id = $1
+         and i.status = 'accepted'
+         and m.origin = 'outing'
+         and m.outing_completed_at is not null`,
+      [link.id],
+    );
+    return { placeIds: rows.rows.map((row) => row.placeId) };
   });
 
   app.get('/api/outings/current', { preHandler: auth }, async (request) => {
@@ -185,16 +209,18 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
     try {
       const created = await db.query<InviteRow>(
         `with inserted as (
-           insert into outing_invites(couple_link_id, initiator_id, recipient_id, place_id)
-           values ($1, $2, $3, $4)
-           returning id, initiator_id, recipient_id, status, media_item_id, created_at, place_id
+           insert into outing_invites(couple_link_id, initiator_id, recipient_id, place_id, record_memory)
+           values ($1, $2, $3, $4, $5)
+           returning id, initiator_id, recipient_id, status, media_item_id, created_at, place_id, record_memory
          )
          select i.id, i.initiator_id as "initiatorId", i.recipient_id as "recipientId",
                 i.status, i.media_item_id as "mediaItemId", i.created_at as "createdAt",
-                p.id as "placeId", p.city, p.name, p.blurb, p.area, p.address, p.category, ${placeImageColumns}
+                i.record_memory as "recordMemory",
+                p.id as "placeId", p.city, p.name, p.blurb, p.area, p.address, p.category,
+                p.latitude, p.longitude, ${placeImageColumns}
          from inserted i
          join outing_places p on p.id = i.place_id`,
-        [link.id, request.user.id, recipientId, input.placeId],
+        [link.id, request.user.id, recipientId, input.placeId, input.recordMemory],
       );
       return reply.code(201).send(await presentInvite(context, created.rows[0]!, request.user.id));
     } catch (error) {
@@ -240,7 +266,9 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
         const locked = await client.query<InviteRow & { placeName: string }>(
           `select i.id, i.initiator_id as "initiatorId", i.recipient_id as "recipientId",
                   i.status, i.media_item_id as "mediaItemId", i.created_at as "createdAt",
-                  p.id as "placeId", p.city, p.name, p.blurb, p.area, p.address, p.category, p.name as "placeName",
+                  i.record_memory as "recordMemory",
+                  p.id as "placeId", p.city, p.name, p.blurb, p.area, p.address, p.category,
+                  p.latitude, p.longitude, p.name as "placeName",
                   ${placeImageColumns}
            from outing_invites i
            join outing_places p on p.id = i.place_id
@@ -252,6 +280,16 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
         if (!row) throw notFound('邀约不存在');
         if (row.recipientId !== request.user.id) throw forbidden('只有被邀请的一方可以接受');
         if (row.status !== 'pending') throw conflict('OUTING_CLOSED', '邀约已处理');
+        if (!row.recordMemory) {
+          const updated = await client.query(
+            `update outing_invites
+             set status = 'accepted', resolved_at = now()
+             where id = $1 and status = 'pending'`,
+            [id],
+          );
+          if (!updated.rowCount) throw conflict('OUTING_CLOSED', '邀约已处理');
+          return presentInvite(context, { ...row, status: 'accepted' }, request.user.id);
+        }
         const media = await client.query<{ id: string }>(
           `insert into media_items(
              space_id, uploader_id, caption, media_date, ownership, couple_link_id, origin

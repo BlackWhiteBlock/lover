@@ -29,6 +29,13 @@ struct OutingPage {
   @State categories: string[] = []
   @State drawnId: string = ''
   @State category: string = ''
+  @State visitedIds: string[] = []
+  @State skipVisited: boolean = false
+  @State radiusKm: number = 0
+  @State hereLat: number = 0
+  @State hereLng: number = 0
+  @State hasHere: boolean = false
+  @State recordMemory: boolean = true
   @State invite: OutingInvite | null = null
   @State cityNote: string = ''
   @State busy: boolean = false
@@ -68,6 +75,7 @@ struct OutingPage {
     try {
       this.places = await this.vm.repository.outingPlaces()
       this.categories = await this.vm.repository.outingPlaceCategories()
+      this.visitedIds = await this.vm.repository.visitedOutingPlaces()
       await this.vm.repository.refreshOutingState(true)
       this.invite = this.vm.data.currentOuting
     } catch (e) {
@@ -95,7 +103,7 @@ struct OutingPage {
   }
 
   private drawnPlace(): OutingPlace | null {
-    for (const place of this.places) {
+    for (const place of this.drawPool()) {
       if (place.id === this.drawnId) {
         return place
       }
@@ -103,32 +111,74 @@ struct OutingPage {
     return null
   }
 
-  private filteredPlaces(): OutingPlace[] {
-    if (this.category.length === 0) {
-      return this.places
-    }
+  private drawPool(): OutingPlace[] {
     const matched: OutingPlace[] = []
     for (const place of this.places) {
-      if (place.category === this.category) {
-        matched.push(place)
+      if (this.category.length > 0 && place.category !== this.category) {
+        continue
       }
+      if (this.skipVisited && this.visitedIds.indexOf(place.id) >= 0) {
+        continue
+      }
+      if (this.radiusKm > 0) {
+        if (!this.hasHere || place.latitude === null || place.longitude === null) {
+          continue
+        }
+        if (this.distanceKm(place.latitude, place.longitude) > this.radiusKm) {
+          continue
+        }
+      }
+      matched.push(place)
     }
     return matched
   }
 
-  private selectCategory(value: string): void {
-    this.category = value
-    const pool = this.filteredPlaces()
-    for (const place of pool) {
-      if (place.id === this.drawnId) {
-        return
+  private filterNote(): string {
+    if (this.invite !== null) {
+      return ''
+    }
+    const byCategory: OutingPlace[] = []
+    for (const place of this.places) {
+      if (this.category.length === 0 || place.category === this.category) {
+        byCategory.push(place)
       }
     }
-    this.drawnId = ''
+    if (this.category.length > 0 && byCategory.length === 0) {
+      return '这一类还没有地点'
+    }
+    const byVisited: OutingPlace[] = []
+    for (const place of byCategory) {
+      if (!this.skipVisited || this.visitedIds.indexOf(place.id) < 0) {
+        byVisited.push(place)
+      }
+    }
+    if (this.skipVisited && byVisited.length === 0 && byCategory.length > 0) {
+      return '去过的都抽过了'
+    }
+    if (this.radiusKm > 0 && !this.hasHere) {
+      return '要按距离抽，需要允许定位'
+    }
+    let located = 0
+    for (const place of byVisited) {
+      if (place.latitude !== null && place.longitude !== null) {
+        located += 1
+      }
+    }
+    if (this.radiusKm > 0 && located === 0 && byVisited.length > 0) {
+      return '这些地点还没能定位，暂时不能按距离抽'
+    }
+    if (this.radiusKm > 0 && this.drawPool().length === 0) {
+      return '这个范围内还没有地点'
+    }
+    return ''
+  }
+
+  private selectCategory(value: string): void {
+    this.category = value
   }
 
   private pickNext(): void {
-    const places = this.filteredPlaces()
+    const places = this.drawPool()
     const pool: OutingPlace[] = []
     for (const place of places) {
       if (place.id !== this.drawnId) {
@@ -141,6 +191,51 @@ struct OutingPage {
     }
     const index = Math.floor(Math.random() * source.length)
     this.drawnId = source[index].id
+  }
+
+  private async chooseRadius(km: number): Promise<void> {
+    this.radiusKm = km
+    if (km <= 0) {
+      return
+    }
+    try {
+      const context = getContext(this) as common.UIAbilityContext
+      const atManager = abilityAccessCtrl.createAtManager()
+      await atManager.requestPermissionsFromUser(context, [
+        'ohos.permission.APPROXIMATELY_LOCATION',
+        'ohos.permission.LOCATION',
+      ])
+      const location = await geoLocationManager.getCurrentLocation({
+        priority: geoLocationManager.LocationRequestPriority.ACCURACY,
+        scenario: geoLocationManager.LocationRequestScenario.UNSET,
+        maxAccuracy: 100,
+      })
+      this.hereLat = location.latitude
+      this.hereLng = location.longitude
+      this.hasHere = true
+    } catch (_e) {
+      this.hasHere = false
+    }
+  }
+
+  private distanceKm(latitude: number, longitude: number): number {
+    const earth = 6371
+    const dLat = (latitude - this.hereLat) * Math.PI / 180
+    const dLng = (longitude - this.hereLng) * Math.PI / 180
+    const start = this.hereLat * Math.PI / 180
+    const end = latitude * Math.PI / 180
+    const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(start) * Math.cos(end) * Math.sin(dLng / 2) * Math.sin(dLng / 2)
+    return earth * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+  }
+
+  private distanceText(place: OutingPlace | null): string {
+    if (!this.hasHere || place === null || place.latitude === null || place.longitude === null) {
+      return ''
+    }
+    const km = this.distanceKm(place.latitude, place.longitude)
+    const text = km < 10 ? km.toFixed(1) : km.toFixed(0)
+    return `约 ${text} 公里`
   }
 
   private async useLocation(): Promise<void> {
@@ -268,21 +363,91 @@ struct OutingPage {
           .scrollable(ScrollDirection.Horizontal)
           .scrollBar(BarState.Off)
           .width('100%')
-          if (this.category.length > 0 && this.filteredPlaces().length === 0) {
-            Text('这一类还没有地点')
+        }
+        if (this.invite === null) {
+          Row() {
+            Checkbox()
+              .select(this.skipVisited)
+              .selectedColor(this.mood.soft)
+              .shape(CheckBoxShape.ROUNDED_SQUARE)
+              .onChange((value: boolean) => { this.skipVisited = value })
+            Text('不去已经去过的')
+              .fontSize(FontSizes.bodySmall)
+              .fontColor(this.mood.stone)
+              .margin({ left: 6 })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          Scroll() {
+            Row({ space: 8 }) {
+              Text('不限')
+                .fontSize(FontSizes.bodySmall)
+                .fontColor(this.radiusKm === 0 ? Color.White : this.mood.stone)
+                .backgroundColor(this.radiusKm === 0 ? this.mood.soft : this.mood.blush)
+                .borderRadius(18)
+                .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+                .onClick(() => { void this.chooseRadius(0) })
+              Text('1 公里')
+                .fontSize(FontSizes.bodySmall)
+                .fontColor(this.radiusKm === 1 ? Color.White : this.mood.stone)
+                .backgroundColor(this.radiusKm === 1 ? this.mood.soft : this.mood.blush)
+                .borderRadius(18)
+                .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+                .onClick(() => { void this.chooseRadius(1) })
+              Text('3 公里')
+                .fontSize(FontSizes.bodySmall)
+                .fontColor(this.radiusKm === 3 ? Color.White : this.mood.stone)
+                .backgroundColor(this.radiusKm === 3 ? this.mood.soft : this.mood.blush)
+                .borderRadius(18)
+                .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+                .onClick(() => { void this.chooseRadius(3) })
+              Text('5 公里')
+                .fontSize(FontSizes.bodySmall)
+                .fontColor(this.radiusKm === 5 ? Color.White : this.mood.stone)
+                .backgroundColor(this.radiusKm === 5 ? this.mood.soft : this.mood.blush)
+                .borderRadius(18)
+                .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+                .onClick(() => { void this.chooseRadius(5) })
+              Text('10 公里')
+                .fontSize(FontSizes.bodySmall)
+                .fontColor(this.radiusKm === 10 ? Color.White : this.mood.stone)
+                .backgroundColor(this.radiusKm === 10 ? this.mood.soft : this.mood.blush)
+                .borderRadius(18)
+                .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+                .onClick(() => { void this.chooseRadius(10) })
+            }
+          }
+          .scrollable(ScrollDirection.Horizontal)
+          .scrollBar(BarState.Off)
+          .width('100%')
+          if (this.filterNote().length > 0) {
+            Text(this.filterNote())
               .fontSize(FontSizes.bodySmall)
               .fontColor(this.mood.stone)
           }
         }
-        this.placeCard(this.cardPlace(), this.cardIdle())
+        this.placeCard(this.cardPlace(), this.cardIdle(), this.distanceText(this.cardPlace()))
         if (this.invite === null) {
           if (this.drawnPlace() === null) {
             this.roseButton('去哪玩', () => { this.pickNext() })
           } else {
+            Row() {
+              Checkbox()
+                .select(this.recordMemory)
+                .selectedColor(this.mood.soft)
+                .shape(CheckBoxShape.ROUNDED_SQUARE)
+                .onChange((value: boolean) => { this.recordMemory = value })
+              Text('对方同意后，记一条待完成的时光')
+                .fontSize(FontSizes.bodySmall)
+                .fontColor(this.mood.stone)
+                .margin({ left: 6 })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
             this.roseButton('邀请 TA', () => {
               const place = this.drawnPlace()
               if (place) {
-                void this.run(() => this.vm.repository.createOuting(place.id), '已邀请，等 TA 回应')
+                void this.run(() => this.vm.repository.createOuting(place.id, this.recordMemory), '已邀请，等 TA 回应')
               }
             })
             Text('换一个')
@@ -377,7 +542,7 @@ struct OutingPage {
   }
 
   @Builder
-  placeCard(place: OutingPlace | null, idle: string) {
+  placeCard(place: OutingPlace | null, idle: string, distance: string) {
     Stack({ alignContent: Alignment.Center }) {
       if (this.hasRemoteBackdrop(place)) {
         Image(this.remoteBackdrop(place))
@@ -429,6 +594,12 @@ struct OutingPage {
               .textAlign(TextAlign.Center)
               .maxLines(2)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .margin({ top: 6 })
+          }
+          if (distance.length > 0) {
+            Text(distance)
+              .fontSize(FontSizes.labelSmall)
+              .fontColor('rgba(255,255,255,0.86)')
               .margin({ top: 6 })
           }
         }
