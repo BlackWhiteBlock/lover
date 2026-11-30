@@ -77,6 +77,7 @@ import com.lover.app.core.media.PickGalleryImage
 import com.lover.app.core.media.listMediaImageRequest
 import com.lover.app.core.media.signedMediaImageRequest
 import com.lover.app.core.model.*
+import com.lover.app.feature.outing.OutingEntryBall
 import com.lover.app.feature.outing.OutingHomeBanner
 import com.lover.app.feature.outing.OutingMemoryScreen
 import com.lover.app.feature.outing.OutingScreen
@@ -217,24 +218,6 @@ fun MainScreen(
                             shape = RoundedCornerShape(22.dp),
                             elevation = FloatingActionButtonDefaults.elevation(4.dp, 6.dp),
                         ) { Icon(Icons.Rounded.Add, "新增", tint = Color.White) }
-                    } else if (tab == MainTab.HOME && state.linked) {
-                        val waitingForMe = state.currentOuting?.role == "recipient"
-                        Box {
-                            FloatingActionButton(
-                                onClick = { showOuting = true },
-                                containerColor = mood.soft,
-                                shape = CircleShape,
-                                elevation = FloatingActionButtonDefaults.elevation(4.dp, 6.dp),
-                            ) { Icon(Icons.Rounded.Place, "去哪儿玩", tint = Color.White) }
-                            if (waitingForMe) {
-                                Box(
-                                    Modifier
-                                        .align(Alignment.TopEnd)
-                                        .size(8.dp)
-                                        .background(Color(0xFFE53935), CircleShape),
-                                )
-                            }
-                        }
                     }
                 }
             },
@@ -321,6 +304,14 @@ fun MainScreen(
                     }
                 }
             }
+        }
+
+        if (tab == MainTab.HOME && state.linked && !overlayOpen) {
+            OutingEntryBall(
+                showDot = state.currentOuting?.role == "recipient",
+                onClick = { showOuting = true },
+                modifier = Modifier.fillMaxSize(),
+            )
         }
 
         AnimatedVisibility(

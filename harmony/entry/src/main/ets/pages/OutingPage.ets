@@ -1,5 +1,5 @@
 /**
- * 去哪儿玩 — 对齐安卓 OutingScreen / OutingMemoryScreen。
+ * 去哪玩 — 对齐安卓 OutingScreen / OutingMemoryScreen。
  */
 import { AppNav } from '../core/nav/AppNav'
 import { AppViewModel } from '../core/data/AppViewModel'
@@ -159,7 +159,7 @@ struct OutingPage {
           .fontColor(this.mood.accent)
           .onClick(() => AppNav.back())
         Column() {
-          Text(this.mode === 'memory' ? '待完成 · 邀约' : '去哪儿玩')
+          Text(this.mode === 'memory' ? '待完成 · 邀约' : '去哪玩')
             .fontSize(FontSizes.headlineMedium)
             .fontColor(this.mood.accent)
           if (this.mode !== 'memory') {
@@ -197,20 +197,26 @@ struct OutingPage {
   playBody() {
     Scroll() {
       Column({ space: 12 }) {
-        Text('南京')
-          .fontSize(FontSizes.labelMedium)
-          .fontColor(this.mood.stone)
-        Text('使用当前位置')
-          .fontSize(FontSizes.bodyMedium)
-          .fontColor(this.mood.stone)
-          .onClick(() => { void this.useLocation() })
+        Row() {
+          Text('南京')
+            .fontSize(FontSizes.titleLarge)
+            .fontColor(this.mood.accent)
+          Text('使用当前位置')
+            .fontSize(FontSizes.bodyMedium)
+            .fontColor(this.mood.soft)
+            .padding({ left: 10, right: 2, top: 6, bottom: 6 })
+            .onClick(() => { void this.useLocation() })
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.SpaceBetween)
+        .alignItems(VerticalAlign.Center)
         if (this.cityNote.length > 0) {
           Text(this.cityNote).fontSize(FontSizes.bodySmall).fontColor(this.mood.stone)
         }
         this.placeCard(this.cardPlace(), this.cardIdle())
         if (this.invite === null) {
           if (this.drawnPlace() === null) {
-            this.roseButton('去哪儿玩', () => { this.pickNext() })
+            this.roseButton('去哪玩', () => { this.pickNext() })
           } else {
             this.roseButton('邀请 TA', () => {
               const place = this.drawnPlace()
@@ -308,37 +314,47 @@ struct OutingPage {
 
   @Builder
   placeCard(place: OutingPlace | null, idle: string) {
-    Column() {
-      if (place === null) {
-        Text(idle)
-          .fontSize(FontSizes.headlineMedium)
-          .fontColor(this.mood.accent)
-      } else {
-        Text(place.name)
-          .fontSize(FontSizes.headlineMedium)
-          .fontColor(this.mood.accent)
-          .textAlign(TextAlign.Center)
-        Text(place.blurb)
-          .fontSize(FontSizes.bodyLarge)
-          .fontColor(this.mood.stone)
-          .textAlign(TextAlign.Center)
-          .margin({ top: 8 })
-        Text(place.area)
-          .fontSize(FontSizes.labelSmall)
-          .fontColor(this.mood.stone)
-          .margin({ top: 8 })
+    Stack({ alignContent: Alignment.Center }) {
+      Image(this.backdrop(place))
+        .width('100%')
+        .height(280)
+        .objectFit(ImageFit.Cover)
+      Column()
+        .width('100%')
+        .height(280)
+        .linearGradient({
+          angle: 180,
+          colors: [['#00000000', 0.15], ['#4A2A3278', 1]],
+        })
+      Column() {
+        if (place === null) {
+          Text(idle)
+            .fontSize(FontSizes.headlineMedium)
+            .fontColor(Color.White)
+        } else {
+          Text(place.name)
+            .fontSize(FontSizes.headlineMedium)
+            .fontColor(Color.White)
+            .textAlign(TextAlign.Center)
+          Text(place.blurb)
+            .fontSize(FontSizes.bodyLarge)
+            .fontColor('rgba(255,255,255,0.92)')
+            .textAlign(TextAlign.Center)
+            .margin({ top: 8 })
+          Text(place.area)
+            .fontSize(FontSizes.labelSmall)
+            .fontColor('rgba(255,255,255,0.78)')
+            .margin({ top: 8 })
+        }
       }
+      .width('100%')
+      .padding(28)
+      .alignItems(HorizontalAlign.Center)
     }
     .width('100%')
     .height(280)
     .borderRadius(Radii.large)
-    .linearGradient({
-      angle: 135,
-      colors: [[this.mood.blush, 0], [this.mood.peach, 1]],
-    })
-    .justifyContent(FlexAlign.Center)
-    .alignItems(HorizontalAlign.Center)
-    .padding(28)
+    .clip(true)
   }
 
   @Builder
@@ -375,6 +391,29 @@ struct OutingPage {
   private currentPlaceName(): string {
     const place = this.cardPlace()
     return place !== null ? place.name : ''
+  }
+
+  private backdrop(place: OutingPlace | null): Resource {
+    const name = place === null ? '' : place.name
+    if (name === '玄武湖环湖') {
+      return $r('app.media.outing_xuanwu')
+    }
+    if (name === '颐和路公馆区') {
+      return $r('app.media.outing_yihe')
+    }
+    if (name === '台城') {
+      return $r('app.media.outing_taicheng')
+    }
+    if (name === '清凉山') {
+      return $r('app.media.outing_qingliang')
+    }
+    if (name === '莫愁湖') {
+      return $r('app.media.outing_mochou')
+    }
+    if (name === '老门东') {
+      return $r('app.media.outing_laomendong')
+    }
+    return $r('app.media.outing_idle')
   }
 
   private cardIdle(): string {

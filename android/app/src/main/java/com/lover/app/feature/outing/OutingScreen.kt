@@ -8,27 +8,44 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -40,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -47,11 +65,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.lover.app.R
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -62,6 +88,8 @@ import com.lover.app.core.media.PickGalleryImageAndVideoMultiple
 import com.lover.app.core.model.OutingInvite
 import com.lover.app.core.model.OutingPlace
 import java.util.Locale
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -99,30 +127,53 @@ fun OutingScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(mood.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 22.dp, vertical = 12.dp),
+            .padding(horizontal = 22.dp, vertical = 8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = mood.accent)
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text("去哪儿玩", style = MaterialTheme.typography.headlineMedium, color = mood.accent.copy(alpha = 0.92f))
+                Text("去哪玩", style = MaterialTheme.typography.headlineMedium, color = mood.accent.copy(alpha = 0.92f))
                 Text("WHERE NEXT", style = MaterialTheme.typography.labelSmall, color = mood.stone)
             }
         }
-        Spacer(modifier = Modifier.height(8.dp))
-        Text("南京", style = MaterialTheme.typography.labelMedium, color = mood.stone)
-        TextButton(onClick = {
-            val granted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.ACCESS_COARSE_LOCATION,
-            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-            if (granted) checkCity()
-            else permission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-        }) { Text("使用当前位置", color = mood.stone) }
+        Spacer(modifier = Modifier.height(4.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("南京", style = MaterialTheme.typography.titleLarge, color = mood.accent)
+            Spacer(modifier = Modifier.weight(1f))
+            Text(
+                "使用当前位置",
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable {
+                        val granted = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.ACCESS_COARSE_LOCATION,
+                        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                        if (granted) checkCity()
+                        else permission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = mood.soft,
+            )
+        }
         if (!cityNote.isNullOrBlank()) {
-            Text(cityNote.orEmpty(), color = mood.stone, style = MaterialTheme.typography.bodySmall)
+            Text(
+                cityNote.orEmpty(),
+                modifier = Modifier.padding(start = 12.dp, top = 2.dp),
+                color = mood.stone,
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
         Spacer(modifier = Modifier.height(8.dp))
         when {
@@ -186,8 +237,10 @@ fun OutingMemoryScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(mood.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 22.dp, vertical = 12.dp),
+            .padding(horizontal = 22.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -254,7 +307,7 @@ private fun DrawStage(
     PlaceCard(place = place, idle = "今天去哪儿")
     Spacer(modifier = Modifier.height(18.dp))
     if (place == null) {
-        RoseButton("去哪儿玩", enabled = enabled, onClick = onDraw)
+        RoseButton("去哪玩", enabled = enabled, onClick = onDraw)
     } else {
         RoseButton("邀请 TA", enabled = !busy, onClick = onInvite)
         TextButton(onClick = onDraw, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
@@ -303,7 +356,6 @@ private fun RespondStage(
 
 @Composable
 private fun PlaceCard(place: OutingPlace?, idle: String) {
-    val mood = LocalMood.current
     AnimatedContent(
         targetState = place?.id ?: "idle",
         transitionSpec = {
@@ -316,22 +368,39 @@ private fun PlaceCard(place: OutingPlace?, idle: String) {
             modifier = Modifier
                 .fillMaxWidth()
                 .height(280.dp)
-                .clip(RoundedCornerShape(34.dp))
-                .background(Brush.linearGradient(listOf(mood.blush, mood.peach.copy(alpha = 0.7f)))),
+                .clip(RoundedCornerShape(34.dp)),
             contentAlignment = Alignment.Center,
         ) {
+            Image(
+                painter = painterResource(outingBackdrop(place?.name)),
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.Black.copy(alpha = 0.12f),
+                                Color(0xFF4A2A32).copy(alpha = 0.46f),
+                            ),
+                        ),
+                    ),
+            )
             if (place == null) {
-                Text(idle, style = MaterialTheme.typography.headlineMedium, color = mood.accent.copy(alpha = 0.92f))
+                Text(idle, style = MaterialTheme.typography.headlineMedium, color = Color.White)
             } else {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.padding(28.dp),
                 ) {
-                    Text(place.name, style = MaterialTheme.typography.headlineMedium, color = mood.accent, textAlign = TextAlign.Center)
+                    Text(place.name, style = MaterialTheme.typography.headlineMedium, color = Color.White, textAlign = TextAlign.Center)
                     Spacer(modifier = Modifier.height(10.dp))
-                    Text(place.blurb, color = mood.stone, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
+                    Text(place.blurb, color = Color.White.copy(alpha = 0.92f), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text(place.area, color = mood.stone.copy(alpha = 0.8f), style = MaterialTheme.typography.labelSmall)
+                    Text(place.area, color = Color.White.copy(alpha = 0.78f), style = MaterialTheme.typography.labelSmall)
                 }
             }
         }
@@ -368,6 +437,131 @@ internal fun OutingHomeBanner(
         style = MaterialTheme.typography.titleMedium,
         color = mood.accent,
     )
+}
+
+private fun outingBackdrop(name: String?): Int = when (name) {
+    "玄武湖环湖" -> R.drawable.outing_xuanwu
+    "颐和路公馆区" -> R.drawable.outing_yihe
+    "台城" -> R.drawable.outing_taicheng
+    "清凉山" -> R.drawable.outing_qingliang
+    "莫愁湖" -> R.drawable.outing_mochou
+    "老门东" -> R.drawable.outing_laomendong
+    else -> R.drawable.outing_idle
+}
+
+@Composable
+internal fun OutingEntryBall(
+    showDot: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val mood = LocalMood.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    BoxWithConstraints(modifier) {
+        val ball = 56.dp
+        val edge = 16.dp
+        val minX = edge
+        val maxX = (maxWidth - ball - edge).coerceAtLeast(minX)
+        val minY = statusTop + 8.dp
+        val maxY = (maxHeight - ball - navBottom - 108.dp).coerceAtLeast(minY)
+        var anchorRight by rememberSaveable { mutableStateOf(true) }
+        var yFraction by rememberSaveable { mutableFloatStateOf(1f) }
+        val restX = remember { Animatable(0f) }
+        val restY = remember { Animatable(0f) }
+        var placed by remember { mutableStateOf(false) }
+        var dragging by remember { mutableStateOf(false) }
+        var dragX by remember { mutableFloatStateOf(0f) }
+        var dragY by remember { mutableFloatStateOf(0f) }
+        val scale by animateFloatAsState(if (dragging) 1.12f else 1f, label = "ball-scale")
+        val shownX = if (dragging) dragX else restX.value
+        val shownY = if (dragging) dragY else restY.value
+
+        LaunchedEffect(maxWidth, maxHeight) {
+            if (dragging) return@LaunchedEffect
+            val targetX = with(density) { (if (anchorRight) maxX else minX).toPx() }
+            val span = (maxY - minY).coerceAtLeast(0.dp)
+            val targetY = with(density) { (minY + span * yFraction.coerceIn(0f, 1f)).toPx() }
+            if (!placed) {
+                restX.snapTo(targetX)
+                restY.snapTo(targetY)
+                placed = true
+            } else {
+                restX.animateTo(targetX, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium))
+                restY.animateTo(targetY, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium))
+            }
+        }
+
+        if (!placed) return@BoxWithConstraints
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(shownX.roundToInt(), shownY.roundToInt()) }
+                .size(ball)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    rotationZ = if (dragging) ((dragX - restX.value) / 28f).coerceIn(-8f, 8f) else 0f
+                }
+                .shadow(if (dragging) 16.dp else 6.dp, CircleShape)
+                .clip(CircleShape)
+                .background(mood.soft)
+                .pointerInput(maxWidth, maxHeight) {
+                    var moved = 0f
+                    detectDragGestures(
+                        onDragStart = {
+                            dragging = true
+                            moved = 0f
+                            dragX = restX.value
+                            dragY = restY.value
+                        },
+                        onDrag = { change, drag ->
+                            change.consume()
+                            moved += hypot(drag.x, drag.y)
+                            dragX = (dragX + drag.x).coerceIn(minX.toPx(), maxX.toPx())
+                            dragY = (dragY + drag.y).coerceIn(minY.toPx(), maxY.toPx())
+                        },
+                        onDragEnd = {
+                            val tapped = moved < 12.dp.toPx()
+                            val minXp = minX.toPx()
+                            val maxXp = maxX.toPx()
+                            val minYp = minY.toPx()
+                            val maxYp = maxY.toPx()
+                            anchorRight = dragX >= (minXp + maxXp) / 2f
+                            val span = (maxYp - minYp).coerceAtLeast(1f)
+                            yFraction = ((dragY - minYp) / span).coerceIn(0f, 1f)
+                            val targetX = if (anchorRight) maxXp else minXp
+                            scope.launch {
+                                restX.snapTo(dragX)
+                                restY.snapTo(dragY)
+                                dragging = false
+                                restX.animateTo(
+                                    targetX,
+                                    spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMediumLow),
+                                )
+                            }
+                            if (tapped) onClick()
+                        },
+                        onDragCancel = {
+                            dragging = false
+                        },
+                    )
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Rounded.Place, contentDescription = "去哪玩", tint = Color.White)
+            if (showDot) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 6.dp, end = 6.dp)
+                        .size(8.dp)
+                        .background(Color(0xFFE53935), CircleShape),
+                )
+            }
+        }
+    }
 }
 
 private fun pickPlace(places: List<OutingPlace>, excludeId: String?): OutingPlace? {

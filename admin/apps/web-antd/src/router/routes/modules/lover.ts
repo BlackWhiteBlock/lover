@@ -20,7 +20,7 @@ const routes: RouteRecordRaw[] = [
     path: '/couples',
   },
   {
-    meta: { icon: 'lucide:map-pin', order: 30, title: '去哪儿玩' },
+    meta: { icon: 'lucide:map-pin', order: 30, title: '去哪玩' },
     name: 'Outing',
     path: '/outing',
     children: [

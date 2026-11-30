@@ -22,6 +22,7 @@ import {
 } from './HomeSections'
 import { TimelineGalleryContent } from './TimelineGallery'
 import { OutingPageParams } from './OutingPage'
+import { Area, curves } from '@kit.ArkUI'
 import {
   EmptyCoupleCard, IncomingBindCard, BoundCoupleCard, ProfileSettingRow, bindInviterLabel,
 } from './ProfileSections'
@@ -44,6 +45,15 @@ struct MainPage {
   @State noticeMessage: string | null = null
   @State promptTogetherDate: boolean = false
   @State togetherDraft: string = ''
+  @State ballX: number = 0
+  @State ballY: number = 0
+  @State ballDragging: boolean = false
+  @State homeWidth: number = 0
+  @State homeHeight: number = 0
+  private ballReady: boolean = false
+  private ballStartX: number = 0
+  private ballStartY: number = 0
+  private ballMoved: number = 0
   private vm: AppViewModel = AppViewModel.getInstance()
   private syncTimer: number = -1
 
@@ -266,30 +276,66 @@ struct MainPage {
       .backgroundColor(this.mood.background)
 
       if (this.currentIndex === (MainTab.HOME as number) && this.vm.data.linked) {
-        Stack({ alignContent: Alignment.TopEnd }) {
-          Button() {
-            Text('去')
-              .fontSize(16)
-              .fontColor(Color.White)
-          }
-          .width(56)
-          .height(56)
-          .borderRadius(28)
-          .backgroundColor(this.mood.soft)
-          .onClick(() => AppNav.push('pages/OutingPage'))
+        Stack({ alignContent: Alignment.Center }) {
+          Text('去')
+            .fontSize(16)
+            .fontColor(Color.White)
           if (this.incomingOuting()) {
             Row()
               .width(8)
               .height(8)
               .borderRadius(4)
               .backgroundColor('#E53935')
-              .margin({ top: 4, right: 4 })
+              .position({ x: 42, y: 6 })
           }
         }
         .width(56)
         .height(56)
-        .align(Alignment.BottomEnd)
-        .margin({ right: 18, bottom: 96 })
+        .borderRadius(28)
+        .backgroundColor(this.mood.soft)
+        .shadow({
+          radius: this.ballDragging ? 18 : 8,
+          color: 'rgba(184,79,102,0.35)',
+          offsetY: this.ballDragging ? 8 : 4,
+        })
+        .scale({
+          x: this.ballDragging ? 1.12 : 1,
+          y: this.ballDragging ? 1.12 : 1,
+        })
+        .position({ x: this.ballX, y: this.ballY })
+        .gesture(
+          PanGesture({ direction: PanDirection.All })
+            .onActionStart(() => {
+              this.ballDragging = true
+              this.ballStartX = this.ballX
+              this.ballStartY = this.ballY
+              this.ballMoved = 0
+            })
+            .onActionUpdate((event: GestureEvent) => {
+              const dx = event.offsetX
+              const dy = event.offsetY
+              this.ballMoved = Math.sqrt(dx * dx + dy * dy)
+              const maxX = Math.max(16, this.homeWidth - 56 - 16)
+              const maxY = Math.max(12, this.homeHeight - 56 - 108)
+              this.ballX = Math.min(maxX, Math.max(16, this.ballStartX + dx))
+              this.ballY = Math.min(maxY, Math.max(12, this.ballStartY + dy))
+            })
+            .onActionEnd(() => {
+              const tapped = this.ballMoved < 8
+              const maxX = Math.max(16, this.homeWidth - 56 - 16)
+              const targetX = (this.ballX + 28) < this.homeWidth / 2 ? 16 : maxX
+              this.getUIContext().animateTo({
+                duration: 420,
+                curve: curves.cubicBezierCurve(0.22, 1.35, 0.36, 1),
+              }, () => {
+                this.ballX = targetX
+                this.ballDragging = false
+              })
+              if (tapped) {
+                AppNav.push('pages/OutingPage')
+              }
+            })
+        )
       }
 
       // Notices
@@ -393,6 +439,15 @@ struct MainPage {
     }
     .width('100%')
     .height('100%')
+    .onAreaChange((_old: Area, neu: Area) => {
+      this.homeWidth = neu.width as number
+      this.homeHeight = neu.height as number
+      if (!this.ballReady && this.homeWidth > 0 && this.homeHeight > 0) {
+        this.ballX = this.homeWidth - 56 - 16
+        this.ballY = Math.max(12, this.homeHeight - 56 - 108)
+        this.ballReady = true
+      }
+    })
   }
 
   selectTab(tab: MainTab): void {
