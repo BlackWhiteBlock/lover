@@ -90,6 +90,7 @@ export interface OutingPlace {
   blurb: string;
   city: string;
   id?: string;
+  imageUrl?: string | null;
   name: string;
   sortOrder: number;
 }
@@ -160,6 +161,14 @@ export function updatePlace(id: string, body: OutingPlace) {
 
 export function deletePlace(id: string) {
   return requestClient.delete(`/admin/outing-places/${id}`);
+}
+
+export function uploadPlaceImage(id: string, file: File) {
+  return requestClient.upload<{ imageUrl: string }>(
+    `/admin/outing-places/${id}/image`,
+    { file },
+    { timeout: 60_000 },
+  );
 }
 
 export function listOutings(params: {

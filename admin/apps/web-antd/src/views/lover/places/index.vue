@@ -19,12 +19,17 @@ import {
   deletePlace,
   listPlaces,
   updatePlace,
+  uploadPlaceImage,
   type OutingPlace,
 } from '#/api/lover';
 
 const items = ref<OutingPlace[]>([]);
 const open = ref(false);
 const editingId = ref('');
+const currentImage = ref('');
+const previewUrl = ref('');
+const picked = ref<File | null>(null);
+const fileInput = ref<HTMLInputElement | null>(null);
 const form = reactive<OutingPlace>({
   active: true,
   area: '',
@@ -35,6 +40,7 @@ const form = reactive<OutingPlace>({
 });
 
 const columns = [
+  { key: 'image', title: '背景', width: 112 },
   { dataIndex: 'city', title: '城市' },
   { dataIndex: 'name', title: '地点' },
   { dataIndex: 'area', title: '区域' },
@@ -48,6 +54,14 @@ async function load() {
   items.value = (await listPlaces()).items;
 }
 
+function resetImage() {
+  if (previewUrl.value) URL.revokeObjectURL(previewUrl.value);
+  previewUrl.value = '';
+  picked.value = null;
+  currentImage.value = '';
+  if (fileInput.value) fileInput.value.value = '';
+}
+
 function blank() {
   editingId.value = '';
   form.city = '南京';
@@ -56,6 +70,7 @@ function blank() {
   form.blurb = '';
   form.sortOrder = items.value.length + 1;
   form.active = true;
+  resetImage();
   open.value = true;
 }
 
@@ -68,15 +83,53 @@ function edit(row: OutingPlace | Record<string, any>) {
   form.blurb = place.blurb;
   form.sortOrder = place.sortOrder;
   form.active = place.active;
+  resetImage();
+  currentImage.value = place.imageUrl || '';
   open.value = true;
 }
 
+function onFile(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    message.warning('请上传 JPG、PNG 或 WebP');
+    input.value = '';
+    return;
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    message.warning('背景图不能超过 5MB');
+    input.value = '';
+    return;
+  }
+  if (previewUrl.value) URL.revokeObjectURL(previewUrl.value);
+  picked.value = file;
+  previewUrl.value = URL.createObjectURL(file);
+}
+
 async function save() {
-  const body = { ...form };
-  if (editingId.value) {
-    await updatePlace(editingId.value, body);
+  const body: OutingPlace = {
+    active: form.active,
+    area: form.area,
+    blurb: form.blurb,
+    city: form.city,
+    name: form.name,
+    sortOrder: form.sortOrder,
+  };
+  let id = editingId.value;
+  if (id) {
+    await updatePlace(id, body);
   } else {
-    await createPlace(body);
+    const created = await createPlace(body);
+    id = created.id || '';
+    editingId.value = id;
+  }
+  if (picked.value && id) {
+    const uploaded = await uploadPlaceImage(id, picked.value);
+    currentImage.value = uploaded.imageUrl;
+    if (previewUrl.value) URL.revokeObjectURL(previewUrl.value);
+    previewUrl.value = '';
+    picked.value = null;
   }
   message.success('已保存');
   open.value = false;
@@ -99,7 +152,11 @@ onMounted(load);
     <Button class="mb-4" type="primary" @click="blank">新增地点</Button>
     <Table :columns="columns" :data-source="items" :pagination="false" row-key="id">
       <template #bodyCell="{ column, record }">
-        <template v-if="column.key === 'active'">{{ record.active ? '是' : '否' }}</template>
+        <template v-if="column.key === 'image'">
+          <img v-if="record.imageUrl" :src="record.imageUrl" alt="" class="place-thumb" />
+          <span v-else class="text-xs text-stone-400">内置</span>
+        </template>
+        <template v-else-if="column.key === 'active'">{{ record.active ? '是' : '否' }}</template>
         <template v-else-if="column.key === 'action'">
           <Space>
             <Button type="link" @click="edit(record)">编辑</Button>
@@ -108,7 +165,7 @@ onMounted(load);
         </template>
       </template>
     </Table>
-    <Modal v-model:open="open" title="地点" @ok="save">
+    <Modal v-model:open="open" :width="640" title="地点" @ok="save">
       <Form layout="vertical">
         <FormItem label="城市"><Input v-model:value="form.city" /></FormItem>
         <FormItem label="地点"><Input v-model:value="form.name" /></FormItem>
@@ -116,7 +173,56 @@ onMounted(load);
         <FormItem label="一句话"><Input v-model:value="form.blurb" /></FormItem>
         <FormItem label="排序"><InputNumber v-model:value="form.sortOrder" :min="0" /></FormItem>
         <FormItem label="上架"><Switch v-model:checked="form.active" /></FormItem>
+        <FormItem label="卡片背景">
+          <p class="spec">
+            这张图是抽到该地点时卡片的背景，地点名、一句话和区域会叠在图的下半部分。
+          </p>
+          <p class="spec">推荐规格：横图 16:9，1600×900 或 1920×1080。JPG、PNG 或 WebP，建议不超过 2MB，最大 5MB。画面主体放在中间偏上，下半部分会压一层深色。</p>
+          <p class="spec">未上传时，App 继续使用内置背景。更换后，已绑定的两端下次打开都会看到新图。</p>
+          <img
+            v-if="previewUrl || currentImage"
+            :src="previewUrl || currentImage"
+            alt=""
+            class="place-preview"
+          />
+          <input
+            ref="fileInput"
+            accept="image/jpeg,image/png,image/webp"
+            type="file"
+            @change="onFile"
+          />
+        </FormItem>
       </Form>
     </Modal>
   </div>
 </template>
+
+<style scoped>
+.spec {
+  margin: 0 0 8px;
+  color: #857a78;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.place-thumb,
+.place-preview {
+  display: block;
+  object-fit: cover;
+  background: #f6eee9;
+}
+
+.place-thumb {
+  width: 96px;
+  height: 54px;
+  border-radius: 8px;
+}
+
+.place-preview {
+  width: 100%;
+  max-width: 480px;
+  height: 180px;
+  margin-bottom: 12px;
+  border-radius: 16px;
+}
+</style>

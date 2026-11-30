@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { AppContext, AuthHandler } from '../types.js';
 import { badRequest, conflict, forbidden, notFound } from '../errors.js';
 import { canCompleteOuting, outingRole } from '../outing-rules.js';
+import { readOutingPlaceImage, signOutingPlaceImage } from '../outing-place-image.js';
 import { getActiveCoupleLink, partnerIdFromLink } from './spaces.js';
 
 const idSchema = z.object({ id: z.string().uuid() }).strict();
@@ -22,6 +23,8 @@ type PlaceRow = {
   name: string;
   blurb: string;
   area: string;
+  imageKey: string | null;
+  imageMime: string | null;
 };
 
 type InviteRow = {
@@ -36,9 +39,11 @@ type InviteRow = {
   name: string;
   blurb: string;
   area: string;
+  imageKey: string | null;
+  imageMime: string | null;
 };
 
-function presentInvite(row: InviteRow, userId: string) {
+async function presentInvite(context: AppContext, row: InviteRow, userId: string) {
   return {
     id: row.id,
     status: row.status,
@@ -51,14 +56,21 @@ function presentInvite(row: InviteRow, userId: string) {
       name: row.name,
       blurb: row.blurb,
       area: row.area,
+      imageUrl: await signOutingPlaceImage(context, {
+        id: row.placeId,
+        imageKey: row.imageKey,
+        imageMime: row.imageMime,
+      }),
     },
   };
 }
 
+const placeImageColumns = `p.image_key as "imageKey", p.image_mime as "imageMime"`;
+
 const inviteSelect = `
   select i.id, i.initiator_id as "initiatorId", i.recipient_id as "recipientId",
          i.status, i.media_item_id as "mediaItemId", i.created_at as "createdAt",
-         p.id as "placeId", p.city, p.name, p.blurb, p.area
+         p.id as "placeId", p.city, p.name, p.blurb, p.area, ${placeImageColumns}
   from outing_invites i
   join outing_places p on p.id = i.place_id
 `;
@@ -72,16 +84,30 @@ async function requireLink(context: AppContext, userId: string) {
 export function registerOutings(app: FastifyInstance, context: AppContext, auth: AuthHandler) {
   const { db } = context;
 
+  app.get('/api/outing-place-images/:id', async (request, reply) => {
+    idSchema.parse(request.params);
+    return readOutingPlaceImage(context, request, reply);
+  });
+
   app.get('/api/outing-places', { preHandler: auth }, async (request) => {
     await requireLink(context, request.user.id);
     const result = await db.query<PlaceRow>(
-      `select id, city, name, blurb, area
+      `select id, city, name, blurb, area,
+              image_key as "imageKey", image_mime as "imageMime"
        from outing_places
        where active
        order by city, sort_order, name`,
     );
     const city = result.rows[0]?.city ?? '南京';
-    return { city, places: result.rows };
+    const places = await Promise.all(result.rows.map(async (row) => ({
+      id: row.id,
+      city: row.city,
+      name: row.name,
+      blurb: row.blurb,
+      area: row.area,
+      imageUrl: await signOutingPlaceImage(context, row),
+    })));
+    return { city, places };
   });
 
   app.get('/api/outings/current', { preHandler: auth }, async (request) => {
@@ -93,7 +119,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
       [link.id],
     );
     const row = result.rows[0];
-    return { invite: row ? presentInvite(row, request.user.id) : null };
+    return { invite: row ? await presentInvite(context, row, request.user.id) : null };
   });
 
   app.get('/api/outings/pending-memories', { preHandler: auth }, async (request) => {
@@ -129,7 +155,9 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
     const link = await requireLink(context, request.user.id);
     const input = createSchema.parse(request.body);
     const place = await db.query<PlaceRow>(
-      `select id, city, name, blurb, area from outing_places where id = $1 and active`,
+      `select id, city, name, blurb, area,
+              image_key as "imageKey", image_mime as "imageMime"
+       from outing_places where id = $1 and active`,
       [input.placeId],
     );
     if (!place.rows[0]) throw notFound('地点不存在');
@@ -143,12 +171,12 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
          )
          select i.id, i.initiator_id as "initiatorId", i.recipient_id as "recipientId",
                 i.status, i.media_item_id as "mediaItemId", i.created_at as "createdAt",
-                p.id as "placeId", p.city, p.name, p.blurb, p.area
+                p.id as "placeId", p.city, p.name, p.blurb, p.area, ${placeImageColumns}
          from inserted i
          join outing_places p on p.id = i.place_id`,
         [link.id, request.user.id, recipientId, input.placeId],
       );
-      return reply.code(201).send(presentInvite(created.rows[0]!, request.user.id));
+      return reply.code(201).send(await presentInvite(context, created.rows[0]!, request.user.id));
     } catch (error) {
       if (isUniqueViolation(error)) {
         throw conflict('OUTING_PENDING', '已经有一条邀约在等回应');
@@ -192,7 +220,8 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
         const locked = await client.query<InviteRow & { placeName: string }>(
           `select i.id, i.initiator_id as "initiatorId", i.recipient_id as "recipientId",
                   i.status, i.media_item_id as "mediaItemId", i.created_at as "createdAt",
-                  p.id as "placeId", p.city, p.name, p.blurb, p.area, p.name as "placeName"
+                  p.id as "placeId", p.city, p.name, p.blurb, p.area, p.name as "placeName",
+                  ${placeImageColumns}
            from outing_invites i
            join outing_places p on p.id = i.place_id
            where i.id = $1 and i.couple_link_id = $2
@@ -221,7 +250,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
         );
         if (!updated.rowCount) throw conflict('OUTING_CLOSED', '邀约已处理');
         return {
-          ...presentInvite({ ...row, mediaItemId: mediaId, status: 'accepted' }, request.user.id),
+          ...(await presentInvite(context, { ...row, mediaItemId: mediaId, status: 'accepted' }, request.user.id)),
           mediaDate: today,
         };
       });

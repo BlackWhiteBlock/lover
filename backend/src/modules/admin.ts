@@ -5,6 +5,8 @@ import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { formatCalendarDate, lovingDays } from '../domain.js';
 import { conflict, notFound, unauthorized } from '../errors.js';
+import { saveOutingPlaceImage, signOutingPlaceImage } from '../outing-place-image.js';
+import { createStorageProvider } from '../storage/provider.js';
 import type { AppContext } from '../types.js';
 
 const SESSION_DAYS = 7;
@@ -419,12 +421,33 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
   });
 
   app.get('/api/admin/outing-places', auth, async () => {
-    const rows = await db.query(
-      `select id, city, name, blurb, area, sort_order as "sortOrder", active
+    const rows = await db.query<{
+      id: string;
+      city: string;
+      name: string;
+      blurb: string;
+      area: string;
+      sortOrder: number;
+      active: boolean;
+      imageKey: string | null;
+      imageMime: string | null;
+    }>(
+      `select id, city, name, blurb, area, sort_order as "sortOrder", active,
+              image_key as "imageKey", image_mime as "imageMime"
        from outing_places
        order by city asc, sort_order asc, name asc`,
     );
-    return { items: rows.rows };
+    const items = await Promise.all(rows.rows.map(async (row) => ({
+      id: row.id,
+      city: row.city,
+      name: row.name,
+      blurb: row.blurb,
+      area: row.area,
+      sortOrder: row.sortOrder,
+      active: row.active,
+      imageUrl: await signOutingPlaceImage(context, row),
+    })));
+    return { items };
   });
 
   app.post('/api/admin/outing-places', auth, async (request, reply) => {
@@ -456,15 +479,33 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
     return { id, ...input };
   });
 
+  app.post('/api/admin/outing-places/:id/image', auth, async (request) => {
+    const admin = requireAdmin(request);
+    const { id } = uuidParams.parse(request.params);
+    const imageUrl = await saveOutingPlaceImage(context, id, request);
+    if (imageUrl === null) throw notFound('地点不存在');
+    await writeAudit(db, admin.id, 'outing_place.image', 'outing_place', id, '更换背景图');
+    return { imageUrl };
+  });
+
   app.delete('/api/admin/outing-places/:id', auth, async (request) => {
     const admin = requireAdmin(request);
     const { id } = uuidParams.parse(request.params);
+    const found = await db.query<{ imageKey: string | null }>(
+      `select image_key as "imageKey" from outing_places where id = $1`,
+      [id],
+    );
+    const imageKey = found.rows[0]?.imageKey ?? null;
+    if (!found.rowCount) throw notFound('地点不存在');
     try {
       const removed = await db.query(`delete from outing_places where id = $1`, [id]);
       if (!removed.rowCount) throw notFound('地点不存在');
     } catch (error) {
       if (isForeignKey(error)) throw conflict('PLACE_IN_USE', '已有邀约使用该地点，请改为下架');
       throw error;
+    }
+    if (imageKey) {
+      await createStorageProvider(context.config).deleteObject(imageKey).catch(() => {});
     }
     await writeAudit(db, admin.id, 'outing_place.delete', 'outing_place', id, '删除地点');
     return { ok: true };

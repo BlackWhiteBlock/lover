@@ -692,6 +692,7 @@ export class OutingPlace {
   name: string = ''
   blurb: string = ''
   area: string = ''
+  imageUrl: string = ''
 
   static fromJson(json: JsonMap): OutingPlace {
     const obj = json as JsonObject
@@ -701,6 +702,7 @@ export class OutingPlace {
     place.name = (obj.name as string) ?? ''
     place.blurb = (obj.blurb as string) ?? ''
     place.area = (obj.area as string) ?? ''
+    place.imageUrl = (obj.imageUrl as string) ?? ''
     return place
   }
 }

@@ -20,6 +20,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -60,6 +61,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -74,6 +76,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import coil.compose.AsyncImage
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -85,10 +88,10 @@ import com.lover.app.core.design.LocalMood
 import com.lover.app.core.design.LoverDateField
 import com.lover.app.core.design.SoftTextField
 import com.lover.app.core.media.PickGalleryImageAndVideoMultiple
+import com.lover.app.core.media.signedMediaImageRequest
 import com.lover.app.core.model.OutingInvite
 import com.lover.app.core.model.OutingPlace
 import java.util.Locale
-import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -371,12 +374,22 @@ private fun PlaceCard(place: OutingPlace?, idle: String) {
                 .clip(RoundedCornerShape(34.dp)),
             contentAlignment = Alignment.Center,
         ) {
-            Image(
-                painter = painterResource(outingBackdrop(place?.name)),
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
-            )
+            val remote = place?.imageUrl?.takeIf { it.isNotBlank() }
+            if (remote != null) {
+                AsyncImage(
+                    model = signedMediaImageRequest(LocalContext.current, remote),
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            } else {
+                Image(
+                    painter = painterResource(outingBackdrop(place?.name)),
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -478,6 +491,7 @@ internal fun OutingEntryBall(
         val scale by animateFloatAsState(if (dragging) 1.12f else 1f, label = "ball-scale")
         val shownX = if (dragging) dragX else restX.value
         val shownY = if (dragging) dragY else restY.value
+        val openPage by rememberUpdatedState(onClick)
 
         LaunchedEffect(maxWidth, maxHeight) {
             if (dragging) return@LaunchedEffect
@@ -507,23 +521,22 @@ internal fun OutingEntryBall(
                 .shadow(if (dragging) 16.dp else 6.dp, CircleShape)
                 .clip(CircleShape)
                 .background(mood.soft)
+                .pointerInput(Unit) {
+                    detectTapGestures(onTap = { openPage() })
+                }
                 .pointerInput(maxWidth, maxHeight) {
-                    var moved = 0f
                     detectDragGestures(
                         onDragStart = {
                             dragging = true
-                            moved = 0f
                             dragX = restX.value
                             dragY = restY.value
                         },
                         onDrag = { change, drag ->
                             change.consume()
-                            moved += hypot(drag.x, drag.y)
                             dragX = (dragX + drag.x).coerceIn(minX.toPx(), maxX.toPx())
                             dragY = (dragY + drag.y).coerceIn(minY.toPx(), maxY.toPx())
                         },
                         onDragEnd = {
-                            val tapped = moved < 12.dp.toPx()
                             val minXp = minX.toPx()
                             val maxXp = maxX.toPx()
                             val minYp = minY.toPx()
@@ -541,7 +554,6 @@ internal fun OutingEntryBall(
                                     spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMediumLow),
                                 )
                             }
-                            if (tapped) onClick()
                         },
                         onDragCancel = {
                             dragging = false

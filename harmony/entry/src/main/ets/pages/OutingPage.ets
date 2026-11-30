@@ -315,10 +315,17 @@ struct OutingPage {
   @Builder
   placeCard(place: OutingPlace | null, idle: string) {
     Stack({ alignContent: Alignment.Center }) {
-      Image(this.backdrop(place))
-        .width('100%')
-        .height(280)
-        .objectFit(ImageFit.Cover)
+      if (this.hasRemoteBackdrop(place)) {
+        Image(this.remoteBackdrop(place))
+          .width('100%')
+          .height(280)
+          .objectFit(ImageFit.Cover)
+      } else {
+        Image(this.backdrop(place))
+          .width('100%')
+          .height(280)
+          .objectFit(ImageFit.Cover)
+      }
       Column()
         .width('100%')
         .height(280)
@@ -391,6 +398,14 @@ struct OutingPage {
   private currentPlaceName(): string {
     const place = this.cardPlace()
     return place !== null ? place.name : ''
+  }
+
+  private hasRemoteBackdrop(place: OutingPlace | null): boolean {
+    return place !== null && place.imageUrl.length > 0
+  }
+
+  private remoteBackdrop(place: OutingPlace | null): string {
+    return place !== null ? place.imageUrl : ''
   }
 
   private backdrop(place: OutingPlace | null): Resource {

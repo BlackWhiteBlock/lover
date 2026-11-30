@@ -445,6 +445,7 @@ data class OutingPlace(
     val name: String,
     val blurb: String = "",
     val area: String = "",
+    val imageUrl: String? = null,
 )
 
 @Serializable

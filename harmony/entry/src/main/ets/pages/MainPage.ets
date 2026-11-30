@@ -53,7 +53,6 @@ struct MainPage {
   private ballReady: boolean = false
   private ballStartX: number = 0
   private ballStartY: number = 0
-  private ballMoved: number = 0
   private vm: AppViewModel = AppViewModel.getInstance()
   private syncTimer: number = -1
 
@@ -304,37 +303,35 @@ struct MainPage {
         })
         .position({ x: this.ballX, y: this.ballY })
         .gesture(
-          PanGesture({ direction: PanDirection.All })
-            .onActionStart(() => {
-              this.ballDragging = true
-              this.ballStartX = this.ballX
-              this.ballStartY = this.ballY
-              this.ballMoved = 0
-            })
-            .onActionUpdate((event: GestureEvent) => {
-              const dx = event.offsetX
-              const dy = event.offsetY
-              this.ballMoved = Math.sqrt(dx * dx + dy * dy)
-              const maxX = Math.max(16, this.homeWidth - 56 - 16)
-              const maxY = Math.max(12, this.homeHeight - 56 - 108)
-              this.ballX = Math.min(maxX, Math.max(16, this.ballStartX + dx))
-              this.ballY = Math.min(maxY, Math.max(12, this.ballStartY + dy))
-            })
-            .onActionEnd(() => {
-              const tapped = this.ballMoved < 8
-              const maxX = Math.max(16, this.homeWidth - 56 - 16)
-              const targetX = (this.ballX + 28) < this.homeWidth / 2 ? 16 : maxX
-              this.getUIContext().animateTo({
-                duration: 420,
-                curve: curves.cubicBezierCurve(0.22, 1.35, 0.36, 1),
-              }, () => {
-                this.ballX = targetX
-                this.ballDragging = false
+          GestureGroup(GestureMode.Exclusive,
+            PanGesture({ direction: PanDirection.All, distance: 18 })
+              .onActionStart(() => {
+                this.ballDragging = true
+                this.ballStartX = this.ballX
+                this.ballStartY = this.ballY
               })
-              if (tapped) {
+              .onActionUpdate((event: GestureEvent) => {
+                const maxX = Math.max(16, this.homeWidth - 56 - 16)
+                const maxY = Math.max(12, this.homeHeight - 56 - 108)
+                this.ballX = Math.min(maxX, Math.max(16, this.ballStartX + event.offsetX))
+                this.ballY = Math.min(maxY, Math.max(12, this.ballStartY + event.offsetY))
+              })
+              .onActionEnd(() => {
+                const maxX = Math.max(16, this.homeWidth - 56 - 16)
+                const targetX = (this.ballX + 28) < this.homeWidth / 2 ? 16 : maxX
+                this.getUIContext().animateTo({
+                  duration: 420,
+                  curve: curves.cubicBezierCurve(0.22, 1.35, 0.36, 1),
+                }, () => {
+                  this.ballX = targetX
+                  this.ballDragging = false
+                })
+              }),
+            TapGesture({ count: 1 })
+              .onAction(() => {
                 AppNav.push('pages/OutingPage')
-              }
-            })
+              }),
+          )
         )
       }
 
