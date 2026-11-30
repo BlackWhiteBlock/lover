@@ -371,7 +371,9 @@ jobs:
         run: |
           ssh -i ~/.ssh/deploy_key -p "$SSH_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
             "mkdir -p '$ADMIN_DEPLOY_PATH'"
+          # 宝塔会在站点目录放不可删除的 .user.ini，--delete 不能动它。
           rsync -az --delete \
             -e "ssh -i ~/.ssh/deploy_key -p $SSH_PORT" \
             --exclude '*.zip' \
+            --filter 'protect .user.ini' \
             admin/apps/web-antd/dist/ "$DEPLOY_USER@$DEPLOY_HOST:$ADMIN_DEPLOY_PATH/"
