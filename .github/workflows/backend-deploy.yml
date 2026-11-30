@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - 'backend/**'
+      - 'admin/**'
       - '.github/workflows/backend-deploy.yml'
   workflow_dispatch:
 
@@ -55,6 +56,7 @@ jobs:
       DEPLOY_PORT: ${{ vars.BACKEND_DEPLOY_PORT || '4001' }}
       PM2_APP_NAME: ${{ vars.BACKEND_PM2_APP_NAME || 'lover-backend' }}
       NPM_REGISTRY: ${{ vars.BACKEND_NPM_REGISTRY || 'https://registry.npmmirror.com' }}
+      ADMIN_DEPLOY_PATH: ${{ vars.ADMIN_DEPLOY_PATH || '/opt/lover/admin' }}
       BACKEND_ENV_FILE: ${{ secrets.BACKEND_ENV_FILE }}
     steps:
       - name: Checkout
@@ -98,8 +100,15 @@ jobs:
             echo "::error::DEPLOY_PORT=4000 is reserved for Family on this host. Use 4001 (or another free port) via BACKEND_DEPLOY_PORT."
             exit 1
           fi
+          case "$ADMIN_DEPLOY_PATH" in
+            */family/*|/opt/family|/opt/family/*)
+              echo "::error::ADMIN_DEPLOY_PATH='$ADMIN_DEPLOY_PATH' overlaps Family. Use /opt/lover/admin."
+              exit 1
+              ;;
+          esac
 
           echo "Deploy path: $DEPLOY_PATH"
+          echo "Admin static path: $ADMIN_DEPLOY_PATH"
           echo "Deploy port fallback: $DEPLOY_PORT"
           echo "PM2 app name: $PM2_APP_NAME"
 
@@ -330,3 +339,39 @@ jobs:
             echo "Co-hosted family-backend is still present in PM2 (untouched)."
           fi
           REMOTE
+
+      - name: Setup Node.js for admin
+        if: steps.deployment-config.outputs.enabled == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup pnpm
+        if: steps.deployment-config.outputs.enabled == 'true'
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.16.0
+          package_json_file: admin/package.json
+
+      - name: Build admin static site
+        if: steps.deployment-config.outputs.enabled == 'true'
+        working-directory: admin
+        env:
+          VITE_GLOB_API_URL: /api
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @vben/web-antd build
+          test -f apps/web-antd/dist/index.html
+
+      - name: Publish admin static files
+        if: steps.deployment-config.outputs.enabled == 'true'
+        env:
+          DEPLOY_HOST: ${{ secrets.BACKEND_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.BACKEND_DEPLOY_USER }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -p "$SSH_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
+            "mkdir -p '$ADMIN_DEPLOY_PATH'"
+          rsync -az --delete \
+            -e "ssh -i ~/.ssh/deploy_key -p $SSH_PORT" \
+            --exclude '*.zip' \
+            admin/apps/web-antd/dist/ "$DEPLOY_USER@$DEPLOY_HOST:$ADMIN_DEPLOY_PATH/"

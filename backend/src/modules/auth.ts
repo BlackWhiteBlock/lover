@@ -237,6 +237,18 @@ export function registerAuth(app: FastifyInstance, context: AppContext) {
     if (claims.type !== 'refresh' || typeof claims.sub !== 'string' || typeof claims.sid !== 'string') {
       throw unauthorized('刷新令牌无效');
     }
+    const banned = await db.query<{ disabledAt: Date | string | null }>(
+      `select disabled_at as "disabledAt" from users where id = $1`,
+      [claims.sub],
+    );
+    if (banned.rows[0]?.disabledAt) {
+      await db.query(
+        `update auth_sessions set revoked_at = now()
+         where user_id = $1 and revoked_at is null`,
+        [claims.sub],
+      );
+      throw forbidden('账号已停用');
+    }
     const nextRefresh = signRefresh(context, claims.sub, claims.sid);
     const rotated = await db.query(
       `update auth_sessions set refresh_token_hash = $4, last_used_at = now()
@@ -342,7 +354,8 @@ export function createAuthHandler(context: AppContext): AuthHandler {
               u.profile_completed as "profileCompleted",
               u.personal_space_id as "personalSpaceId"
        from users u join auth_sessions s on s.user_id = u.id
-       where u.id = $1 and s.id = $2 and s.revoked_at is null and s.expires_at > now()`,
+       where u.id = $1 and s.id = $2 and s.revoked_at is null and s.expires_at > now()
+         and u.disabled_at is null`,
       [claims.sub, claims.sid],
     );
     if (!result.rowCount) throw unauthorized('会话已失效');
@@ -366,28 +379,32 @@ async function issueAuthSessionWithClient(
   phone: string,
   nickname?: string,
 ) {
-  let userResult = await client.query<AuthUser>(
+  let userResult = await client.query<AuthUser & { disabledAt: Date | string | null }>(
     `select id, phone, nickname, avatar_url as "avatarUrl",
             gender, birthday::text as birthday,
             profile_completed as "profileCompleted",
             personal_space_id as "personalSpaceId",
-            created_at as "createdAt"
+            created_at as "createdAt",
+            disabled_at as "disabledAt"
      from users where phone = $1`,
     [phone],
   );
   const isNewUser = !userResult.rowCount;
   if (isNewUser) {
-    userResult = await client.query<AuthUser>(
+    userResult = await client.query<AuthUser & { disabledAt: Date | string | null }>(
       `insert into users(phone, nickname) values ($1, $2)
        returning id, phone, nickname, avatar_url as "avatarUrl",
                  gender, birthday::text as birthday,
                  profile_completed as "profileCompleted",
                  personal_space_id as "personalSpaceId",
-                 created_at as "createdAt"`,
+                 created_at as "createdAt",
+                 disabled_at as "disabledAt"`,
       [phone, nickname ?? `用户${phone.slice(-4)}`],
     );
   }
-  const user = userResult.rows[0]!;
+  const loaded = userResult.rows[0]!;
+  if (loaded.disabledAt) throw forbidden('账号已停用');
+  const { disabledAt: _disabledAt, ...user } = loaded;
   // 单端登录：新登录立即作废该用户其它未过期会话，旧设备下次请求会 401。
   await client.query(
     `update auth_sessions

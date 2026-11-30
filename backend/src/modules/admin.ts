@@ -1,0 +1,596 @@
+import { createHash, randomBytes } from 'node:crypto';
+import bcrypt from 'bcryptjs';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { PoolClient } from 'pg';
+import { z } from 'zod';
+import { formatCalendarDate, lovingDays } from '../domain.js';
+import { conflict, notFound, unauthorized } from '../errors.js';
+import type { AppContext } from '../types.js';
+
+const SESSION_DAYS = 7;
+
+const loginSchema = z.object({
+  username: z.string().trim().min(1).max(40),
+  password: z.string().min(1).max(200),
+}).strict();
+
+const pageSchema = z.object({
+  q: z.string().trim().max(40).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+const linkQuerySchema = pageSchema.extend({
+  status: z.enum(['active', 'ended']).default('active'),
+});
+
+const bindQuerySchema = pageSchema.extend({
+  status: z.enum(['pending', 'accepted', 'rejected', 'cancelled', 'expired']).default('pending'),
+});
+
+const outingQuerySchema = pageSchema.extend({
+  status: z.enum(['pending', 'accepted', 'declined', 'cancelled']).optional(),
+});
+
+const uuidParams = z.object({ id: z.string().uuid() }).strict();
+const quoteParams = z.object({ id: z.coerce.number().int().positive() }).strict();
+
+const placeSchema = z.object({
+  city: z.string().trim().min(1).max(40),
+  name: z.string().trim().min(1).max(80),
+  blurb: z.string().trim().min(1).max(160),
+  area: z.string().trim().min(1).max(80),
+  sortOrder: z.number().int().min(0).max(10000),
+  active: z.boolean(),
+}).strict();
+
+const quoteSchema = z.object({
+  body: z.string().trim().min(1).max(500),
+  author: z.string().trim().max(80).nullable().optional(),
+  audience: z.enum(['couple', 'solo', 'both']),
+  sortOrder: z.number().int().min(0).max(10000),
+  active: z.boolean(),
+}).strict();
+
+type AdminIdentity = {
+  id: string;
+  username: string;
+  displayName: string;
+};
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    adminUser?: AdminIdentity;
+  }
+}
+
+function tokenHash(token: string) {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+function iso(value: Date | string | null | undefined) {
+  if (!value) return null;
+  return value instanceof Date ? value.toISOString() : value;
+}
+
+function isForeignKey(error: unknown) {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === '23503';
+}
+
+function likeTerm(value: string | undefined) {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+  return `%${trimmed}%`;
+}
+
+async function writeAudit(
+  client: AppContext['db'] | PoolClient,
+  adminId: string,
+  action: string,
+  targetType: string,
+  targetId: string,
+  summary: string,
+) {
+  await (client as AppContext['db']).query(
+    `insert into admin_audit_logs(admin_user_id, action, target_type, target_id, summary)
+     values ($1, $2, $3, $4, $5)`,
+    [adminId, action, targetType, targetId, summary.slice(0, 200)],
+  );
+}
+
+export async function ensureBootstrapAdmin(context: AppContext) {
+  const { username, password, displayName } = context.config.admin;
+  if (!username || !password) return;
+  const existing = await context.db.query<{ count: string }>(
+    `select count(*)::text as count from admin_users`,
+  );
+  if (Number(existing.rows[0]?.count ?? 0) > 0) return;
+  await context.db.query(
+    `insert into admin_users(username, password_hash, display_name)
+     values ($1, $2, $3)`,
+    [username, await bcrypt.hash(password, 10), displayName.slice(0, 40)],
+  );
+}
+
+function createAdminAuth(context: AppContext) {
+  return async (request: FastifyRequest, _reply: FastifyReply) => {
+    const header = request.headers.authorization;
+    if (!header?.startsWith('Bearer ')) throw unauthorized();
+    const token = header.slice(7).trim();
+    if (!token || token.split('.').length === 3) {
+      // App 访问令牌是 JWT。后台令牌是不透明随机串，直接拒绝。
+      throw unauthorized();
+    }
+    const result = await context.db.query<AdminIdentity>(
+      `select a.id, a.username, a.display_name as "displayName"
+       from admin_sessions s
+       join admin_users a on a.id = s.admin_user_id
+       where s.token_hash = $1
+         and s.revoked_at is null
+         and s.expires_at > now()
+         and a.disabled_at is null`,
+      [tokenHash(token)],
+    );
+    if (!result.rowCount) throw unauthorized('请重新登录');
+    request.adminUser = result.rows[0];
+  };
+}
+
+function requireAdmin(request: FastifyRequest): AdminIdentity {
+  if (!request.adminUser) throw unauthorized();
+  return request.adminUser;
+}
+
+export async function registerAdmin(app: FastifyInstance, context: AppContext) {
+  await ensureBootstrapAdmin(context);
+  const { db } = context;
+  const auth = { preHandler: createAdminAuth(context) };
+
+  app.post('/api/admin/auth/login', {
+    config: { rateLimit: { max: 10, timeWindow: '10 minutes' } },
+  }, async (request) => {
+    const input = loginSchema.parse(request.body);
+    const found = await db.query<{
+      id: string;
+      username: string;
+      displayName: string;
+      passwordHash: string;
+      disabledAt: Date | null;
+    }>(
+      `select id, username, display_name as "displayName",
+              password_hash as "passwordHash", disabled_at as "disabledAt"
+       from admin_users where username = $1`,
+      [input.username],
+    );
+    const admin = found.rows[0];
+    const passwordOk = admin
+      ? await bcrypt.compare(input.password, admin.passwordHash)
+      : false;
+    if (!admin || admin.disabledAt || !passwordOk) throw unauthorized('用户名或密码错误');
+    const token = randomBytes(32).toString('hex');
+    await db.query(
+      `insert into admin_sessions(admin_user_id, token_hash, expires_at)
+       values ($1, $2, now() + make_interval(days => $3))`,
+      [admin.id, tokenHash(token), SESSION_DAYS],
+    );
+    return {
+      accessToken: token,
+      tokenType: 'Bearer',
+      expiresIn: SESSION_DAYS * 24 * 60 * 60,
+      admin: { id: admin.id, username: admin.username, displayName: admin.displayName },
+    };
+  });
+
+  app.post('/api/admin/auth/logout', auth, async (request) => {
+    const header = request.headers.authorization ?? '';
+    const token = header.slice(7).trim();
+    await db.query(
+      `update admin_sessions set revoked_at = now()
+       where token_hash = $1 and revoked_at is null`,
+      [tokenHash(token)],
+    );
+    return { ok: true };
+  });
+
+  app.get('/api/admin/me', auth, async (request) => {
+    return { admin: requireAdmin(request) };
+  });
+
+  app.get('/api/admin/dashboard', auth, async () => {
+    const result = await db.query<{
+      userCount: number;
+      newUserCount: number;
+      activeCoupleCount: number;
+      pendingBindCount: number;
+      pendingOutingCount: number;
+      mediaCount: number;
+      letterCount: number;
+    }>(
+      `select
+         (select count(*)::int from users) as "userCount",
+         (select count(*)::int from users
+           where (created_at at time zone 'Asia/Shanghai')::date
+               = (now() at time zone 'Asia/Shanghai')::date) as "newUserCount",
+         (select count(*)::int from couple_links where status = 'active') as "activeCoupleCount",
+         (select count(*)::int from couple_bind_requests where status = 'pending') as "pendingBindCount",
+         (select count(*)::int from outing_invites where status = 'pending') as "pendingOutingCount",
+         (select count(*)::int from media_items) as "mediaCount",
+         (select count(*)::int from letters) as "letterCount"`,
+    );
+    return result.rows[0];
+  });
+
+  app.get('/api/admin/users', auth, async (request) => {
+    const query = pageSchema.parse(request.query);
+    const term = likeTerm(query.q);
+    const rows = await db.query(
+      `select u.id, u.phone, u.nickname, u.gender,
+              u.birthday::text as birthday,
+              u.profile_completed as "profileCompleted",
+              u.created_at as "createdAt",
+              u.disabled_at as "disabledAt",
+              (l.id is not null) as linked,
+              case when l.user_a_id = u.id then pb.nickname else pa.nickname end as "partnerNickname"
+       from users u
+       left join couple_links l
+         on l.status = 'active' and (l.user_a_id = u.id or l.user_b_id = u.id)
+       left join users pa on pa.id = l.user_a_id
+       left join users pb on pb.id = l.user_b_id
+       where ($1::text is null or u.phone ilike $1 or u.nickname ilike $1)
+       order by u.created_at desc
+       limit $2 offset $3`,
+      [term, query.limit, query.offset],
+    );
+    const total = await db.query<{ count: number }>(
+      `select count(*)::int as count from users u
+       where ($1::text is null or u.phone ilike $1 or u.nickname ilike $1)`,
+      [term],
+    );
+    return {
+      items: rows.rows.map((row) => ({
+        ...row,
+        createdAt: iso(row.createdAt),
+        disabledAt: iso(row.disabledAt),
+      })),
+      total: total.rows[0]?.count ?? 0,
+    };
+  });
+
+  app.get('/api/admin/users/:id', auth, async (request) => {
+    const { id } = uuidParams.parse(request.params);
+    const user = await db.query<{
+      id: string;
+      phone: string;
+      nickname: string;
+      gender: string | null;
+      birthday: string | null;
+      profileCompleted: boolean;
+      personalSpaceId: string | null;
+      createdAt: Date;
+      disabledAt: Date | null;
+    }>(
+      `select id, phone, nickname, gender, birthday::text as birthday,
+              profile_completed as "profileCompleted",
+              personal_space_id as "personalSpaceId",
+              created_at as "createdAt", disabled_at as "disabledAt"
+       from users where id = $1`,
+      [id],
+    );
+    const profile = user.rows[0];
+    if (!profile) throw notFound('用户不存在');
+    const link = await db.query<{
+      id: string;
+      togetherDate: string | null;
+      partnerId: string;
+      partnerPhone: string;
+      partnerNickname: string;
+      createdAt: Date;
+    }>(
+      `select l.id, l.together_date::text as "togetherDate", l.created_at as "createdAt",
+              p.id as "partnerId", p.phone as "partnerPhone", p.nickname as "partnerNickname"
+       from couple_links l
+       join users p on p.id = case when l.user_a_id = $1 then l.user_b_id else l.user_a_id end
+       where l.status = 'active' and (l.user_a_id = $1 or l.user_b_id = $1)`,
+      [id],
+    );
+    const couple = link.rows[0] ?? null;
+    const binds = await db.query(
+      `select r.id, r.status, r.created_at as "createdAt", r.expires_at as "expiresAt",
+              ru.phone as "requesterPhone", ru.nickname as "requesterNickname",
+              tu.phone as "targetPhone", tu.nickname as "targetNickname"
+       from couple_bind_requests r
+       join users ru on ru.id = r.requester_id
+       join users tu on tu.id = r.target_user_id
+       where r.status = 'pending' and (r.requester_id = $1 or r.target_user_id = $1)
+       order by r.created_at desc`,
+      [id],
+    );
+    const counts = await db.query<{ media: number; letters: number; anniversaries: number }>(
+      `select
+         (select count(*)::int from media_items m
+           where m.space_id = $2::uuid or m.space_id = $3::uuid) as media,
+         (select count(*)::int from letters l
+           where l.space_id = $2::uuid or l.space_id = $3::uuid) as letters,
+         (select count(*)::int from anniversaries a
+           where a.space_id = $2::uuid or a.space_id = $3::uuid) as anniversaries`,
+      [id, profile.personalSpaceId, couple ? await loverSpaceId(db, couple.id) : null],
+    );
+    const today = formatCalendarDate(new Date());
+    return {
+      user: {
+        id: profile.id,
+        phone: profile.phone,
+        nickname: profile.nickname,
+        gender: profile.gender,
+        birthday: profile.birthday,
+        profileCompleted: profile.profileCompleted,
+        createdAt: iso(profile.createdAt),
+        disabledAt: iso(profile.disabledAt),
+      },
+      couple: couple
+        ? {
+          id: couple.id,
+          togetherDate: couple.togetherDate,
+          lovingDays: couple.togetherDate ? lovingDays(couple.togetherDate, today) : null,
+          partnerId: couple.partnerId,
+          partnerPhone: couple.partnerPhone,
+          partnerNickname: couple.partnerNickname,
+          createdAt: iso(couple.createdAt),
+        }
+        : null,
+      pendingBinds: binds.rows.map((row) => ({
+        ...row,
+        createdAt: iso(row.createdAt),
+        expiresAt: iso(row.expiresAt),
+      })),
+      counts: counts.rows[0] ?? { media: 0, letters: 0, anniversaries: 0 },
+    };
+  });
+
+  app.post('/api/admin/users/:id/disable', auth, async (request) => {
+    const admin = requireAdmin(request);
+    const { id } = uuidParams.parse(request.params);
+    await setUserDisabled(db, admin.id, id, true);
+    return { ok: true };
+  });
+
+  app.post('/api/admin/users/:id/enable', auth, async (request) => {
+    const admin = requireAdmin(request);
+    const { id } = uuidParams.parse(request.params);
+    await setUserDisabled(db, admin.id, id, false);
+    return { ok: true };
+  });
+
+  app.get('/api/admin/couple-links', auth, async (request) => {
+    const query = linkQuerySchema.parse(request.query);
+    const rows = await db.query(
+      `select l.id, l.status, l.together_date::text as "togetherDate",
+              l.created_at as "createdAt", l.ended_at as "endedAt",
+              ua.phone as "userAPhone", ua.nickname as "userANickname",
+              ub.phone as "userBPhone", ub.nickname as "userBNickname"
+       from couple_links l
+       join users ua on ua.id = l.user_a_id
+       join users ub on ub.id = l.user_b_id
+       where l.status = $1
+       order by l.created_at desc
+       limit $2 offset $3`,
+      [query.status, query.limit, query.offset],
+    );
+    const total = await db.query<{ count: number }>(
+      `select count(*)::int as count from couple_links where status = $1`,
+      [query.status],
+    );
+    return {
+      items: rows.rows.map((row) => ({
+        ...row,
+        createdAt: iso(row.createdAt),
+        endedAt: iso(row.endedAt),
+      })),
+      total: total.rows[0]?.count ?? 0,
+    };
+  });
+
+  app.get('/api/admin/couple-binds', auth, async (request) => {
+    const query = bindQuerySchema.parse(request.query);
+    const rows = await db.query(
+      `select r.id, r.status, r.created_at as "createdAt", r.expires_at as "expiresAt",
+              ru.phone as "requesterPhone", ru.nickname as "requesterNickname",
+              tu.phone as "targetPhone", tu.nickname as "targetNickname"
+       from couple_bind_requests r
+       join users ru on ru.id = r.requester_id
+       join users tu on tu.id = r.target_user_id
+       where r.status = $1
+       order by r.created_at desc
+       limit $2 offset $3`,
+      [query.status, query.limit, query.offset],
+    );
+    const total = await db.query<{ count: number }>(
+      `select count(*)::int as count from couple_bind_requests where status = $1`,
+      [query.status],
+    );
+    return {
+      items: rows.rows.map((row) => ({
+        ...row,
+        createdAt: iso(row.createdAt),
+        expiresAt: iso(row.expiresAt),
+      })),
+      total: total.rows[0]?.count ?? 0,
+    };
+  });
+
+  app.get('/api/admin/outing-places', auth, async () => {
+    const rows = await db.query(
+      `select id, city, name, blurb, area, sort_order as "sortOrder", active
+       from outing_places
+       order by city asc, sort_order asc, name asc`,
+    );
+    return { items: rows.rows };
+  });
+
+  app.post('/api/admin/outing-places', auth, async (request, reply) => {
+    const admin = requireAdmin(request);
+    const input = placeSchema.parse(request.body);
+    const created = await db.query<{ id: string }>(
+      `insert into outing_places(city, name, blurb, area, sort_order, active)
+       values ($1, $2, $3, $4, $5, $6)
+       returning id`,
+      [input.city, input.name, input.blurb, input.area, input.sortOrder, input.active],
+    );
+    const id = created.rows[0]!.id;
+    await writeAudit(db, admin.id, 'outing_place.create', 'outing_place', id, input.name);
+    return reply.code(201).send({ id, ...input });
+  });
+
+  app.post('/api/admin/outing-places/:id', auth, async (request) => {
+    const admin = requireAdmin(request);
+    const { id } = uuidParams.parse(request.params);
+    const input = placeSchema.parse(request.body);
+    const updated = await db.query(
+      `update outing_places
+       set city = $2, name = $3, blurb = $4, area = $5, sort_order = $6, active = $7
+       where id = $1`,
+      [id, input.city, input.name, input.blurb, input.area, input.sortOrder, input.active],
+    );
+    if (!updated.rowCount) throw notFound('地点不存在');
+    await writeAudit(db, admin.id, 'outing_place.update', 'outing_place', id, input.name);
+    return { id, ...input };
+  });
+
+  app.delete('/api/admin/outing-places/:id', auth, async (request) => {
+    const admin = requireAdmin(request);
+    const { id } = uuidParams.parse(request.params);
+    try {
+      const removed = await db.query(`delete from outing_places where id = $1`, [id]);
+      if (!removed.rowCount) throw notFound('地点不存在');
+    } catch (error) {
+      if (isForeignKey(error)) throw conflict('PLACE_IN_USE', '已有邀约使用该地点，请改为下架');
+      throw error;
+    }
+    await writeAudit(db, admin.id, 'outing_place.delete', 'outing_place', id, '删除地点');
+    return { ok: true };
+  });
+
+  app.get('/api/admin/outings', auth, async (request) => {
+    const query = outingQuerySchema.parse(request.query);
+    const rows = await db.query(
+      `select i.id, i.status, i.created_at as "createdAt", i.resolved_at as "resolvedAt",
+              ua.nickname as "initiatorNickname", ub.nickname as "recipientNickname",
+              p.name as "placeName", p.city
+       from outing_invites i
+       join users ua on ua.id = i.initiator_id
+       join users ub on ub.id = i.recipient_id
+       join outing_places p on p.id = i.place_id
+       where ($1::text is null or i.status = $1)
+       order by i.created_at desc
+       limit $2 offset $3`,
+      [query.status ?? null, query.limit, query.offset],
+    );
+    const total = await db.query<{ count: number }>(
+      `select count(*)::int as count from outing_invites
+       where ($1::text is null or status = $1)`,
+      [query.status ?? null],
+    );
+    return {
+      items: rows.rows.map((row) => ({
+        ...row,
+        createdAt: iso(row.createdAt),
+        resolvedAt: iso(row.resolvedAt),
+      })),
+      total: total.rows[0]?.count ?? 0,
+    };
+  });
+
+  app.get('/api/admin/quotes', auth, async () => {
+    const rows = await db.query(
+      `select id, body, author, audience, sort_order as "sortOrder", active
+       from daily_quotes
+       order by audience asc, sort_order asc, id asc`,
+    );
+    return { items: rows.rows };
+  });
+
+  app.post('/api/admin/quotes', auth, async (request, reply) => {
+    const admin = requireAdmin(request);
+    const input = quoteSchema.parse(request.body);
+    const author = input.author?.trim() ? input.author.trim() : null;
+    const created = await db.query<{ id: number }>(
+      `insert into daily_quotes(body, author, audience, sort_order, active)
+       values ($1, $2, $3, $4, $5)
+       returning id`,
+      [input.body, author, input.audience, input.sortOrder, input.active],
+    );
+    const id = created.rows[0]!.id;
+    await writeAudit(db, admin.id, 'quote.create', 'quote', String(id), input.body.slice(0, 40));
+    return reply.code(201).send({ id, ...input, author });
+  });
+
+  app.post('/api/admin/quotes/:id', auth, async (request) => {
+    const admin = requireAdmin(request);
+    const { id } = quoteParams.parse(request.params);
+    const input = quoteSchema.parse(request.body);
+    const author = input.author?.trim() ? input.author.trim() : null;
+    const updated = await db.query(
+      `update daily_quotes
+       set body = $2, author = $3, audience = $4, sort_order = $5, active = $6
+       where id = $1`,
+      [id, input.body, author, input.audience, input.sortOrder, input.active],
+    );
+    if (!updated.rowCount) throw notFound('每日一句不存在');
+    await writeAudit(db, admin.id, 'quote.update', 'quote', String(id), input.body.slice(0, 40));
+    return { id, ...input, author };
+  });
+
+  app.delete('/api/admin/quotes/:id', auth, async (request) => {
+    const admin = requireAdmin(request);
+    const { id } = quoteParams.parse(request.params);
+    const removed = await db.query(`delete from daily_quotes where id = $1`, [id]);
+    if (!removed.rowCount) throw notFound('每日一句不存在');
+    await writeAudit(db, admin.id, 'quote.delete', 'quote', String(id), '删除每日一句');
+    return { ok: true };
+  });
+}
+
+async function loverSpaceId(db: AppContext['db'], linkId: string) {
+  const result = await db.query<{ loverSpaceId: string }>(
+    `select lover_space_id as "loverSpaceId" from couple_links where id = $1`,
+    [linkId],
+  );
+  return result.rows[0]?.loverSpaceId ?? null;
+}
+
+async function setUserDisabled(
+  db: AppContext['db'],
+  adminId: string,
+  userId: string,
+  disabled: boolean,
+) {
+  await db.transaction(async (client) => {
+    const found = await client.query<{ disabledAt: Date | null }>(
+      `select disabled_at as "disabledAt" from users where id = $1 for update`,
+      [userId],
+    );
+    const row = found.rows[0];
+    if (!row) throw notFound('用户不存在');
+    if (disabled && row.disabledAt) throw conflict('USER_DISABLED', '用户已停用');
+    if (!disabled && !row.disabledAt) throw conflict('USER_ACTIVE', '用户未停用');
+    await client.query(
+      `update users set disabled_at = $2, updated_at = now() where id = $1`,
+      [userId, disabled ? new Date() : null],
+    );
+    if (disabled) {
+      await client.query(
+        `update auth_sessions set revoked_at = now()
+         where user_id = $1 and revoked_at is null`,
+        [userId],
+      );
+    }
+    await writeAudit(
+      client,
+      adminId,
+      disabled ? 'user.disable' : 'user.enable',
+      'user',
+      userId,
+      disabled ? '封禁用户' : '解封用户',
+    );
+  });
+}

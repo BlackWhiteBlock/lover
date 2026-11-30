@@ -12,6 +12,7 @@ import { openApiDocument } from './openapi.js';
 import { createAuthHandler, registerAuth } from './modules/auth.js';
 import { registerActivity } from './modules/activity.js';
 import { registerOutings } from './modules/outings.js';
+import { registerAdmin } from './modules/admin.js';
 import { registerCouples } from './modules/couples.js';
 import { registerAssets } from './modules/assets.js';
 import { registerMedia } from './modules/media.js';
@@ -94,6 +95,7 @@ export async function buildApp(config: Config, database?: Database) {
   registerBootstrap(app, context, auth);
   registerActivity(app, context, auth);
   registerOutings(app, context, auth);
+  await registerAdmin(app, context);
 
   app.addHook('onClose', async () => {
     if (!database) await db.close();

@@ -51,6 +51,10 @@ const envSchema = z.object({
   CORS_ORIGIN: z.string().default('http://localhost:5173'),
   LOG_LEVEL: z.string().default('info'),
   TRUST_PROXY: booleanString.default(false),
+  // 仅在 admin_users 为空时用来创建第一位管理员，密码不入库明文。
+  ADMIN_USERNAME: z.string().default(''),
+  ADMIN_PASSWORD: z.string().default(''),
+  ADMIN_DISPLAY_NAME: z.string().default('管理员'),
 });
 
 export type Config = ReturnType<typeof loadConfig>;
@@ -164,6 +168,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     corsOrigin: value.CORS_ORIGIN,
     logLevel: value.LOG_LEVEL,
     trustProxy: value.TRUST_PROXY,
+    admin: {
+      username: value.ADMIN_USERNAME.trim(),
+      password: value.ADMIN_PASSWORD,
+      displayName: value.ADMIN_DISPLAY_NAME.trim() || '管理员',
+    },
   } as const;
 }
 
