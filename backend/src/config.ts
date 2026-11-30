@@ -30,6 +30,7 @@ const envSchema = z.object({
   PNVS_ENABLED: booleanString.default(false),
   PNVS_ANDROID_SDK_SECRET: z.string().default(''),
   PNVS_HARMONY_SDK_SECRET: z.string().default(''),
+  PNVS_IOS_SDK_SECRET: z.string().default(''),
   STORAGE_PROVIDER: z.enum(['local', 'qiniu']).default('local'),
   STORAGE_DIR: z.string().default(path.resolve(process.cwd(), 'data/uploads')),
   STORAGE_SIGNING_SECRET: z.string().min(16).default('dev-storage-secret-change-me'),
@@ -110,8 +111,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
       if (!value.ALIYUN_SMS_ACCESS_KEY_SECRET) {
         missing.push('ALIYUN_SMS_ACCESS_KEY_SECRET (required for PNVS GetMobile)');
       }
-      if (!value.PNVS_ANDROID_SDK_SECRET && !value.PNVS_HARMONY_SDK_SECRET) {
-        missing.push('PNVS_ANDROID_SDK_SECRET or PNVS_HARMONY_SDK_SECRET');
+      if (!value.PNVS_ANDROID_SDK_SECRET && !value.PNVS_HARMONY_SDK_SECRET && !value.PNVS_IOS_SDK_SECRET) {
+        missing.push('PNVS_ANDROID_SDK_SECRET or PNVS_HARMONY_SDK_SECRET or PNVS_IOS_SDK_SECRET');
       }
     }
     if (missing.length) throw new Error(`Production configuration invalid: ${missing.join(', ')}`);
@@ -144,6 +145,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
       enabled: value.PNVS_ENABLED,
       androidSdkSecret: value.PNVS_ANDROID_SDK_SECRET,
       harmonySdkSecret: value.PNVS_HARMONY_SDK_SECRET,
+      iosSdkSecret: value.PNVS_IOS_SDK_SECRET,
     },
     storage: {
       provider: value.STORAGE_PROVIDER,

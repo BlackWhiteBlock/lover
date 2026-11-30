@@ -721,6 +721,7 @@ export class OutingInvite {
   role: string = ''
   mediaItemId: string | null = null
   createdAt: string = ''
+  meetAt: string = ''
   place: OutingPlace = new OutingPlace()
 
   static fromJson(json: JsonMap): OutingInvite {
@@ -731,6 +732,7 @@ export class OutingInvite {
     invite.role = (obj.role as string) ?? ''
     invite.mediaItemId = (obj.mediaItemId as string | null) ?? null
     invite.createdAt = (obj.createdAt as string) ?? ''
+    invite.meetAt = (obj.meetAt as string) ?? ''
     if (obj.place) {
       invite.place = OutingPlace.fromJson(obj.place as JsonMap)
     }
@@ -795,9 +797,15 @@ export interface PendingOutingList {
   items: JsonMap[]
 }
 
+export interface HereAddress {
+  city?: string
+  detail?: string
+}
+
 export interface CreateOutingRequest {
   placeId: string
   recordMemory?: boolean
+  meetAt: string
 }
 
 // ─── App State ──────────────────────────────────────────

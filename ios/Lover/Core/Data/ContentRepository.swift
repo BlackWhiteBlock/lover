@@ -1,0 +1,360 @@
+import AVFoundation
+import Foundation
+import UIKit
+
+extension AppRepository {
+    func loadSecondary() async {
+        await refreshMedia(year: mediaYear)
+        await refreshMediaYears()
+        await refreshMediaUnread()
+        await refreshLetterUnread()
+        if let page = try? await api.anniversaries() {
+            session.anniversaries = page.items
+        }
+        if let page = try? await api.letters() {
+            session.letters = page.items
+        }
+        await refreshOutingState()
+    }
+
+    func refreshMedia(year: Int? = nil) async {
+        mediaYear = year
+        guard let page = try? await api.media(cursor: nil, year: year) else { return }
+        mediaCursor = page.nextCursor
+        mediaHasMore = page.nextCursor != nil
+        let signed = await signCovers(page.items)
+        session.media = signed.sorted { lhs, rhs in
+            if lhs.mediaDate != rhs.mediaDate { return lhs.mediaDate > rhs.mediaDate }
+            return lhs.createdAt > rhs.createdAt
+        }
+        if session.linked { await refreshOutingState() }
+    }
+
+    func loadMoreMedia() async {
+        guard let cursor = mediaCursor, !loadingMore else {
+            if mediaCursor == nil { mediaHasMore = false }
+            return
+        }
+        loadingMore = true
+        defer { loadingMore = false }
+        guard let page = try? await api.media(cursor: cursor, year: mediaYear) else { return }
+        mediaCursor = page.nextCursor
+        mediaHasMore = page.nextCursor != nil && !page.items.isEmpty
+        let signed = await signCovers(page.items)
+        let merged = session.media + signed
+        session.media = merged.sorted { lhs, rhs in
+            if lhs.mediaDate != rhs.mediaDate { return lhs.mediaDate > rhs.mediaDate }
+            return lhs.createdAt > rhs.createdAt
+        }
+    }
+
+    func refreshMediaYears() async {
+        session.mediaYears = (try? await api.mediaYears())?.years ?? []
+    }
+
+    func refreshMediaUnread() async {
+        guard session.linked else {
+            session.mediaUnread = 0
+            return
+        }
+        session.mediaUnread = (try? await api.mediaUnreadSummary())?.count ?? session.mediaUnread
+    }
+
+    func refreshLetterUnread() async {
+        guard session.linked else {
+            session.letterUnread = 0
+            return
+        }
+        session.letterUnread = (try? await api.letterUnreadSummary())?.count ?? session.letterUnread
+    }
+
+    func fetchUnreadMedia() async -> [MediaItem] {
+        guard let page = try? await api.mediaUnread(cursor: nil) else { return [] }
+        session.mediaUnread = page.count ?? session.mediaUnread
+        return await signCovers(page.items ?? [])
+    }
+
+    func markMediaRead(id: String) async {
+        if let summary = try? await api.markMediaRead(id: id) {
+            session.mediaUnread = summary.count ?? 0
+        }
+    }
+
+    func markAllMediaRead() async {
+        if let summary = try? await api.markAllMediaRead() {
+            session.mediaUnread = summary.count ?? 0
+        }
+    }
+
+    func ensureOriginals(_ item: MediaItem) async -> MediaItem {
+        var copy = item
+        for index in copy.assets.indices {
+            if !copy.assets[index].url.isEmpty { continue }
+            let assetId = copy.assets[index].assetId
+            if let url = try? await api.signAsset(id: assetId, variant: "original").url {
+                copy.assets[index].url = url
+            }
+        }
+        return copy
+    }
+
+    func addMedia(picks: [PickedMedia], caption: String, date: String) async throws {
+        guard !picks.isEmpty else { throw BackendError(code: "EMPTY", message: "请选择至少一张照片或视频") }
+        var assets: [CreateAssetBody] = []
+        for pick in picks {
+            assets.append(try await uploadPart(pick))
+        }
+        _ = try await api.createMedia(CreateMediaBody(caption: caption.trimmingCharacters(in: .whitespacesAndNewlines), mediaDate: date, assets: assets))
+        await refreshMedia(year: mediaYear)
+    }
+
+    func saveMedia(id: String?, caption: String, date: String, cells: [MediaDraftCell]) async throws {
+        if id == nil {
+            let picks = cells.compactMap { cell -> PickedMedia? in
+                if case .local(let pick) = cell { return pick }
+                return nil
+            }
+            try await addMedia(picks: picks, caption: caption, date: date)
+            return
+        }
+        if cells.isEmpty {
+            throw BackendError(code: "EMPTY", message: "请至少保留一项照片或视频")
+        }
+        var order: [AssetOrderBody] = []
+        for cell in cells {
+            switch cell {
+            case .remote(let part):
+                guard !part.id.isEmpty else { continue }
+                order.append(AssetOrderBody(partId: part.id, type: nil, assetId: nil, thumbnailAssetId: nil))
+            case .local(let pick):
+                let uploaded = try await uploadPart(pick)
+                order.append(AssetOrderBody(partId: nil, type: uploaded.type, assetId: uploaded.assetId, thumbnailAssetId: uploaded.thumbnailAssetId))
+            }
+        }
+        if order.isEmpty {
+            throw BackendError(code: "EMPTY", message: "请至少保留一项照片或视频")
+        }
+        _ = try await api.updateMedia(
+            id: id ?? "",
+            body: UpdateMediaBody(
+                caption: caption.trimmingCharacters(in: .whitespacesAndNewlines),
+                mediaDate: date,
+                assetOrder: order
+            )
+        )
+        await refreshMedia(year: mediaYear)
+    }
+
+    func updateMedia(id: String, caption: String, date: String, picks: [PickedMedia]) async throws {
+        var order = (session.media.first { $0.id == id }?.assets ?? [])
+            .sorted { $0.sortOrder < $1.sortOrder }
+            .filter { !$0.id.isEmpty }
+            .map { AssetOrderBody(partId: $0.id, type: nil, assetId: nil, thumbnailAssetId: nil) }
+        for pick in picks {
+            let uploaded = try await uploadPart(pick)
+            order.append(AssetOrderBody(partId: nil, type: uploaded.type, assetId: uploaded.assetId, thumbnailAssetId: uploaded.thumbnailAssetId))
+        }
+        _ = try await api.updateMedia(
+            id: id,
+            body: UpdateMediaBody(caption: caption.trimmingCharacters(in: .whitespacesAndNewlines), mediaDate: date, assetOrder: order.isEmpty ? nil : order)
+        )
+        await refreshMedia(year: mediaYear)
+    }
+
+    func deleteMedia(id: String) async throws {
+        try await api.deleteMedia(id: id)
+        await refreshMedia(year: mediaYear)
+    }
+
+    func addAnniversary(title: String, date: String, type: String) async throws {
+        _ = try await api.createAnniversary(AnniversaryBody(title: title.trimmingCharacters(in: .whitespacesAndNewlines), date: date, type: type))
+        session.anniversaries = (try? await api.anniversaries())?.items ?? session.anniversaries
+    }
+
+    func updateAnniversary(id: String, title: String, date: String, type: String) async throws {
+        _ = try await api.updateAnniversary(id: id, body: AnniversaryBody(title: title.trimmingCharacters(in: .whitespacesAndNewlines), date: date, type: type))
+        session.anniversaries = (try? await api.anniversaries())?.items ?? session.anniversaries
+    }
+
+    func deleteAnniversary(id: String) async throws {
+        try await api.deleteAnniversary(id: id)
+        session.anniversaries.removeAll { $0.id == id }
+    }
+
+    func addLetter(title: String, content: String, type: String, unlockDate: String?, unlockOnBind: Bool) async throws {
+        let unlockAt: String? = (type == "capsule" && !unlockOnBind) ? unlockDate.map(localMidnightISO) : nil
+        _ = try await api.createLetter(LetterBody(
+            title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+            content: content.trimmingCharacters(in: .whitespacesAndNewlines),
+            type: type,
+            unlockAt: unlockAt,
+            unlockOnPartnerBind: type == "capsule" && unlockOnBind
+        ))
+        session.letters = (try? await api.letters())?.items ?? session.letters
+        await refreshLetterUnread()
+    }
+
+    func openLetter(id: String) async throws -> Letter {
+        let opened = try await api.openLetter(id: id)
+        if let index = session.letters.firstIndex(where: { $0.id == id }) {
+            session.letters[index] = opened
+        }
+        await refreshLetterUnread()
+        return opened
+    }
+
+    func deleteLetter(id: String) async throws {
+        try await api.deleteLetter(id: id)
+        session.letters.removeAll { $0.id == id }
+        await refreshLetterUnread()
+    }
+
+    func logout() async {
+        _ = try? await api.logout()
+        mediaCursor = nil
+        mediaHasMore = false
+        mediaYear = nil
+        session.clearSession()
+    }
+
+    func requestBind(phone: String) async throws {
+        let created = try await api.createBind(phone: phone)
+        session.outgoingBind = created
+        try await refreshHomeEssentials(fetchMe: true)
+    }
+
+    func acceptBind(id: String) async throws {
+        let result = try await api.acceptBind(id: id)
+        session.linked = true
+        session.coupleLinkId = result.coupleLinkId
+        session.loverSpaceId = result.loverSpaceId ?? session.loverSpaceId
+        session.needsTogetherDate = result.needsTogetherDate ?? true
+        try await refreshHomeEssentials(fetchMe: true)
+    }
+
+    func rejectBind(id: String) async throws {
+        try await api.rejectBind(id: id)
+        try await refreshHomeEssentials(fetchMe: true)
+    }
+
+    func cancelBind(id: String) async throws {
+        try await api.cancelBind(id: id)
+        session.outgoingBind = nil
+        try await refreshHomeEssentials(fetchMe: true)
+    }
+
+    func updateTogetherDate(_ date: String?) async throws {
+        try await api.updateCoupleLink(name: nil, togetherDate: date)
+        try await refreshHomeEssentials(fetchMe: false)
+    }
+
+    func updateSpaceName(_ name: String) async throws {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw BackendError(code: "EMPTY", message: "请填写空间名称") }
+        if session.linked {
+            try await api.updateCoupleLink(name: trimmed, togetherDate: nil)
+        } else {
+            try await api.updateCoupleSpace(name: trimmed)
+        }
+        try await refreshHomeEssentials(fetchMe: false)
+    }
+
+    func updateAvatar(data: Data) async throws {
+        let assetId = try await uploadImage(data, filename: "avatar.jpg", purpose: "avatar")
+        let me = try await api.patchMe(PatchMeBody(avatarAssetId: assetId, coupleCoverAssetId: nil, clearCoupleCover: nil))
+        session.user = me.user
+    }
+
+    func updateCoupleCover(data: Data?, clear: Bool) async throws {
+        if clear {
+            let me = try await api.patchMe(PatchMeBody(avatarAssetId: nil, coupleCoverAssetId: nil, clearCoupleCover: true))
+            session.user = me.user
+        } else if let data {
+            let assetId = try await uploadImage(data, filename: "cover.jpg", purpose: "cover")
+            let me = try await api.patchMe(PatchMeBody(avatarAssetId: nil, coupleCoverAssetId: assetId, clearCoupleCover: nil))
+            session.user = me.user
+        }
+        try await refreshHomeEssentials(fetchMe: false)
+    }
+
+    func requestUnbinding(reason: String?) async throws {
+        _ = try await api.requestUnbinding(reason: reason)
+        try await refreshHomeEssentials(fetchMe: false)
+    }
+
+    func confirmUnbinding(id: String) async throws {
+        try await api.confirmUnbinding(id: id)
+        try await refreshHomeEssentials(fetchMe: true)
+    }
+
+    func cancelUnbinding(id: String) async throws {
+        try await api.cancelUnbinding(id: id)
+        try await refreshHomeEssentials(fetchMe: false)
+    }
+
+    func refreshOutingState() async {
+        guard session.linked else {
+            session.currentOuting = nil
+            session.pendingOutingMemories = []
+            return
+        }
+        if let page = try? await api.currentOuting() {
+            session.currentOuting = page.invite
+        }
+        if let page = try? await api.pendingOutingMemories() {
+            session.pendingOutingMemories = page.items ?? []
+        }
+    }
+
+    func completeOuting(id: String) async throws {
+        try await api.completeOuting(id: id)
+        await refreshOutingState()
+        await refreshMedia(year: mediaYear)
+    }
+
+    private func signCovers(_ items: [MediaItem]) async -> [MediaItem] {
+        var copy = items
+        for index in copy.indices {
+            guard let cover = copy[index].cover else { continue }
+            let assetId = cover.type == "video" ? (cover.thumbnailAssetId ?? cover.assetId) : cover.assetId
+            let variant = cover.type == "video" ? "original" : "thumb"
+            guard !assetId.isEmpty else { continue }
+            if let url = try? await api.signAsset(id: assetId, variant: variant).url,
+               let partIndex = copy[index].assets.firstIndex(where: { $0.assetId == cover.assetId }) {
+                copy[index].assets[partIndex].thumbnailUrl = url
+            }
+        }
+        return copy
+    }
+
+    private func uploadPart(_ pick: PickedMedia) async throws -> CreateAssetBody {
+        var thumbId: String?
+        if pick.isVideo, let jpeg = pick.thumbnailJPEG ?? videoThumbnail(pick.data) {
+            thumbId = try await uploadImage(jpeg, filename: "thumb.jpg", purpose: "media")
+        }
+        let assetId = try await uploadBytes(pick.data, filename: pick.filename, mime: pick.mime, purpose: "media")
+        return CreateAssetBody(type: pick.isVideo ? "video" : "image", assetId: assetId, thumbnailAssetId: thumbId)
+    }
+
+    private func uploadImage(_ data: Data, filename: String, purpose: String) async throws -> String {
+        try await uploadBytes(data, filename: filename, mime: "image/jpeg", purpose: purpose)
+    }
+
+    private func uploadBytes(_ data: Data, filename: String, mime: String, purpose: String) async throws -> String {
+        let grant = try await api.assetToken(fileName: filename, mimeType: mime, sizeBytes: data.count, purpose: purpose)
+        try await api.upload(grant: grant, data: data, fileName: filename, mime: mime)
+        try await api.completeAsset(id: grant.assetId)
+        return grant.assetId
+    }
+
+    private func videoThumbnail(_ data: Data) -> Data? {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mp4")
+        guard (try? data.write(to: url)) != nil else { return nil }
+        defer { try? FileManager.default.removeItem(at: url) }
+        let asset = AVURLAsset(url: url)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        guard let image = try? generator.copyCGImage(at: CMTime(seconds: 0.2, preferredTimescale: 600), actualTime: nil) else { return nil }
+        return UIImage(cgImage: image).jpegData(compressionQuality: 0.72)
+    }
+}

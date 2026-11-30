@@ -24,6 +24,20 @@ final class SessionStore {
     var needsTogetherDate = false
     var dailyQuote: DailyQuote?
     var coupleThemeRevealShownLinkId: String?
+    var spaceName: String?
+    var togetherDate: String?
+    var members: [CoupleMember] = []
+    var incomingBinds: [IncomingBind] = []
+    var outgoingBind: OutgoingBind?
+    var pendingUnbinding: UnbindingRequest?
+    var media: [MediaItem] = []
+    var anniversaries: [Anniversary] = []
+    var letters: [Letter] = []
+    var mediaUnread = 0
+    var letterUnread = 0
+    var mediaYears: [Int] = []
+    var currentOuting: OutingInviteDTO?
+    var pendingOutingMemories: [PendingOutingMemory] = []
 
     func loadFromDisk() {
         accessToken = KeychainStore.read(account: "accessToken")
@@ -59,6 +73,20 @@ final class SessionStore {
         lovingDays = nil
         needsTogetherDate = false
         dailyQuote = nil
+        spaceName = nil
+        togetherDate = nil
+        members = []
+        incomingBinds = []
+        outgoingBind = nil
+        pendingUnbinding = nil
+        media = []
+        anniversaries = []
+        letters = []
+        mediaUnread = 0
+        letterUnread = 0
+        mediaYears = []
+        currentOuting = nil
+        pendingOutingMemories = []
         sessionReady = true
         sessionLoaded = true
         KeychainStore.write(nil, account: "accessToken")
@@ -97,7 +125,8 @@ final class SessionStore {
     func applyHome(
         me: MeResponse?,
         bootstrap: BootstrapResponse?,
-        couple: CoupleSpaceSnapshot?
+        couple: CoupleSpaceSnapshot?,
+        pending: PendingBindsResponse?
     ) {
         if let me {
             user = me.user
@@ -120,6 +149,21 @@ final class SessionStore {
         }
         if let quote = bootstrap?.dailyQuote {
             dailyQuote = quote
+        }
+        if let couple {
+            if let name = couple.name { spaceName = name }
+            togetherDate = couple.togetherDate ?? togetherDate
+            if let members = couple.members { self.members = members }
+            pendingUnbinding = couple.pendingUnbinding
+            if let incoming = couple.pendingIncomingBinds { incomingBinds = incoming }
+            if let outgoing = couple.pendingOutgoingBind { outgoingBind = outgoing }
+        }
+        if let pending {
+            incomingBinds = pending.incoming ?? []
+            outgoingBind = pending.outgoing?.first
+        }
+        if media.isEmpty, let recent = bootstrap?.recentMedia, !recent.isEmpty {
+            media = recent.sorted { $0.mediaDate > $1.mediaDate }
         }
         sessionReady = true
         persist()

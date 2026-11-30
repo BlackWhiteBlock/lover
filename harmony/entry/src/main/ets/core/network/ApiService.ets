@@ -20,7 +20,7 @@ import type {
   ItemPage, DailyQuote, PartnerActivityPage, MarkActivityReadRequest,
   MarkActivityReadResponse, CoupleSpace,
   MediaYearsResponse, MediaUnreadSummary, MediaUnreadPage, MarkMediaReadRequest,
-  OutingPlaceCategoryList, OutingPlacesResponse, CurrentOutingResponse, PendingOutingList, OutingInvite, CreateOutingRequest,
+  OutingPlaceCategoryList, OutingPlacesResponse, CurrentOutingResponse, PendingOutingList, OutingInvite, CreateOutingRequest, HereAddress,
 } from '../model/Models'
 
 export class ApiService {
@@ -300,6 +300,10 @@ export class ApiService {
 
   async pendingOutingMemories(): Promise<PendingOutingList> {
     return this.http.get<PendingOutingList>('api/outings/pending-memories')
+  }
+
+  async describeHere(latitude: number, longitude: number): Promise<HereAddress> {
+    return this.http.post<HereAddress>('api/outings/here', { latitude, longitude })
   }
 
   async createOuting(request: CreateOutingRequest): Promise<OutingInvite> {

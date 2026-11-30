@@ -35,6 +35,14 @@ final class APIClient {
         try await send(SendSmsResponse.self, method: "POST", path: "api/auth/sms/send", body: ["phone": phone], authorize: false)
     }
 
+    func pnvsSdkInfo() async throws -> PnvsSdkInfo {
+        try await send(PnvsSdkInfo.self, method: "GET", path: "api/auth/pnvs/sdk-info?platform=ios", authorize: false)
+    }
+
+    func pnvsLogin(token: String) async throws -> AuthResponse {
+        try await send(AuthResponse.self, method: "POST", path: "api/auth/pnvs/login", body: ["loginToken": token], authorize: false)
+    }
+
     func login(phone: String, code: String) async throws -> AuthResponse {
         try await send(
             AuthResponse.self,
@@ -91,12 +99,21 @@ final class APIClient {
         try await send(CurrentOutingPage.self, method: "GET", path: "api/outings/current")
     }
 
-    func createOuting(placeId: String, recordMemory: Bool) async throws -> OutingInviteDTO {
+    func describeHere(latitude: Double, longitude: Double) async throws -> HereAddress {
+        try await sendJSON(
+            HereAddress.self,
+            method: "POST",
+            path: "api/outings/here",
+            body: HereBody(latitude: latitude, longitude: longitude)
+        )
+    }
+
+    func createOuting(placeId: String, recordMemory: Bool, meetAt: String) async throws -> OutingInviteDTO {
         try await sendJSON(
             OutingInviteDTO.self,
             method: "POST",
             path: "api/outings",
-            body: CreateOutingBody(placeId: placeId, recordMemory: recordMemory)
+            body: CreateOutingBody(placeId: placeId, recordMemory: recordMemory, meetAt: meetAt)
         )
     }
 
@@ -110,6 +127,207 @@ final class APIClient {
 
     func declineOuting(id: String) async throws {
         _ = try await sendJSON(DiscardBody.self, method: "POST", path: "api/outings/\(id)/decline", body: EmptyJSON())
+    }
+
+    func completeOuting(id: String) async throws {
+        _ = try await sendJSON(DiscardBody.self, method: "POST", path: "api/outings/\(id)/complete", body: EmptyJSON())
+    }
+
+    func abandonOuting(id: String) async throws {
+        _ = try await sendJSON(DiscardBody.self, method: "DELETE", path: "api/outings/\(id)", body: Optional<String>.none)
+    }
+
+    func pendingOutingMemories() async throws -> PendingOutingList {
+        try await send(PendingOutingList.self, method: "GET", path: "api/outings/pending-memories")
+    }
+
+    func media(cursor: String?, year: Int?) async throws -> ItemPage<MediaItem> {
+        var path = "api/media?limit=30"
+        if let cursor, !cursor.isEmpty {
+            path += "&cursor=\(cursor.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? cursor)"
+        }
+        if let year { path += "&year=\(year)" }
+        return try await send(ItemPage<MediaItem>.self, method: "GET", path: path)
+    }
+
+    func mediaYears() async throws -> MediaYearsResponse {
+        try await send(MediaYearsResponse.self, method: "GET", path: "api/media/years")
+    }
+
+    func mediaUnreadSummary() async throws -> UnreadSummary {
+        try await send(UnreadSummary.self, method: "GET", path: "api/media/unread-summary")
+    }
+
+    func mediaUnread(cursor: String?) async throws -> MediaUnreadPage {
+        var path = "api/media/unread?limit=30"
+        if let cursor, !cursor.isEmpty {
+            path += "&cursor=\(cursor.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? cursor)"
+        }
+        return try await send(MediaUnreadPage.self, method: "GET", path: path)
+    }
+
+    func markMediaRead(id: String) async throws -> UnreadSummary {
+        try await sendJSON(UnreadSummary.self, method: "POST", path: "api/media/\(id)/read", body: EmptyJSON())
+    }
+
+    func markAllMediaRead() async throws -> UnreadSummary {
+        try await sendJSON(UnreadSummary.self, method: "POST", path: "api/media/read", body: MarkAllRead(all: true))
+    }
+
+    func mediaDetail(id: String) async throws -> MediaItem {
+        try await send(MediaItem.self, method: "GET", path: "api/media/\(id)")
+    }
+
+    func createMedia(_ body: CreateMediaBody) async throws -> MediaItem {
+        try await sendJSON(MediaItem.self, method: "POST", path: "api/media", body: body)
+    }
+
+    func updateMedia(id: String, body: UpdateMediaBody) async throws -> MediaItem {
+        try await sendJSON(MediaItem.self, method: "PATCH", path: "api/media/\(id)", body: body)
+    }
+
+    func deleteMedia(id: String) async throws {
+        _ = try await sendJSON(DiscardBody.self, method: "DELETE", path: "api/media/\(id)", body: Optional<String>.none)
+    }
+
+    func anniversaries() async throws -> ItemPage<Anniversary> {
+        try await send(ItemPage<Anniversary>.self, method: "GET", path: "api/anniversaries")
+    }
+
+    func createAnniversary(_ body: AnniversaryBody) async throws -> Anniversary {
+        try await sendJSON(Anniversary.self, method: "POST", path: "api/anniversaries", body: body)
+    }
+
+    func updateAnniversary(id: String, body: AnniversaryBody) async throws -> Anniversary {
+        try await sendJSON(Anniversary.self, method: "PATCH", path: "api/anniversaries/\(id)", body: body)
+    }
+
+    func deleteAnniversary(id: String) async throws {
+        _ = try await sendJSON(DiscardBody.self, method: "DELETE", path: "api/anniversaries/\(id)", body: Optional<String>.none)
+    }
+
+    func letters() async throws -> ItemPage<Letter> {
+        try await send(ItemPage<Letter>.self, method: "GET", path: "api/letters")
+    }
+
+    func letterUnreadSummary() async throws -> UnreadSummary {
+        try await send(UnreadSummary.self, method: "GET", path: "api/letters/unread-summary")
+    }
+
+    func letterDetail(id: String) async throws -> Letter {
+        try await send(Letter.self, method: "GET", path: "api/letters/\(id)")
+    }
+
+    func openLetter(id: String) async throws -> Letter {
+        try await sendJSON(Letter.self, method: "POST", path: "api/letters/\(id)/open", body: EmptyJSON())
+    }
+
+    func createLetter(_ body: LetterBody) async throws -> Letter {
+        try await sendJSON(Letter.self, method: "POST", path: "api/letters", body: body)
+    }
+
+    func deleteLetter(id: String) async throws {
+        _ = try await sendJSON(DiscardBody.self, method: "DELETE", path: "api/letters/\(id)", body: Optional<String>.none)
+    }
+
+    func logout() async throws {
+        _ = try await sendJSON(DiscardBody.self, method: "POST", path: "api/auth/logout", body: EmptyJSON())
+    }
+
+    func createBind(phone: String) async throws -> OutgoingBind {
+        try await sendJSON(OutgoingBind.self, method: "POST", path: "api/couple-binds", body: ["phone": phone])
+    }
+
+    func acceptBind(id: String) async throws -> AcceptBindResponse {
+        try await sendJSON(AcceptBindResponse.self, method: "POST", path: "api/couple-binds/\(id)/accept", body: EmptyJSON())
+    }
+
+    func rejectBind(id: String) async throws {
+        _ = try await sendJSON(DiscardBody.self, method: "POST", path: "api/couple-binds/\(id)/reject", body: EmptyJSON())
+    }
+
+    func cancelBind(id: String) async throws {
+        _ = try await sendJSON(DiscardBody.self, method: "POST", path: "api/couple-binds/\(id)/cancel", body: EmptyJSON())
+    }
+
+    func updateCoupleLink(name: String?, togetherDate: String?) async throws {
+        _ = try await sendJSON(
+            DiscardBody.self,
+            method: "PATCH",
+            path: "api/couple-link",
+            body: CoupleLinkBody(name: name, togetherDate: togetherDate)
+        )
+    }
+
+    func updateCoupleSpace(name: String) async throws {
+        _ = try await sendJSON(DiscardBody.self, method: "PATCH", path: "api/couple-space", body: ["name": name])
+    }
+
+    func patchMe(_ body: PatchMeBody) async throws -> MeUserResponse {
+        try await sendJSON(MeUserResponse.self, method: "PATCH", path: "api/me", body: body)
+    }
+
+    func requestUnbinding(reason: String?) async throws {
+        _ = try await sendJSON(DiscardBody.self, method: "POST", path: "api/couple-space/unbinding", body: UnbindBody(reason: reason))
+    }
+
+    func confirmUnbinding(id: String) async throws {
+        _ = try await sendJSON(DiscardBody.self, method: "POST", path: "api/couple-space/unbinding/\(id)/confirm", body: EmptyJSON())
+    }
+
+    func cancelUnbinding(id: String) async throws {
+        _ = try await sendJSON(DiscardBody.self, method: "POST", path: "api/couple-space/unbinding/\(id)/cancel", body: EmptyJSON())
+    }
+
+    func signAsset(id: String, variant: String) async throws -> SignedURL {
+        try await sendJSON(SignedURL.self, method: "POST", path: "api/media-assets/\(id)/sign", body: SignBody(variant: variant))
+    }
+
+    func assetToken(fileName: String, mimeType: String, sizeBytes: Int, purpose: String) async throws -> UploadGrant {
+        try await sendJSON(
+            UploadGrant.self,
+            method: "POST",
+            path: "api/media-assets/token",
+            body: TokenBody(fileName: fileName, mimeType: mimeType, sizeBytes: sizeBytes, purpose: purpose)
+        )
+    }
+
+    func completeAsset(id: String) async throws {
+        _ = try await sendJSON(DiscardBody.self, method: "POST", path: "api/media-assets/complete", body: AssetComplete(assetId: id))
+    }
+
+    func upload(grant: UploadGrant, data: Data, fileName: String, mime: String) async throws {
+        let boundary = "LoverBoundary\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
+        var body = Data()
+        func append(_ string: String) { body.append(Data(string.utf8)) }
+        if grant.provider == "qiniu" {
+            append("--\(boundary)\r\nContent-Disposition: form-data; name=\"token\"\r\n\r\n\(grant.uploadToken)\r\n")
+            let key = grant.uploadFields?["key"] ?? grant.objectKey
+            append("--\(boundary)\r\nContent-Disposition: form-data; name=\"key\"\r\n\r\n\(key)\r\n")
+            for (name, value) in (grant.uploadFields ?? [:]).sorted(by: { $0.key < $1.key }) where !["token", "key", "file"].contains(name) {
+                append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n")
+            }
+        } else if grant.provider != "local" {
+            throw BackendError(code: "UNSUPPORTED_STORAGE_PROVIDER", message: "不支持的存储服务：\(grant.provider)")
+        }
+        append("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(fileName)\"\r\nContent-Type: \(mime)\r\n\r\n")
+        body.append(data)
+        append("\r\n--\(boundary)--\r\n")
+        guard let url = URL(string: grant.uploadUrl) else {
+            throw BackendError(code: "UPLOAD_FAILED", message: "上传地址无效")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        if grant.provider == "local" {
+            request.setValue("Bearer \(grant.uploadToken)", forHTTPHeaderField: "Authorization")
+        }
+        request.httpBody = body
+        let (responseData, response) = try await urlSession.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else {
+            throw parseError(data: responseData, status: status)
+        }
     }
 
     private func sendJSON<T: Decodable, Body: Encodable>(

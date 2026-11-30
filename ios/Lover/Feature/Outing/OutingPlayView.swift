@@ -1,5 +1,6 @@
 import CoreLocation
 import SwiftUI
+import UIKit
 
 // divergence: iOS 时光页仍是占位，这里不做「完成这次时光」的选图。
 // 邀请勾选仍走同一接口：对方同意后由服务端决定是否创建待完成时光。
@@ -39,6 +40,7 @@ struct OutingInviteDTO: Decodable {
     var id: String
     var status: String = "pending"
     var role: String = ""
+    var meetAt: String?
     var place: OutingPlaceDTO
 }
 
@@ -46,9 +48,78 @@ struct CurrentOutingPage: Decodable {
     var invite: OutingInviteDTO?
 }
 
+struct HereBody: Encodable {
+    var latitude: Double
+    var longitude: Double
+}
+
+struct HereAddress: Decodable {
+    var city: String = ""
+    var detail: String = ""
+}
+
 struct CreateOutingBody: Encodable {
     var placeId: String
     var recordMemory: Bool
+    var meetAt: String
+}
+
+enum OutingClock {
+    static func nextHour() -> Date {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+        let soon = Date().addingTimeInterval(3600)
+        return calendar.date(bySettingHour: calendar.component(.hour, from: soon), minute: 0, second: 0, of: soon) ?? soon
+    }
+
+    static func iso(_ date: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.string(from: date)
+    }
+
+    static func dayLabel(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        formatter.dateFormat = "M月d日"
+        return formatter.string(from: date)
+    }
+
+    static func timeLabel(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        formatter.dateFormat = "HH:mm"
+        return formatter.string(from: date)
+    }
+
+    static func fullLabel(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        formatter.dateFormat = "yyyy年M月d日 EEE"
+        return formatter.string(from: date)
+    }
+
+    static func label(_ iso: String?) -> String? {
+        guard let iso, let date = parse(iso) else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        formatter.dateFormat = "M月d日 HH:mm"
+        return formatter.string(from: date)
+    }
+
+    private static func parse(_ iso: String) -> Date? {
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = fractional.date(from: iso) { return date }
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        return plain.date(from: iso)
+    }
 }
 
 struct EmptyJSON: Encodable {}
@@ -56,6 +127,18 @@ struct EmptyJSON: Encodable {}
 struct DiscardBody: Decodable {
     init() {}
     init(from decoder: Decoder) throws {}
+}
+
+private enum ClockSheet: String, Identifiable {
+    case date
+    case time
+    var id: String { rawValue }
+}
+
+private enum FilterKind: String, Identifiable {
+    case category
+    case distance
+    var id: String { rawValue }
 }
 
 struct OutingPlayView: View {
@@ -73,7 +156,11 @@ struct OutingPlayView: View {
     @State private var here: CLLocationCoordinate2D?
     @State private var drawnId: String?
     @State private var recordMemory = true
+    @State private var meetDate = OutingClock.nextHour()
+    @State private var clockSheet: ClockSheet?
+    @State private var openSheet: FilterKind?
     @State private var cityNote = ""
+    @State private var hereDetail = ""
     @State private var busy = false
     @State private var notice = ""
     private let locator = OnceLocation()
@@ -87,32 +174,60 @@ struct OutingPlayView: View {
                 header
                 cityRow
                 if invite == nil {
-                    if !categories.isEmpty {
-                        chipRow(labels: ["全部"] + categories, selected: category.isEmpty ? "全部" : category) { label in
-                            category = label == "全部" ? "" : label
-                            keepDrawn(in: drawPool)
+                    HStack(spacing: 10) {
+                        choiceField("类型", value: category.isEmpty ? "全部" : category) {
+                            openSheet = .category
                         }
-                    }
-                    skipRow
-                    chipRow(
-                        labels: ["不限", "1 公里", "3 公里", "5 公里", "10 公里"],
-                        selected: radiusLabel
-                    ) { label in
-                        Task { await chooseRadius(label) }
+                        choiceField("距离", value: radiusLabel) {
+                            openSheet = .distance
+                        }
                     }
                     if !note.isEmpty {
                         Text(note)
                             .font(.system(size: 13))
                             .foregroundStyle(mood.stone)
                     }
+                    Button {
+                        skipVisited.toggle()
+                        keepDrawn(in: drawPool)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: skipVisited ? "checkmark.square.fill" : "square")
+                                .font(.system(size: 14))
+                                .foregroundStyle(skipVisited ? mood.soft : mood.stone.opacity(0.45))
+                            Text("不去已经去过的")
+                                .font(.system(size: 13))
+                                .foregroundStyle(mood.stone)
+                            Spacer(minLength: 0)
+                        }
+                    }
+                    .buttonStyle(.plain)
                 }
                 placeCard(drawn ?? invite?.place, idle: invite == nil && drawn == nil ? "今天去哪儿" : "")
+                if let whenText = OutingClock.label(invite?.meetAt) {
+                    Text(whenText)
+                        .font(.system(size: 22, weight: .medium, design: .serif))
+                        .foregroundStyle(mood.accent)
+                        .frame(maxWidth: .infinity)
+                }
                 actions(drawn: drawn, enabled: !pool.isEmpty && !busy)
             }
             .padding(.horizontal, 22)
             .padding(.bottom, 28)
         }
         .background(mood.background.ignoresSafeArea())
+        .sheet(item: $openSheet) { kind in
+            choiceSheet(kind)
+                .presentationDetents(kind == .distance ? [.medium] : [.medium, .large])
+                .presentationDragIndicator(.visible)
+                .presentationBackground(mood.background)
+        }
+        .sheet(item: $clockSheet) { kind in
+            clockPicker(kind)
+                .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
+                .presentationBackground(mood.background)
+        }
         .task { await reload() }
         .onChange(of: pool.map(\.id)) { _, ids in
             if let drawnId, !ids.contains(drawnId) { self.drawnId = nil }
@@ -144,11 +259,16 @@ struct OutingPlayView: View {
 
     private var cityRow: some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack {
+            HStack(alignment: .lastTextBaseline) {
                 Text("南京")
                     .font(.system(size: 22, weight: .regular, design: .serif))
                     .foregroundStyle(mood.accent)
-                Spacer()
+                if !hereDetail.isEmpty {
+                    MarqueeText(text: hereDetail, color: mood.stone)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Spacer(minLength: 8)
+                }
                 Button("使用当前位置") { Task { await useCity() } }
                     .font(.system(size: 15))
                     .foregroundStyle(mood.soft)
@@ -161,18 +281,132 @@ struct OutingPlayView: View {
         }
     }
 
-    private var skipRow: some View {
-        Button {
-            skipVisited.toggle()
-            keepDrawn(in: drawPool)
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: skipVisited ? "checkmark.square.fill" : "square")
-                    .foregroundStyle(skipVisited ? mood.soft : mood.stone.opacity(0.45))
-                Text("不去已经去过的")
-                    .font(.system(size: 13))
-                    .foregroundStyle(mood.stone)
+    private func clockField(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(.system(size: 11))
+                .foregroundStyle(mood.stone)
+            Text(value)
+                .font(.system(size: 16))
+                .foregroundStyle(mood.accent)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(mood.softOutline, lineWidth: 1)
+        )
+    }
+
+    private func clockPicker(_ kind: ClockSheet) -> some View {
+        let start = Calendar.current.startOfDay(for: Date())
+        let end = Calendar.current.date(byAdding: .year, value: 2, to: start) ?? start
+        return VStack(spacing: 8) {
+            Text(kind == .date ? "日期" : "时间")
+                .font(.system(size: 22, weight: .medium, design: .serif))
+                .foregroundStyle(mood.accent)
+            Text(kind == .date ? OutingClock.fullLabel(meetDate) : OutingClock.timeLabel(meetDate))
+                .font(.system(size: 28, weight: .medium, design: .serif))
+                .foregroundStyle(mood.accent)
+            if kind == .date {
+                DatePicker("日期", selection: $meetDate, in: start...end, displayedComponents: .date)
+                    .datePickerStyle(.wheel)
+                    .labelsHidden()
+            } else {
+                DatePicker("时间", selection: $meetDate, displayedComponents: .hourAndMinute)
+                    .datePickerStyle(.wheel)
+                    .labelsHidden()
             }
+            Button { clockSheet = nil } label: {
+                Text("确认")
+                    .font(.system(size: 16))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 48)
+                    .background(mood.soft, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 8)
+        }
+        .padding(.horizontal, 22)
+        .padding(.bottom, 24)
+        .environment(\.locale, Locale(identifier: "zh_CN"))
+    }
+
+    private func choiceField(_ label: String, value: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label)
+                    .font(.system(size: 11))
+                    .foregroundStyle(mood.stone)
+                Text(value)
+                    .font(.system(size: 16))
+                    .foregroundStyle(mood.accent)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(mood.softOutline, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func choiceSheet(_ kind: FilterKind) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(kind == .category ? "类型" : "距离")
+                    .font(.system(size: 22, weight: .medium, design: .serif))
+                    .foregroundStyle(mood.accent)
+                    .padding(.bottom, 8)
+                if kind == .category {
+                    optionRow("全部", selected: category.isEmpty) {
+                        category = ""
+                        keepDrawn(in: drawPool)
+                        openSheet = nil
+                    }
+                    ForEach(categories, id: \.self) { item in
+                        optionRow(item, selected: category == item) {
+                            category = item
+                            keepDrawn(in: drawPool)
+                            openSheet = nil
+                        }
+                    }
+                } else {
+                    ForEach(["不限", "1 公里", "3 公里", "5 公里", "10 公里"], id: \.self) { label in
+                        optionRow(label, selected: radiusLabel == label) {
+                            Task { await chooseRadius(label) }
+                            openSheet = nil
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 8)
+            .padding(.bottom, 28)
+        }
+    }
+
+    private func optionRow(_ label: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(label)
+                    .font(.system(size: 17, weight: selected ? .medium : .regular))
+                    .foregroundStyle(selected ? mood.accent : mood.stone)
+                Spacer()
+                if selected {
+                    Circle()
+                        .fill(mood.soft)
+                        .frame(width: 8, height: 8)
+                }
+            }
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -188,12 +422,21 @@ struct OutingPlayView: View {
     }
 
     @ViewBuilder
-    @ViewBuilder
     private func actions(drawn: OutingPlaceDTO?, enabled: Bool) -> some View {
         if invite == nil {
             if drawn == nil {
                 roseButton("去哪玩", enabled: enabled) { pickNext() }
             } else {
+                HStack(spacing: 10) {
+                    Button { clockSheet = .date } label: {
+                        clockField("日期", OutingClock.dayLabel(meetDate))
+                    }
+                    .buttonStyle(.plain)
+                    Button { clockSheet = .time } label: {
+                        clockField("时间", OutingClock.timeLabel(meetDate))
+                    }
+                    .buttonStyle(.plain)
+                }
                 Button {
                     recordMemory.toggle()
                 } label: {
@@ -210,7 +453,7 @@ struct OutingPlayView: View {
                 .buttonStyle(.plain)
                 roseButton("邀请 TA", enabled: !busy) {
                     guard let id = drawn?.id else { return }
-                    Task { await run("已邀请，等 TA 回应") { try await repository.createOuting(placeId: id, recordMemory: recordMemory) } }
+                    Task { await run("已邀请，等 TA 回应") { try await repository.createOuting(placeId: id, recordMemory: recordMemory, meetAt: OutingClock.iso(meetDate)) } }
                 }
                 Button("换一个") { pickNext() }
                     .font(.system(size: 15))
@@ -266,23 +509,6 @@ struct OutingPlayView: View {
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
-    }
-
-    private func chipRow(labels: [String], selected: String, onSelect: @escaping (String) -> Void) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(labels, id: \.self) { label in
-                    let on = label == selected
-                    Button(label) { onSelect(label) }
-                        .font(.system(size: 13))
-                        .foregroundStyle(on ? Color.white : mood.stone)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(on ? mood.soft : mood.blush, in: Capsule())
-                        .buttonStyle(.plain)
-                }
-            }
-        }
     }
 
     @ViewBuilder
@@ -423,12 +649,20 @@ struct OutingPlayView: View {
     }
 
     private func useCity() async {
-        guard let location = await locator.request() else {
+        guard let location = await locator.request(),
+              location.horizontalAccuracy > 0,
+              location.horizontalAccuracy <= 50 else {
+            hereDetail = ""
             cityNote = "现在先从南京抽"
             return
         }
         here = location.coordinate
-        let city = (try? await CLGeocoder().reverseGeocodeLocation(location).first?.locality) ?? ""
+        let described = try? await repository.describeHere(
+            latitude: location.coordinate.latitude,
+            longitude: location.coordinate.longitude
+        )
+        hereDetail = described?.detail ?? ""
+        let city = described?.city ?? ""
         cityNote = city.contains("南京") ? "" : "现在先从南京抽"
     }
 
@@ -454,20 +688,64 @@ private extension CurrentOutingPage {
     }
 }
 
+private struct MarqueeText: View {
+    let text: String
+    let color: Color
+    @State private var shift: CGFloat = 0
+
+    var body: some View {
+        GeometryReader { geo in
+            let textWidth = measuredWidth()
+            let travel = max(0, textWidth - geo.size.width)
+            Text(text)
+                .font(.system(size: 10))
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .fixedSize()
+                .offset(x: -shift)
+                .onAppear { run(travel: travel) }
+                .onChange(of: text) { _, _ in
+                    shift = 0
+                    run(travel: travel)
+                }
+        }
+        .frame(height: 14)
+        .clipped()
+    }
+
+    private func measuredWidth() -> CGFloat {
+        let font = UIFont.systemFont(ofSize: 10)
+        return ceil((text as NSString).size(withAttributes: [.font: font]).width)
+    }
+
+    private func run(travel: CGFloat) {
+        guard travel > 4 else { return }
+        withAnimation(.linear(duration: Double(travel) / 24).delay(0.6).repeatForever(autoreverses: true)) {
+            shift = travel
+        }
+    }
+}
+
 private final class OnceLocation: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
     private var continuation: CheckedContinuation<CLLocation?, Never>?
+    private var best: CLLocation?
+    private var finished = false
 
     func request() async -> CLLocation? {
         manager.delegate = self
+        manager.desiredAccuracy = kCLLocationAccuracyBest
+        manager.distanceFilter = kCLDistanceFilterNone
         let status = manager.authorizationStatus
         if status == .denied || status == .restricted { return nil }
         return await withCheckedContinuation { continuation in
             self.continuation = continuation
+            self.best = nil
+            self.finished = false
             if status == .notDetermined {
                 manager.requestWhenInUseAuthorization()
             } else {
-                manager.requestLocation()
+                start()
             }
         }
     }
@@ -475,7 +753,7 @@ private final class OnceLocation: NSObject, CLLocationManagerDelegate {
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         switch manager.authorizationStatus {
         case .authorizedAlways, .authorizedWhenInUse:
-            manager.requestLocation()
+            start()
         case .denied, .restricted:
             finish(nil)
         default:
@@ -484,14 +762,37 @@ private final class OnceLocation: NSObject, CLLocationManagerDelegate {
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        finish(locations.last)
+        guard let location = locations.last, location.horizontalAccuracy > 0 else { return }
+        if best == nil || location.horizontalAccuracy < best!.horizontalAccuracy {
+            best = location
+        }
+        if location.horizontalAccuracy <= 50 {
+            finish(location)
+        }
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        finish(nil)
+        finish(precise(best))
+    }
+
+    private func precise(_ location: CLLocation?) -> CLLocation? {
+        guard let location, location.horizontalAccuracy > 0, location.horizontalAccuracy <= 50 else { return nil }
+        return location
+    }
+
+    private func start() {
+        guard continuation != nil else { return }
+        manager.startUpdatingLocation()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
+            guard let self else { return }
+            self.finish(self.precise(self.best))
+        }
     }
 
     private func finish(_ location: CLLocation?) {
+        guard !finished else { return }
+        finished = true
+        manager.stopUpdatingLocation()
         continuation?.resume(returning: location)
         continuation = nil
     }

@@ -379,7 +379,7 @@ export const openApiDocument = {
         summary: '下发号码认证方案密钥与协议链接（登录前）',
         parameters: [{
           name: 'platform', in: 'query', required: true,
-          schema: { type: 'string', enum: ['android', 'harmony'] },
+          schema: { type: 'string', enum: ['android', 'harmony', 'ios'] },
         }],
         responses: { '200': ok, '429': rateLimited },
       },

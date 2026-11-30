@@ -28,7 +28,15 @@ enum MainTab: String, CaseIterable, Identifiable {
 struct MainShellView: View {
     @Environment(\.mood) private var mood
     @Environment(AppRepository.self) private var repository
+    @Environment(NoticeCenter.self) private var notices
     @State private var tab = MainTab.home
+    @State private var mediaDetail: MediaItem?
+    @State private var letterRoute: LetterRoute?
+    @State private var showUnread = false
+    @State private var showMediaCompose = false
+    @State private var showLetterCompose = false
+    @State private var openAnniversary = false
+    @State private var showOuting = false
 
     private var solo: Bool { !repository.session.linked }
 
@@ -38,39 +46,78 @@ struct MainShellView: View {
             Group {
                 switch tab {
                 case .home:
-                    HomeShellPage()
+                    HomeShellPage(
+                        onTimeline: { tab = .timeline },
+                        onMedia: { mediaDetail = $0 },
+                        onOuting: { showOuting = true }
+                    )
                 case .timeline:
-                    PlaceholderPage(
-                        title: solo ? "时光" : "相爱时光",
-                        subtitle: solo ? "Quiet Moments" : "Visual Memories",
-                        empty: solo ? "选择照片或视频，记录这一刻" : "选择照片或视频，记录共同的故事"
-                    )
+                    TimelinePage(onMedia: { mediaDetail = $0 }, onUnread: { showUnread = true })
                 case .anniversary:
-                    PlaceholderPage(
-                        title: solo ? "纪念日" : "爱的纪念日",
-                        subtitle: solo ? "Gentle Dates" : "Eternal Dates",
-                        empty: "把重要的日子珍藏在这里"
-                    )
+                    AnniversaryPage(openCreate: $openAnniversary)
                 case .letters:
-                    PlaceholderPage(
-                        title: solo ? "为爱信封" : "爱的信封",
-                        subtitle: solo ? "Letters to Love" : "Secret Letters",
-                        empty: "给 TA 写第一封信吧"
-                    )
+                    LettersPage(onLetter: { item in
+                        Task { await openLetter(item) }
+                    })
                 case .profile:
-                    PlaceholderPage(
-                        title: solo ? "我的小宇宙" : "我们的小宇宙",
-                        subtitle: solo ? "My Soft World" : "Our Private World",
-                        empty: nil
-                    )
+                    ProfilePage()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .padding(.bottom, 96)
+            if tab == .timeline || tab == .anniversary || tab == .letters {
+                HStack {
+                    Spacer()
+                    Button {
+                        if tab == .letters { showLetterCompose = true }
+                        else if tab == .timeline { showMediaCompose = true }
+                        else { openAnniversary = true }
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 22, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 56, height: 56)
+                            .background(mood.soft, in: Circle())
+                    }
+                    .padding(.trailing, 22)
+                    .padding(.bottom, 108)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            }
             tabBar
+            if tab == .home && repository.session.linked {
+                OutingEntryBall(
+                    color: mood.soft,
+                    showDot: repository.session.currentOuting?.role == "recipient",
+                    onOpen: { showOuting = true }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .ignoresSafeArea()
+            }
         }
         .onChange(of: repository.session.accessToken) { _, token in
             if token == nil { tab = .home }
+        }
+        .sheet(item: $mediaDetail) { item in MediaDetailSheet(item: item) }
+        .fullScreenCover(item: $letterRoute) { route in
+            LetterDetailSheet(letter: route.letter, playOpenAnimation: route.animate)
+        }
+        .fullScreenCover(isPresented: $showOuting) { OutingPlayView() }
+        .sheet(isPresented: $showUnread) { UnreadMediaSheet { mediaDetail = $0 } }
+        .sheet(isPresented: $showMediaCompose) { MediaComposeSheet(existing: nil) }
+        .sheet(isPresented: $showLetterCompose) { LetterComposeSheet() }
+    }
+
+    private func openLetter(_ item: Letter) async {
+        if item.isSealed(for: repository.session.user?.id) {
+            do {
+                let opened = try await repository.openLetter(id: item.id)
+                letterRoute = LetterRoute(letter: opened, animate: true)
+            } catch {
+                notices.error((error as? BackendError)?.message ?? "拆信失败")
+            }
+        } else {
+            letterRoute = LetterRoute(letter: item, animate: false)
         }
     }
 
@@ -82,10 +129,16 @@ struct MainShellView: View {
                     tab = item
                 } label: {
                     VStack(spacing: 3) {
-                        Image(systemName: item.symbol)
+                            Image(systemName: item.symbol)
                             .font(.system(size: 20))
                             .scaleEffect(selected ? 1.06 : 1)
                             .foregroundStyle(selected ? mood.soft : mood.stone)
+                            .overlay(alignment: .topTrailing) {
+                                if (item == .timeline && repository.session.mediaUnread > 0) ||
+                                    (item == .letters && repository.session.letterUnread > 0) {
+                                    Circle().fill(Color(hex: 0xE53935)).frame(width: 8, height: 8).offset(x: 4, y: -2)
+                                }
+                            }
                         if selected {
                             Capsule()
                                 .fill(mood.soft)
@@ -122,45 +175,38 @@ struct MainShellView: View {
 private struct HomeShellPage: View {
     @Environment(\.mood) private var mood
     @Environment(AppRepository.self) private var repository
-    @State private var showOuting = false
+    var onTimeline: () -> Void
+    var onMedia: (MediaItem) -> Void
+    var onOuting: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center) {
-                LoverBrandRow()
-                Spacer()
-                dateBlock
-            }
-            .padding(.horizontal, 22)
-            .padding(.top, 16)
-            Text("近期掠影")
-                .font(.system(size: 16, weight: .medium, design: .serif))
-                .foregroundStyle(mood.accent.opacity(0.55))
-                .padding(.horizontal, 22)
-                .padding(.top, 12)
-            emptyLine("还没有影像，存下第一个瞬间吧")
-            Spacer()
-            if repository.session.linked {
-                HStack {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .center) {
+                    LoverBrandRow()
                     Spacer()
-                    Button {
-                        showOuting = true
-                    } label: {
-                        Text("去哪玩")
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 12)
-                            .background(mood.soft, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
+                    dateBlock
                 }
                 .padding(.horizontal, 22)
-                .padding(.bottom, 8)
+                .padding(.top, 16)
+                if let invite = repository.session.currentOuting, invite.role == "recipient", invite.status == "pending" {
+                    Button { onOuting() } label: {
+                        Text("你的另一半随机了一个地方，我们一起去 \(invite.place.name) 玩呀")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(mood.accent)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 16)
+                            .background(mood.blush, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 20)
+                }
+                JourneyCard()
+                QuoteCard(quote: repository.session.dailyQuote)
+                GlimpseStrip(media: repository.session.media, onMedia: onMedia, onAll: onTimeline)
             }
-        }
-        .fullScreenCover(isPresented: $showOuting) {
-            OutingPlayView()
+            .padding(.bottom, 12)
         }
     }
 
@@ -185,50 +231,6 @@ private struct HomeShellPage: View {
                 .foregroundStyle(mood.stone.opacity(0.65))
         }
     }
-}
-
-private struct PlaceholderPage: View {
-    @Environment(\.mood) private var mood
-    var title: String
-    var subtitle: String
-    var empty: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title)
-                    .font(mood.solo ? LoverFont.garamond(28) : .system(size: 28, weight: .semibold, design: .serif))
-                    .foregroundStyle(mood.accent.opacity(0.92))
-                Text(subtitle.uppercased())
-                    .font(mood.solo ? LoverFont.lato(10, light: true) : .system(size: 10, weight: .medium))
-                    .tracking(1.4)
-                    .foregroundStyle(mood.stone)
-            }
-            .padding(.horizontal, 22)
-            .padding(.top, 18)
-            .padding(.bottom, 18)
-            if let empty {
-                emptyLine(empty)
-            }
-            Spacer()
-        }
-    }
-}
-
-private struct EmptyLine: View {
-    @Environment(\.mood) private var mood
-    var text: String
-    var body: some View {
-        Text(text)
-            .font(.system(size: 14))
-            .foregroundStyle(mood.stone)
-            .frame(maxWidth: .infinity)
-            .padding(.top, 28)
-    }
-}
-
-private func emptyLine(_ text: String) -> some View {
-    EmptyLine(text: text)
 }
 
 private func chineseWeekday(_ date: Date) -> String {

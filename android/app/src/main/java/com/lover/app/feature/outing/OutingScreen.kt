@@ -2,8 +2,10 @@ package com.lover.app.feature.outing
 
 import android.Manifest
 import android.content.Context
-import android.location.Geocoder
+import android.location.Location
+import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Looper
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -18,8 +20,9 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.shape.CircleShape
@@ -52,11 +55,14 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,6 +76,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -77,6 +84,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import coil.compose.AsyncImage
@@ -84,22 +92,32 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.lover.app.R
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lover.app.core.design.LocalMood
 import com.lover.app.core.design.LoverDateField
+import com.lover.app.core.design.LoverTimeField
 import com.lover.app.core.design.SoftTextField
 import com.lover.app.core.media.PickGalleryImageAndVideoMultiple
 import com.lover.app.core.media.signedMediaImageRequest
 import com.lover.app.core.model.OutingInvite
 import com.lover.app.core.model.OutingPlace
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 fun OutingScreen(
@@ -119,6 +137,13 @@ fun OutingScreen(
     var radiusKm by remember { mutableStateOf<Int?>(null) }
     var here by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var recordMemory by remember { mutableStateOf(true) }
+    var showCategory by remember { mutableStateOf(false) }
+    var showDistance by remember { mutableStateOf(false) }
+    val initialMeet = remember { nextShanghaiHour() }
+    var meetDate by remember { mutableStateOf(initialMeet.toLocalDate().toString()) }
+    var meetTime by remember {
+        mutableStateOf("%02d:%02d".format(initialMeet.hour, initialMeet.minute))
+    }
     val byCategory = if (category.isBlank()) places else places.filter { it.category == category }
     val byVisited = if (skipVisited) byCategory.filter { it.id !in visited } else byCategory
     val located = byVisited.filter { it.latitude != null && it.longitude != null }
@@ -141,16 +166,30 @@ fun OutingScreen(
     val drawnPlace = pool.firstOrNull { it.id == drawn }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var hereDetail by remember { mutableStateOf("") }
     fun checkCity() {
         scope.launch {
-            val city = withContext(Dispatchers.IO) { readCoarseCity(context) }
-            viewModel.noteCity(city)
+            val location = withContext(Dispatchers.IO) { preciseLocation(context) }
+            if (location == null) {
+                hereDetail = ""
+                viewModel.noteCity(null)
+                return@launch
+            }
+            val described = runCatching {
+                viewModel.describeHere(location.latitude, location.longitude)
+            }.getOrNull()
+            hereDetail = described?.detail.orEmpty()
+            viewModel.noteCity(described?.city)
         }
     }
     val permission = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
+        ActivityResultContracts.RequestMultiplePermissions(),
     ) { granted ->
-        if (granted) checkCity() else viewModel.noteCity(null)
+        val fine = granted[Manifest.permission.ACCESS_FINE_LOCATION] == true
+        if (fine) checkCity() else {
+            hereDetail = ""
+            viewModel.noteCity(null)
+        }
     }
     fun readHere() {
         scope.launch {
@@ -201,10 +240,30 @@ fun OutingScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Bottom,
         ) {
-            Text("南京", style = MaterialTheme.typography.titleLarge, color = mood.accent)
-            Spacer(modifier = Modifier.weight(1f))
+            Text(
+                "南京",
+                modifier = Modifier.alignByBaseline(),
+                style = MaterialTheme.typography.titleLarge,
+                color = mood.accent,
+            )
+            if (hereDetail.isNotBlank()) {
+                Text(
+                    hereDetail,
+                    modifier = Modifier
+                        .alignByBaseline()
+                        .padding(start = 6.dp)
+                        .weight(1f)
+                        .basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 600),
+                    color = mood.stone,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            } else {
+                Spacer(modifier = Modifier.weight(1f))
+            }
             Text(
                 "使用当前位置",
                 modifier = Modifier
@@ -212,10 +271,15 @@ fun OutingScreen(
                     .clickable {
                         val granted = ContextCompat.checkSelfPermission(
                             context,
-                            Manifest.permission.ACCESS_COARSE_LOCATION,
+                            Manifest.permission.ACCESS_FINE_LOCATION,
                         ) == android.content.pm.PackageManager.PERMISSION_GRANTED
                         if (granted) checkCity()
-                        else permission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                        else permission.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                            ),
+                        )
                     }
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 style = MaterialTheme.typography.bodyMedium,
@@ -230,22 +294,25 @@ fun OutingScreen(
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(12.dp))
         if (invite == null) {
-            if (categories.isNotEmpty()) {
-                CategoryFilters(
-                    categories = categories,
-                    selected = category,
-                    onSelect = { category = it },
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                ChoiceField(
+                    label = "类型",
+                    value = category.ifBlank { "全部" },
+                    modifier = Modifier.weight(1f),
+                    onClick = { showCategory = true },
                 )
-                Spacer(modifier = Modifier.height(10.dp))
+                ChoiceField(
+                    label = "距离",
+                    value = radiusKm?.let { "$it 公里" } ?: "不限",
+                    modifier = Modifier.weight(1f),
+                    onClick = { showDistance = true },
+                )
             }
-            FilterChecks(
-                skipVisited = skipVisited,
-                onSkipVisited = { skipVisited = it },
-                radiusKm = radiusKm,
-                onRadius = ::chooseRadius,
-            )
             if (!filterNote.isNullOrBlank()) {
                 Text(
                     filterNote,
@@ -254,7 +321,59 @@ fun OutingScreen(
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.padding(start = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(
+                    checked = skipVisited,
+                    onCheckedChange = { skipVisited = it },
+                    modifier = Modifier.scale(0.8f),
+                    colors = CheckboxDefaults.colors(
+                        checkedColor = mood.soft,
+                        uncheckedColor = mood.stone.copy(alpha = 0.45f),
+                        checkmarkColor = Color.White,
+                    ),
+                )
+                Text(
+                    "不去已经去过的",
+                    color = mood.stone,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+        if (showCategory) {
+            ChoiceSheet(
+                title = "类型",
+                labels = listOf("全部") + categories,
+                selected = category.ifBlank { "全部" },
+                onPick = { label ->
+                    category = if (label == "全部") "" else label
+                    showCategory = false
+                },
+                onDismiss = { showCategory = false },
+            )
+        }
+        if (showDistance) {
+            val distanceLabels = listOf("不限", "1 公里", "3 公里", "5 公里", "10 公里")
+            ChoiceSheet(
+                title = "距离",
+                labels = distanceLabels,
+                selected = radiusKm?.let { "$it 公里" } ?: "不限",
+                onPick = { label ->
+                    val km = when (label) {
+                        "1 公里" -> 1
+                        "3 公里" -> 3
+                        "5 公里" -> 5
+                        "10 公里" -> 10
+                        else -> null
+                    }
+                    chooseRadius(km)
+                    showDistance = false
+                },
+                onDismiss = { showDistance = false },
+            )
         }
         when {
             invite == null -> DrawStage(
@@ -264,12 +383,16 @@ fun OutingScreen(
                 enabled = pool.isNotEmpty() && !busy,
                 recordMemory = recordMemory,
                 onRecordMemory = { recordMemory = it },
+                meetDate = meetDate,
+                meetTime = meetTime,
+                onMeetDate = { meetDate = it },
+                onMeetTime = { meetTime = it },
                 onDraw = {
                     drawn = pickPlace(pool, drawn)?.id
                 },
                 onInvite = {
                     val id = drawnPlace?.id ?: return@DrawStage
-                    viewModel.invite(id, recordMemory)
+                    viewModel.invite(id, recordMemory, meetAtIso(meetDate, meetTime))
                 },
             )
             invite.role == "recipient" -> RespondStage(
@@ -391,6 +514,10 @@ private fun DrawStage(
     enabled: Boolean,
     recordMemory: Boolean,
     onRecordMemory: (Boolean) -> Unit,
+    meetDate: String,
+    meetTime: String,
+    onMeetDate: (String) -> Unit,
+    onMeetTime: (String) -> Unit,
     onDraw: () -> Unit,
     onInvite: () -> Unit,
 ) {
@@ -400,6 +527,26 @@ private fun DrawStage(
     if (place == null) {
         RoseButton("去哪玩", enabled = enabled, onClick = onDraw)
     } else {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            LoverDateField(
+                value = meetDate,
+                onValueChange = onMeetDate,
+                label = "日期",
+                minDate = LocalDate.now(ZoneId.of("Asia/Shanghai")),
+                maxDate = LocalDate.now(ZoneId.of("Asia/Shanghai")).plusYears(2),
+                modifier = Modifier.weight(1f),
+            )
+            LoverTimeField(
+                value = meetTime,
+                onValueChange = onMeetTime,
+                label = "时间",
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Spacer(modifier = Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(
                 checked = recordMemory,
@@ -426,6 +573,7 @@ private fun DrawStage(
 @Composable
 private fun WaitingStage(invite: OutingInvite, busy: Boolean, onCancel: () -> Unit) {
     PlaceCard(place = invite.place, idle = "")
+    MeetWhen(invite.meetAt)
     Spacer(modifier = Modifier.height(16.dp))
     Text(
         "已邀请，等 TA 回应",
@@ -446,6 +594,7 @@ private fun RespondStage(
     onDecline: () -> Unit,
 ) {
     PlaceCard(place = invite.place, idle = "")
+    MeetWhen(invite.meetAt)
     Spacer(modifier = Modifier.height(12.dp))
     Text(
         "你的另一半随机了一个地方，我们一起去 ${invite.place.name} 玩呀",
@@ -696,70 +845,142 @@ internal fun OutingEntryBall(
 }
 
 @Composable
-private fun CategoryFilters(
-    categories: List<String>,
-    selected: String,
-    onSelect: (String) -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        CategoryChip("全部", selected.isBlank()) { onSelect("") }
-        categories.forEach { item ->
-            CategoryChip(item, selected == item) { onSelect(item) }
-        }
-    }
-}
-
-@Composable
-private fun FilterChecks(
-    skipVisited: Boolean,
-    onSkipVisited: (Boolean) -> Unit,
-    radiusKm: Int?,
-    onRadius: (Int?) -> Unit,
+private fun ChoiceField(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
 ) {
     val mood = LocalMood.current
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(
-            checked = skipVisited,
-            onCheckedChange = onSkipVisited,
-            colors = CheckboxDefaults.colors(
-                checkedColor = mood.soft,
-                uncheckedColor = mood.stone.copy(alpha = 0.45f),
-                checkmarkColor = Color.White,
-            ),
-        )
-        Text("不去已经去过的", color = mood.stone, style = MaterialTheme.typography.bodySmall)
-    }
-    Spacer(modifier = Modifier.height(4.dp))
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        listOf(null to "不限", 1 to "1 公里", 3 to "3 公里", 5 to "5 公里", 10 to "10 公里").forEach { (km, label) ->
-            CategoryChip(label, radiusKm == km) { onRadius(km) }
-        }
-    }
-}
-
-@Composable
-private fun CategoryChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    val mood = LocalMood.current
-    Text(
-        label,
-        modifier = Modifier
-            .clip(RoundedCornerShape(18.dp))
-            .background(if (selected) mood.soft else mood.blush)
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color.White)
+            .border(1.dp, mood.softOutline, RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        color = if (selected) Color.White else mood.stone,
-        style = MaterialTheme.typography.bodySmall,
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+    ) {
+        Text(label, color = mood.stone, style = MaterialTheme.typography.labelMedium)
+        Text(
+            value,
+            modifier = Modifier.padding(top = 2.dp),
+            color = mood.accent,
+            style = MaterialTheme.typography.bodyLarge,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChoiceSheet(
+    title: String,
+    labels: List<String>,
+    selected: String,
+    onPick: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val mood = LocalMood.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = mood.background,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 12.dp, bottom = 4.dp)
+                    .height(4.dp)
+                    .fillMaxWidth(0.12f)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(mood.softOutline),
+            )
+        },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp)
+                .padding(bottom = 28.dp),
+        ) {
+            Text(
+                title,
+                color = mood.accent,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Medium,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            labels.forEach { label ->
+                FilterOption(label, label == selected) { onPick(label) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilterOption(label: String, selected: Boolean, onClick: () -> Unit) {
+    val mood = LocalMood.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            modifier = Modifier.weight(1f),
+            color = if (selected) mood.accent else mood.stone,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+        )
+        if (selected) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(mood.soft),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MeetWhen(meetAt: String?) {
+    val text = formatMeetAt(meetAt) ?: return
+    Text(
+        text,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp),
+        textAlign = TextAlign.Center,
+        color = LocalMood.current.accent,
+        style = MaterialTheme.typography.titleMedium,
     )
+}
+
+private fun nextShanghaiHour(): ZonedDateTime {
+    val zone = ZoneId.of("Asia/Shanghai")
+    return ZonedDateTime.now(zone).plusHours(1).withMinute(0).withSecond(0).withNano(0)
+}
+
+private fun meetAtIso(date: String, time: String): String {
+    val localDate = LocalDate.parse(date)
+    val parts = time.split(":")
+    val hour = parts.getOrNull(0)?.toIntOrNull() ?: 0
+    val minute = parts.getOrNull(1)?.toIntOrNull() ?: 0
+    return ZonedDateTime.of(localDate, java.time.LocalTime.of(hour, minute), ZoneId.of("Asia/Shanghai"))
+        .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+}
+
+private fun formatMeetAt(iso: String?): String? {
+    if (iso.isNullOrBlank()) return null
+    val instant = runCatching { Instant.parse(iso) }.getOrNull()
+        ?: runCatching { java.time.OffsetDateTime.parse(iso).toInstant() }.getOrNull()
+        ?: return null
+    val local = instant.atZone(ZoneId.of("Asia/Shanghai"))
+    return "${local.monthValue}月${local.dayOfMonth}日 %02d:%02d".format(local.hour, local.minute)
 }
 
 private fun distanceLabel(here: Pair<Double, Double>?, place: OutingPlace?): String? {
@@ -798,18 +1019,54 @@ private fun pickPlace(places: List<OutingPlace>, excludeId: String?): OutingPlac
     return pool.randomOrNull()
 }
 
-private fun readCoarseCity(context: Context): String? {
+@android.annotation.SuppressLint("MissingPermission")
+private suspend fun preciseLocation(context: Context): Location? {
     val manager = context.getSystemService(LocationManager::class.java) ?: return null
-    val location = listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
-        .firstNotNullOfOrNull { provider ->
-            runCatching {
-                if (manager.isProviderEnabled(provider)) manager.getLastKnownLocation(provider) else null
-            }.getOrNull()
-        } ?: return null
-    return runCatching {
-        Geocoder(context, Locale.CHINA)
-            .getFromLocation(location.latitude, location.longitude, 1)
-            ?.firstOrNull()
-            ?.let { it.locality ?: it.subAdminArea ?: it.adminArea }
-    }.getOrNull()
+    val gpsKnown = knownLocation(manager, LocationManager.GPS_PROVIDER)
+    if (gpsKnown != null && System.currentTimeMillis() - gpsKnown.time < 30_000 && gpsKnown.accuracy in 1f..50f) {
+        return gpsKnown
+    }
+    if (!providerEnabled(manager, LocationManager.GPS_PROVIDER)) {
+        return gpsKnown?.takeIf { it.accuracy in 1f..50f }
+    }
+    val holder = LocationHold(gpsKnown)
+    try {
+        withTimeoutOrNull(15_000) {
+            suspendCancellableCoroutine { cont ->
+                val listener = object : LocationListener {
+                    override fun onLocationChanged(location: Location) {
+                        if (location.accuracy <= 0f) return
+                        val current = holder.best
+                        if (current == null || location.accuracy < current.accuracy) holder.best = location
+                        if (location.accuracy in 1f..50f && cont.isActive) cont.resume(Unit)
+                    }
+                }
+                holder.listener = listener
+                cont.invokeOnCancellation { manager.removeUpdates(listener) }
+                runCatching {
+                    manager.requestLocationUpdates(
+                        LocationManager.GPS_PROVIDER,
+                        500L,
+                        0f,
+                        listener,
+                        Looper.getMainLooper(),
+                    )
+                }.onFailure {
+                    if (cont.isActive) cont.resume(Unit)
+                }
+            }
+        }
+    } finally {
+        holder.listener?.let { manager.removeUpdates(it) }
+    }
+    val best = holder.best
+    return best?.takeIf { it.accuracy in 1f..50f }
 }
+
+private class LocationHold(var best: Location?, var listener: LocationListener? = null)
+
+private fun providerEnabled(manager: LocationManager, provider: String): Boolean =
+    runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false)
+
+private fun knownLocation(manager: LocationManager, provider: String): Location? =
+    runCatching { if (providerEnabled(manager, provider)) manager.getLastKnownLocation(provider) else null }.getOrNull()

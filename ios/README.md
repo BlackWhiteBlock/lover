@@ -1,6 +1,6 @@
 # Lover iOS
 
-SwiftUI 工程，界面与交互对齐安卓 `android/app/src/main/java/com/lover/app/`。本轮做到短信登录、建档和五 Tab 壳。
+SwiftUI 工程，界面与交互对齐安卓 `android/app/src/main/java/com/lover/app/`。
 
 ## 打开
 
@@ -20,8 +20,8 @@ SwiftUI 工程，界面与交互对齐安卓 `android/app/src/main/java/com/love
 
 ## 本轮范围
 
-- Splash 遮罩、会话恢复、短信登录、建档、五个空 Tab
-- 401 时单飞刷新 token，失败回登录
-- 未做：本机号一键登录、空间内容、时光、纪念、信封、绑定、头像、出行
+短信登录、建档、五 Tab 的真实内容都已接上：空间（相爱天数、日签、掠影）、时光（列表、年份、未读、发布、详情、长按排序）、纪念、信封（拆信动效）、我们（绑定、解绑、头像、合照、退出），以及可拖动的出行浮球。启动动画是约 6.8 秒的花瓣合心。
+
+登录页以「本机号码一键登录」为主按钮。把阿里云 iOS SDK（`ATAuthSDK.framework`）加入 Lover target 并 Embed，同时在后端配置 `PNVS_IOS_SDK_SECRET` 后，授权页才能拉起。没有 SDK 时按钮显示暂不可用，并展开短信登录。
 
 对齐记录见 `docs/ios-alignment-log.md`。

@@ -42,7 +42,7 @@ const loginSchema = z.object({
   nickname: z.string().trim().min(1).max(30).optional(),
 }).strict();
 const pnvsSdkInfoSchema = z.object({
-  platform: z.enum(['android', 'harmony']),
+  platform: z.enum(['android', 'harmony', 'ios']),
 }).strict();
 const pnvsLoginSchema = z.object({
   loginToken: z.string().trim().min(8).max(2048),
@@ -137,7 +137,9 @@ export function registerAuth(app: FastifyInstance, context: AppContext) {
     const query = pnvsSdkInfoSchema.parse(request.query);
     const secretInfo = query.platform === 'android'
       ? config.pnvs.androidSdkSecret
-      : config.pnvs.harmonySdkSecret;
+      : query.platform === 'harmony'
+        ? config.pnvs.harmonySdkSecret
+        : config.pnvs.iosSdkSecret;
     const enabled = Boolean(config.pnvs.enabled && secretInfo);
     return {
       enabled,

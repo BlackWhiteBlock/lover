@@ -11,18 +11,39 @@ export type PlacePoint = {
 };
 
 /** 高德返回国测局坐标。手机定位是国际经纬度，入库前换算，1 公里才不会系统性偏出几百米。 */
+export type HereAddress = {
+  city: string;
+  detail: string;
+};
+
 export function gcj02ToWgs84(latitude: number, longitude: number): PlacePoint {
   if (outsideChina(latitude, longitude)) return { latitude, longitude };
+  const { latitudeOffset, longitudeOffset } = chinaOffset(latitude, longitude);
+  return {
+    latitude: roundCoordinate(latitude - latitudeOffset),
+    longitude: roundCoordinate(longitude - longitudeOffset),
+  };
+}
+
+/** 手机卫星是国际坐标。高德逆地理编码要国测局坐标。 */
+export function wgs84ToGcj02(latitude: number, longitude: number): PlacePoint {
+  if (outsideChina(latitude, longitude)) return { latitude, longitude };
+  const { latitudeOffset, longitudeOffset } = chinaOffset(latitude, longitude);
+  return {
+    latitude: roundCoordinate(latitude + latitudeOffset),
+    longitude: roundCoordinate(longitude + longitudeOffset),
+  };
+}
+
+function chinaOffset(latitude: number, longitude: number) {
   const deltaLatitude = offsetLatitude(longitude - 105, latitude - 35);
   const deltaLongitude = offsetLongitude(longitude - 105, latitude - 35);
   const radian = latitude / 180 * PI;
   const magic = 1 - ECCENTRICITY * Math.sin(radian) ** 2;
   const sqrtMagic = Math.sqrt(magic);
-  const latitudeOffset = (deltaLatitude * 180) / ((AXIS * (1 - ECCENTRICITY)) / (magic * sqrtMagic) * PI);
-  const longitudeOffset = (deltaLongitude * 180) / (AXIS / sqrtMagic * Math.cos(radian) * PI);
   return {
-    latitude: roundCoordinate(latitude - latitudeOffset),
-    longitude: roundCoordinate(longitude - longitudeOffset),
+    latitudeOffset: (deltaLatitude * 180) / ((AXIS * (1 - ECCENTRICITY)) / (magic * sqrtMagic) * PI),
+    longitudeOffset: (deltaLongitude * 180) / (AXIS / sqrtMagic * Math.cos(radian) * PI),
   };
 }
 
@@ -39,6 +60,64 @@ export function parseAmapLocation(body: unknown): PlacePoint | null {
   if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
   if (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) return null;
   return gcj02ToWgs84(latitude, longitude);
+}
+
+export function parseAmapRegeo(body: unknown): HereAddress | null {
+  if (!body || typeof body !== 'object') return null;
+  if ((body as { status?: unknown }).status !== '1') return null;
+  const regeocode = (body as { regeocode?: unknown }).regeocode;
+  if (!regeocode || typeof regeocode !== 'object') return null;
+  const component = (regeocode as { addressComponent?: unknown }).addressComponent;
+  if (!component || typeof component !== 'object') return null;
+  const fields = component as {
+    province?: unknown;
+    city?: unknown;
+    district?: unknown;
+    township?: unknown;
+    streetNumber?: { street?: unknown; number?: unknown };
+  };
+  const city = textOf(fields.city) || textOf(fields.province);
+  const streetNumber = fields.streetNumber ?? {};
+  const parts = [textOf(fields.district), textOf(fields.township), textOf(streetNumber.street), textOf(streetNumber.number)]
+    .filter((part, index, all) => part.length > 0 && all.indexOf(part) === index)
+    .filter((part) => part !== city && part !== city.replace(/市$/, ''));
+  let detail = parts.join('');
+  if (!detail) {
+    const formatted = textOf((regeocode as { formatted_address?: unknown }).formatted_address);
+    detail = detailAfterCity(formatted, city);
+  }
+  if (!city && !detail) return null;
+  return { city, detail };
+}
+
+export async function reverseGeocodePoint(
+  config: Config,
+  latitude: number,
+  longitude: number,
+): Promise<HereAddress | null> {
+  const key = config.amap.webKey;
+  if (!key) return null;
+  const point = wgs84ToGcj02(latitude, longitude);
+  const url = new URL('https://restapi.amap.com/v3/geocode/regeo');
+  url.searchParams.set('key', key);
+  url.searchParams.set('location', `${point.longitude},${point.latitude}`);
+  url.searchParams.set('extensions', 'base');
+  url.searchParams.set('radius', '50');
+  const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
+  if (!response.ok) return null;
+  return parseAmapRegeo(await response.json());
+}
+
+function textOf(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function detailAfterCity(line: string, city: string): string {
+  if (!line) return '';
+  if (city && line.includes(city)) return line.slice(line.indexOf(city) + city.length).trim();
+  const mark = line.indexOf('市');
+  if (mark >= 0 && mark < 12) return line.slice(mark + 1).trim();
+  return '';
 }
 
 export async function geocodeOutingAddress(

@@ -195,6 +195,9 @@ interface ApiService {
     @GET("api/outings/pending-memories")
     suspend fun pendingOutingMemories(): PendingOutingList
 
+    @POST("api/outings/here")
+    suspend fun describeHere(@Body request: DescribeHereRequest): HereAddress
+
     @POST("api/outings")
     suspend fun createOuting(@Body request: CreateOutingRequest): OutingInvite
 

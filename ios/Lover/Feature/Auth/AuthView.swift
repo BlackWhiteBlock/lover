@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 本轮只做短信登录。一键登录是切片 4，按钮不出现。
+/// 对齐安卓登录页：一键登录为主，短信为兜底。未链入阿里云 SDK 时按钮显示暂不可用并展开验证码。
 struct AuthView: View {
     @Environment(\.mood) private var mood
     @Environment(AppRepository.self) private var repository
@@ -11,6 +11,9 @@ struct AuthView: View {
     @State private var message: String?
     @State private var cooldown = 0
     @State private var busy = false
+    @State private var showSms = false
+    @State private var pnvsReady = false
+    @State private var pnvsHint: String?
 
     var body: some View {
         ZStack {
@@ -29,36 +32,22 @@ struct AuthView: View {
                     Text("用手机号进入两个人的专属世界")
                         .font(.system(size: 16))
                         .foregroundStyle(mood.stone)
-                    SoftField(
-                        label: "手机号",
-                        text: $phone,
-                        placeholder: "请输入手机号",
-                        keyboard: .phonePad,
-                        limit: 11
-                    )
-                    HStack(alignment: .bottom, spacing: 10) {
-                        SoftField(
-                            label: "验证码",
-                            text: $code,
-                            keyboard: .numberPad,
-                            limit: 6
-                        )
-                        Button(cooldown > 0 ? "\(cooldown)s" : "获取") {
-                            Task { await sendCode() }
-                        }
-                        .buttonStyle(LoverTonalButtonStyle())
-                        .disabled(phone.count != 11 || cooldown > 0 || busy)
-                        .padding(.bottom, 2)
-                    }
-                    Button(busy ? "登录中…" : "登录 / 注册") {
-                        Task { await login() }
-                    }
-                    .buttonStyle(LoverPrimaryButtonStyle())
-                    .disabled(phone.count != 11 || code.count != 6 || busy)
-                    if let message {
-                        Text(message)
+                    Button(oneTapTitle) { Task { await oneTap() } }
+                        .buttonStyle(LoverPrimaryButtonStyle())
+                        .disabled(!pnvsReady || busy)
+                    if let pnvsHint {
+                        Text(pnvsHint)
                             .font(.system(size: 13))
-                            .foregroundStyle(mood.error)
+                            .foregroundStyle(mood.stone)
+                    }
+                    if !showSms {
+                        Button("其他手机号 / 验证码登录") { showSms = true }
+                            .font(.system(size: 15))
+                            .foregroundStyle(mood.stone)
+                            .frame(maxWidth: .infinity)
+                    }
+                    if showSms {
+                        smsForm
                     }
                 }
                 .padding(26)
@@ -68,6 +57,7 @@ struct AuthView: View {
             }
             .padding(24)
         }
+        .task { await preparePnvs() }
         .onChange(of: phone) { _, value in
             let digits = value.filter(\.isNumber)
             if digits != value { phone = String(digits.prefix(11)) }
@@ -75,6 +65,91 @@ struct AuthView: View {
         .onChange(of: code) { _, value in
             let digits = value.filter(\.isNumber)
             if digits != value { code = String(digits.prefix(6)) }
+        }
+    }
+
+    private var oneTapTitle: String {
+        if busy && pnvsReady { return "正在拉起…" }
+        return pnvsReady ? "本机号码一键登录" : "本机号码一键登录（暂不可用）"
+    }
+
+    private var smsForm: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            SoftField(label: "手机号", text: $phone, placeholder: "请输入手机号", keyboard: .phonePad, limit: 11)
+            HStack(alignment: .bottom, spacing: 10) {
+                SoftField(label: "验证码", text: $code, keyboard: .numberPad, limit: 6)
+                Button(cooldown > 0 ? "\(cooldown)s" : "获取") {
+                    Task { await sendCode() }
+                }
+                .buttonStyle(LoverTonalButtonStyle())
+                .disabled(phone.count != 11 || cooldown > 0 || busy)
+                .padding(.bottom, 2)
+            }
+            Button(busy ? "登录中…" : "登录 / 注册") {
+                Task { await login() }
+            }
+            .buttonStyle(LoverPrimaryButtonStyle())
+            .disabled(phone.count != 11 || code.count != 6 || busy)
+            if let message {
+                Text(message)
+                    .font(.system(size: 13))
+                    .foregroundStyle(mood.error)
+            }
+        }
+    }
+
+    private func preparePnvs() async {
+        guard LoverPnvsBridge.sdkAvailable() else {
+            showSms = true
+            pnvsHint = "当前环境不支持一键登录，请使用验证码"
+            return
+        }
+        do {
+            let info = try await repository.pnvsSdkInfo()
+            guard info.enabled, !info.secretInfo.isEmpty else {
+                showSms = true
+                pnvsHint = "本机号登录暂未开启，请使用短信验证码"
+                return
+            }
+            let ok = await once(timeout: 8) { done in
+                LoverPnvsBridge.prepare(info.secretInfo) { done($0) }
+            }
+            pnvsReady = ok == true
+            if !ok {
+                showSms = true
+                pnvsHint = "本机号登录暂不可用，请使用验证码"
+            }
+        } catch {
+            showSms = true
+            pnvsHint = (error as? BackendError)?.message ?? "本机号登录暂不可用，请使用验证码"
+        }
+    }
+
+    private func oneTap() async {
+        guard pnvsReady, !busy else { return }
+        message = nil
+        busy = true
+        defer { busy = false }
+        let ticket = await once(timeout: 30) { done in
+            LoverPnvsBridge.login { token, code in
+                done(PnvsTicket(token: token, code: code))
+            }
+        }
+        if ticket?.code == "700000" { return }
+        if ticket?.code == "700001" {
+            showSms = true
+            return
+        }
+        guard let token = ticket?.token, !token.isEmpty, ticket?.code == "600000" else {
+            showSms = true
+            message = "本机号登录失败，请改用验证码"
+            return
+        }
+        do {
+            try await repository.loginWithPnvs(token: token)
+        } catch {
+            showSms = true
+            message = (error as? BackendError)?.message ?? "登录失败"
         }
     }
 
@@ -112,6 +187,38 @@ struct AuthView: View {
         } catch {
             message = (error as? BackendError)?.message ?? "登录失败"
         }
+    }
+
+    private func once<T: Sendable>(timeout: Double, start: @escaping (@escaping (T) -> Void) -> Void) async -> T? {
+        await withCheckedContinuation { continuation in
+            let gate = ResumeGate<T>()
+            start { value in gate.resume(continuation, returning: value) }
+            Task {
+                try? await Task.sleep(for: .seconds(timeout))
+                gate.resume(continuation, returning: nil)
+            }
+        }
+    }
+}
+
+private struct PnvsTicket: Sendable {
+    var token: String?
+    var code: String?
+}
+
+private final class ResumeGate<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+
+    func resume(_ continuation: CheckedContinuation<T?, Never>, returning value: T?) {
+        lock.lock()
+        if done {
+            lock.unlock()
+            return
+        }
+        done = true
+        lock.unlock()
+        continuation.resume(returning: value)
     }
 }
 

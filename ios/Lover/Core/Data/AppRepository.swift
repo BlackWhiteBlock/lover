@@ -38,9 +38,13 @@ final class NoticeCenter {
 final class AppRepository {
     let session = SessionStore()
     let notices = NoticeCenter()
-    private let api: APIClient
+    let api: APIClient
     private var restoring = false
     private var bootstrapped = false
+    var mediaCursor: String?
+    var loadingMore = false
+    var mediaYear: Int?
+    var mediaHasMore = false
 
     init() {
         api = APIClient(sessionStore: session)
@@ -56,13 +60,19 @@ final class AppRepository {
         try await api.sendSms(phone: phone)
     }
 
+    func pnvsSdkInfo() async throws -> PnvsSdkInfo {
+        try await api.pnvsSdkInfo()
+    }
+
+    func loginWithPnvs(token: String) async throws {
+        try await finishLogin(try await api.pnvsLogin(token: token))
+    }
+
     func login(phone: String, code: String) async throws {
-        let auth: AuthResponse
-        do {
-            auth = try await api.login(phone: phone, code: code)
-        } catch {
-            throw error
-        }
+        try await finishLogin(try await api.login(phone: phone, code: code))
+    }
+
+    private func finishLogin(_ auth: AuthResponse) async throws {
         session.saveTokens(access: auth.accessToken, refresh: auth.refreshToken)
         do {
             let me = try await api.me()
@@ -149,8 +159,8 @@ final class AppRepository {
         if me == nil && bootstrap == nil && couple == nil && pending == nil {
             throw BackendError(code: "NETWORK_ERROR", message: "刷新失败，请检查网络后重试")
         }
-        _ = pending
-        session.applyHome(me: me, bootstrap: bootstrap, couple: couple)
+        session.applyHome(me: me, bootstrap: bootstrap, couple: couple, pending: pending)
+        await loadSecondary()
     }
 
     func outingPlaces() async throws -> OutingPlacesPage {
@@ -169,8 +179,12 @@ final class AppRepository {
         try await api.currentOuting().invite
     }
 
-    func createOuting(placeId: String, recordMemory: Bool) async throws {
-        _ = try await api.createOuting(placeId: placeId, recordMemory: recordMemory)
+    func describeHere(latitude: Double, longitude: Double) async throws -> HereAddress {
+        try await api.describeHere(latitude: latitude, longitude: longitude)
+    }
+
+    func createOuting(placeId: String, recordMemory: Bool, meetAt: String) async throws {
+        _ = try await api.createOuting(placeId: placeId, recordMemory: recordMemory, meetAt: meetAt)
     }
 
     func cancelOuting(id: String) async throws {

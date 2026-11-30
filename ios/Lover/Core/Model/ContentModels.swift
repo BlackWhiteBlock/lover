@@ -1,0 +1,426 @@
+import Foundation
+
+struct CoupleMember: Decodable, Equatable, Identifiable {
+    var id: String
+    var nickname: String
+    var avatarUrl: String?
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.flex(String.self, .id) ?? ""
+        nickname = c.flex(String.self, .nickname) ?? ""
+        avatarUrl = c.flex(String.self, .avatarUrl)
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, nickname, avatarUrl }
+}
+
+struct IncomingBind: Decodable, Equatable, Identifiable {
+    var id: String
+    var requesterNickname: String
+    var requesterPhone: String
+    var requesterAvatarUrl: String?
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.flex(String.self, .id) ?? ""
+        requesterNickname = c.flex(String.self, .requesterNickname) ?? ""
+        requesterPhone = c.flex(String.self, .requesterPhone) ?? ""
+        requesterAvatarUrl = c.flex(String.self, .requesterAvatarUrl)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, requesterNickname, requesterPhone, requesterAvatarUrl
+    }
+}
+
+struct OutgoingBind: Decodable, Equatable, Identifiable {
+    var id: String
+    var targetNickname: String
+    var targetPhone: String
+    var targetAvatarUrl: String?
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.flex(String.self, .id) ?? ""
+        targetNickname = c.flex(String.self, .targetNickname) ?? ""
+        targetPhone = c.flex(String.self, .targetPhone) ?? ""
+        targetAvatarUrl = c.flex(String.self, .targetAvatarUrl)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, targetNickname, targetPhone, targetAvatarUrl
+    }
+}
+
+struct UnbindingRequest: Decodable, Equatable, Identifiable {
+    var id: String
+    var requestedBy: String?
+    var status: String
+    var reason: String?
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.flex(String.self, .id) ?? ""
+        requestedBy = c.flex(String.self, .requestedBy)
+        status = c.flex(String.self, .status) ?? "pending"
+        reason = c.flex(String.self, .reason)
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, requestedBy, status, reason }
+}
+
+struct MediaAssetPart: Decodable, Equatable, Identifiable {
+    var id: String
+    var type: String
+    var assetId: String
+    var thumbnailAssetId: String?
+    var sortOrder: Int
+    var url: String
+    var thumbnailUrl: String?
+
+    var previewURL: String? {
+        let thumb = thumbnailUrl?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !thumb.isEmpty { return thumb }
+        return url.isEmpty ? nil : url
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.flex(String.self, .id) ?? ""
+        type = c.flex(String.self, .type) ?? "image"
+        assetId = c.flex(String.self, .assetId) ?? ""
+        thumbnailAssetId = c.flex(String.self, .thumbnailAssetId)
+        sortOrder = c.flex(Int.self, .sortOrder) ?? 0
+        url = c.flex(String.self, .url) ?? ""
+        thumbnailUrl = c.flex(String.self, .thumbnailUrl)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, type, assetId, thumbnailAssetId, sortOrder, url, thumbnailUrl
+    }
+}
+
+struct MediaItem: Decodable, Equatable, Identifiable {
+    var id: String
+    var caption: String
+    var mediaDate: String
+    var uploaderId: String?
+    var createdAt: String
+    var assets: [MediaAssetPart]
+
+    var cover: MediaAssetPart? {
+        assets.min { $0.sortOrder < $1.sortOrder }
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.flex(String.self, .id) ?? ""
+        caption = c.flex(String.self, .caption) ?? ""
+        mediaDate = c.flex(String.self, .mediaDate) ?? ""
+        uploaderId = c.flex(String.self, .uploaderId)
+        createdAt = c.flex(String.self, .createdAt) ?? ""
+        assets = c.flex([MediaAssetPart].self, .assets) ?? []
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, caption, mediaDate, uploaderId, createdAt, assets
+    }
+}
+
+struct Countdown: Decodable, Equatable {
+    var days: Int
+    var nextDate: String?
+    var reached: Bool
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        days = c.flex(Int.self, .days) ?? 0
+        nextDate = c.flex(String.self, .nextDate)
+        reached = c.flex(Bool.self, .reached) ?? false
+    }
+
+    private enum CodingKeys: String, CodingKey { case days, nextDate, reached }
+}
+
+struct Anniversary: Decodable, Equatable, Identifiable {
+    var id: String
+    var title: String
+    var date: String
+    var type: String
+    var countdown: Countdown?
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.flex(String.self, .id) ?? ""
+        title = c.flex(String.self, .title) ?? ""
+        date = c.flex(String.self, .date) ?? ""
+        type = c.flex(String.self, .type) ?? "yearly"
+        countdown = try? c.decode(Countdown.self, forKey: .countdown)
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, title, date, type, countdown }
+}
+
+struct Letter: Decodable, Equatable, Identifiable {
+    var id: String
+    var senderId: String
+    var senderNickname: String
+    var title: String
+    var content: String?
+    var summary: String?
+    var type: String
+    var unlockAt: String?
+    var unlockOnPartnerBind: Bool
+    var isUnlocked: Bool
+    var isOpened: Bool
+    var deliveryStatus: String?
+    var createdAt: String
+
+    func isSealed(for viewerId: String?) -> Bool {
+        guard let viewerId else { return false }
+        return senderId != viewerId && isUnlocked && !isOpened
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.flex(String.self, .id) ?? ""
+        senderId = c.flex(String.self, .senderId) ?? ""
+        senderNickname = c.flex(String.self, .senderNickname) ?? ""
+        title = c.flex(String.self, .title) ?? ""
+        content = c.flex(String.self, .content)
+        summary = c.flex(String.self, .summary)
+        type = c.flex(String.self, .type) ?? "instant"
+        unlockAt = c.flex(String.self, .unlockAt)
+        unlockOnPartnerBind = c.flex(Bool.self, .unlockOnPartnerBind) ?? false
+        isUnlocked = c.flex(Bool.self, .isUnlocked) ?? false
+        isOpened = c.flex(Bool.self, .isOpened) ?? true
+        deliveryStatus = c.flex(String.self, .deliveryStatus)
+        createdAt = c.flex(String.self, .createdAt) ?? ""
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, senderId, senderNickname, title, content, summary, type, unlockAt
+        case unlockOnPartnerBind, isUnlocked, isOpened, deliveryStatus, createdAt
+    }
+}
+
+struct PendingOutingMemory: Decodable, Equatable, Identifiable {
+    var id: String
+    var mediaItemId: String
+    var placeName: String
+    var caption: String
+    var mediaDate: String
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.flex(String.self, .id) ?? ""
+        mediaItemId = c.flex(String.self, .mediaItemId) ?? ""
+        placeName = c.flex(String.self, .placeName) ?? ""
+        caption = c.flex(String.self, .caption) ?? ""
+        mediaDate = c.flex(String.self, .mediaDate) ?? ""
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, mediaItemId, placeName, caption, mediaDate
+    }
+}
+
+struct PendingOutingList: Decodable {
+    var items: [PendingOutingMemory]?
+}
+
+struct ItemPage<T: Decodable>: Decodable {
+    var items: [T]
+    var nextCursor: String?
+}
+
+struct MediaYearsResponse: Decodable {
+    var years: [Int]?
+}
+
+struct UnreadSummary: Decodable {
+    var count: Int?
+    var hasUnread: Bool?
+}
+
+struct MediaUnreadPage: Decodable {
+    var items: [MediaItem]?
+    var nextCursor: String?
+    var count: Int?
+}
+
+struct SignedURL: Decodable { var url: String }
+
+struct UploadGrant: Decodable {
+    var assetId: String
+    var provider: String
+    var uploadToken: String
+    var uploadUrl: String
+    var objectKey: String
+    var uploadFields: [String: String]?
+}
+
+struct AcceptBindResponse: Decodable {
+    var coupleLinkId: String?
+    var loverSpaceId: String?
+    var needsTogetherDate: Bool?
+}
+
+struct MeUserResponse: Decodable { var user: User }
+
+struct CreateAssetBody: Encodable {
+    var type: String
+    var assetId: String
+    var thumbnailAssetId: String?
+}
+
+struct CreateMediaBody: Encodable {
+    var caption: String
+    var mediaDate: String
+    var assets: [CreateAssetBody]
+}
+
+struct AssetOrderBody: Encodable {
+    var partId: String?
+    var type: String?
+    var assetId: String?
+    var thumbnailAssetId: String?
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(partId, forKey: .partId)
+        try c.encodeIfPresent(type, forKey: .type)
+        try c.encodeIfPresent(assetId, forKey: .assetId)
+        try c.encodeIfPresent(thumbnailAssetId, forKey: .thumbnailAssetId)
+    }
+
+    private enum CodingKeys: String, CodingKey { case partId, type, assetId, thumbnailAssetId }
+}
+
+struct UpdateMediaBody: Encodable {
+    var caption: String?
+    var mediaDate: String?
+    var assetOrder: [AssetOrderBody]?
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(caption, forKey: .caption)
+        try c.encodeIfPresent(mediaDate, forKey: .mediaDate)
+        try c.encodeIfPresent(assetOrder, forKey: .assetOrder)
+    }
+
+    private enum CodingKeys: String, CodingKey { case caption, mediaDate, assetOrder }
+}
+
+struct AnniversaryBody: Encodable {
+    var title: String
+    var date: String
+    var type: String
+}
+
+struct LetterBody: Encodable {
+    var title: String
+    var content: String
+    var type: String
+    var unlockAt: String?
+    var unlockOnPartnerBind: Bool
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(title, forKey: .title)
+        try c.encode(content, forKey: .content)
+        try c.encode(type, forKey: .type)
+        try c.encodeIfPresent(unlockAt, forKey: .unlockAt)
+        try c.encode(unlockOnPartnerBind, forKey: .unlockOnPartnerBind)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case title, content, type, unlockAt, unlockOnPartnerBind
+    }
+}
+
+struct CoupleLinkBody: Encodable {
+    var name: String?
+    var togetherDate: String?
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(name, forKey: .name)
+        try c.encodeIfPresent(togetherDate, forKey: .togetherDate)
+    }
+
+    private enum CodingKeys: String, CodingKey { case name, togetherDate }
+}
+
+struct PatchMeBody: Encodable {
+    var avatarAssetId: String?
+    var coupleCoverAssetId: String?
+    var clearCoupleCover: Bool?
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(avatarAssetId, forKey: .avatarAssetId)
+        try c.encodeIfPresent(coupleCoverAssetId, forKey: .coupleCoverAssetId)
+        if clearCoupleCover == true { try c.encode(true, forKey: .clearCoupleCover) }
+    }
+
+    private enum CodingKeys: String, CodingKey { case avatarAssetId, coupleCoverAssetId, clearCoupleCover }
+}
+
+struct SignBody: Encodable { var variant: String }
+struct TokenBody: Encodable {
+    var fileName: String
+    var mimeType: String
+    var sizeBytes: Int
+    var purpose: String
+}
+struct AssetComplete: Encodable { var assetId: String }
+struct UnbindBody: Encodable {
+    var reason: String?
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        let trimmed = reason?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let trimmed, !trimmed.isEmpty { try c.encode(trimmed, forKey: .reason) }
+    }
+
+    private enum CodingKeys: String, CodingKey { case reason }
+}
+
+struct PickedMedia: Identifiable {
+    var id = UUID()
+    var data: Data
+    var filename: String
+    var mime: String
+    var isVideo: Bool
+    var thumbnailJPEG: Data?
+}
+
+func localMidnightISO(_ day: String) -> String {
+    let seconds = TimeZone.current.secondsFromGMT()
+    let sign = seconds >= 0 ? "+" : "-"
+    let absSeconds = abs(seconds)
+    let hours = absSeconds / 3600
+    let minutes = (absSeconds % 3600) / 60
+    return String(format: "%@T00:00:00%@%02d:%02d", day, sign, hours, minutes)
+}
+
+func waitingDaysSinceRegistration(_ createdAt: String?) -> Int {
+    let raw = createdAt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    guard raw.count >= 10 else { return 1 }
+    let part = String(raw.prefix(10))
+    let formatter = DateFormatter()
+    formatter.calendar = Calendar(identifier: .gregorian)
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = .current
+    formatter.dateFormat = "yyyy-MM-dd"
+    guard let start = formatter.date(from: part) else { return 1 }
+    let days = Calendar.current.dateComponents([.day], from: start, to: Date()).day ?? 0
+    return max(days + 1, 1)
+}
+
+func dayString(_ date: Date) -> String {
+    let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
+    return String(format: "%04d-%02d-%02d", parts.year ?? 2000, parts.month ?? 1, parts.day ?? 1)
+}

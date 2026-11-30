@@ -88,6 +88,21 @@ struct AuthResponse: Decodable {
     }
 }
 
+struct PnvsSdkInfo: Decodable {
+    var enabled: Bool
+    var secretInfo: String
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = (try? c.decode(Bool.self, forKey: .enabled)) ?? false
+        secretInfo = (try? c.decode(String.self, forKey: .secretInfo)) ?? ""
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case enabled, secretInfo
+    }
+}
+
 struct TokenResponse: Decodable {
     var accessToken: String
     var refreshToken: String
@@ -131,23 +146,29 @@ struct DailyQuote: Codable, Equatable {
 struct CoupleSpaceSnapshot: Decodable {
     var id: String?
     var name: String?
+    var togetherDate: String?
     var linked: Bool?
     var coupleLinkId: String?
     var personalSpaceId: String?
     var loverSpaceId: String?
+    var members: [CoupleMember]?
+    var pendingUnbinding: UnbindingRequest?
+    var pendingIncomingBinds: [IncomingBind]?
+    var pendingOutgoingBind: OutgoingBind?
 }
 
 struct BootstrapResponse: Decodable {
     var space: CoupleSpaceSnapshot?
     var lovingJourney: LovingJourney?
+    var recentMedia: [MediaItem]?
     var dailyQuote: DailyQuote?
     var linked: Bool?
     var coupleLinkId: String?
 }
 
 struct PendingBindsResponse: Decodable {
-    var incoming: [DiscardJSON]?
-    var outgoing: [DiscardJSON]?
+    var incoming: [IncomingBind]?
+    var outgoing: [OutgoingBind]?
 }
 
 struct DiscardJSON: Decodable {}

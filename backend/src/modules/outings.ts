@@ -4,12 +4,19 @@ import type { AppContext, AuthHandler } from '../types.js';
 import { badRequest, conflict, forbidden, notFound } from '../errors.js';
 import { canCompleteOuting, outingRole } from '../outing-rules.js';
 import { readOutingPlaceImage, signOutingPlaceImage } from '../outing-place-image.js';
+import { reverseGeocodePoint } from '../outing-geocode.js';
 import { getActiveCoupleLink, partnerIdFromLink } from './spaces.js';
 
 const idSchema = z.object({ id: z.string().uuid() }).strict();
+const hereSchema = z.object({
+  latitude: z.number().gte(-90).lte(90),
+  longitude: z.number().gte(-180).lte(180),
+}).strict();
+
 const createSchema = z.object({
   placeId: z.string().uuid(),
   recordMemory: z.boolean().default(true),
+  meetAt: z.string().min(1),
 }).strict();
 
 function shanghaiToday(now = new Date()): string {
@@ -51,6 +58,7 @@ type InviteRow = {
   latitude: number | null;
   longitude: number | null;
   recordMemory: boolean;
+  meetAt: Date | null;
   imageKey: string | null;
   imageMime: string | null;
 };
@@ -77,6 +85,7 @@ async function presentInvite(context: AppContext, row: InviteRow, userId: string
     role: outingRole(row.initiatorId, row.recipientId, userId),
     mediaItemId: row.mediaItemId,
     createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : row.createdAt,
+    meetAt: row.meetAt instanceof Date ? row.meetAt.toISOString() : row.meetAt ?? null,
     place: placePayload(row, await signOutingPlaceImage(context, {
       id: row.placeId,
       imageKey: row.imageKey,
@@ -90,7 +99,7 @@ const placeImageColumns = `p.image_key as "imageKey", p.image_mime as "imageMime
 const inviteSelect = `
   select i.id, i.initiator_id as "initiatorId", i.recipient_id as "recipientId",
          i.status, i.media_item_id as "mediaItemId", i.created_at as "createdAt",
-         i.record_memory as "recordMemory",
+         i.record_memory as "recordMemory", i.meet_at as "meetAt",
          p.id as "placeId", p.city, p.name, p.blurb, p.area, p.address, p.category,
          p.latitude, p.longitude, ${placeImageColumns}
   from outing_invites i
@@ -195,9 +204,18 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
     return { items: result.rows };
   });
 
+  app.post('/api/outings/here', { preHandler: auth }, async (request) => {
+    await requireLink(context, request.user.id);
+    const input = hereSchema.parse(request.body);
+    const address = await reverseGeocodePoint(context.config, input.latitude, input.longitude);
+    return address ?? { city: '', detail: '' };
+  });
+
   app.post('/api/outings', { preHandler: auth }, async (request, reply) => {
     const link = await requireLink(context, request.user.id);
     const input = createSchema.parse(request.body);
+    const meetAt = new Date(input.meetAt);
+    if (Number.isNaN(meetAt.getTime())) throw badRequest('MEET_AT', '请选择日期和时间');
     const place = await db.query<PlaceRow>(
       `select id, city, name, blurb, area, address, category,
               image_key as "imageKey", image_mime as "imageMime"
@@ -209,18 +227,18 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
     try {
       const created = await db.query<InviteRow>(
         `with inserted as (
-           insert into outing_invites(couple_link_id, initiator_id, recipient_id, place_id, record_memory)
-           values ($1, $2, $3, $4, $5)
-           returning id, initiator_id, recipient_id, status, media_item_id, created_at, place_id, record_memory
+           insert into outing_invites(couple_link_id, initiator_id, recipient_id, place_id, record_memory, meet_at)
+           values ($1, $2, $3, $4, $5, $6)
+           returning id, initiator_id, recipient_id, status, media_item_id, created_at, place_id, record_memory, meet_at
          )
          select i.id, i.initiator_id as "initiatorId", i.recipient_id as "recipientId",
                 i.status, i.media_item_id as "mediaItemId", i.created_at as "createdAt",
-                i.record_memory as "recordMemory",
+                i.record_memory as "recordMemory", i.meet_at as "meetAt",
                 p.id as "placeId", p.city, p.name, p.blurb, p.area, p.address, p.category,
                 p.latitude, p.longitude, ${placeImageColumns}
          from inserted i
          join outing_places p on p.id = i.place_id`,
-        [link.id, request.user.id, recipientId, input.placeId, input.recordMemory],
+        [link.id, request.user.id, recipientId, input.placeId, input.recordMemory, meetAt],
       );
       return reply.code(201).send(await presentInvite(context, created.rows[0]!, request.user.id));
     } catch (error) {
@@ -266,7 +284,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
         const locked = await client.query<InviteRow & { placeName: string }>(
           `select i.id, i.initiator_id as "initiatorId", i.recipient_id as "recipientId",
                   i.status, i.media_item_id as "mediaItemId", i.created_at as "createdAt",
-                  i.record_memory as "recordMemory",
+                  i.record_memory as "recordMemory", i.meet_at as "meetAt",
                   p.id as "placeId", p.city, p.name, p.blurb, p.area, p.address, p.category,
                   p.latitude, p.longitude, p.name as "placeName",
                   ${placeImageColumns}
@@ -290,12 +308,13 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
           if (!updated.rowCount) throw conflict('OUTING_CLOSED', '邀约已处理');
           return presentInvite(context, { ...row, status: 'accepted' }, request.user.id);
         }
+        const mediaDate = row.meetAt ? shanghaiToday(new Date(row.meetAt)) : today;
         const media = await client.query<{ id: string }>(
           `insert into media_items(
              space_id, uploader_id, caption, media_date, ownership, couple_link_id, origin
            ) values ($1, $2, $3, $4, 'couple', $5, 'outing')
            returning id`,
-          [link.loverSpaceId, row.initiatorId, row.name, today, link.id],
+          [link.loverSpaceId, row.initiatorId, row.name, mediaDate, link.id],
         );
         const mediaId = media.rows[0]!.id;
         const updated = await client.query<InviteRow>(

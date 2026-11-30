@@ -1,0 +1,1020 @@
+import PhotosUI
+import SwiftUI
+
+struct PageHeader: View {
+    @Environment(\.mood) private var mood
+    var title: String
+    var subtitle: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(mood.solo ? LoverFont.garamond(28) : .system(size: 28, weight: .semibold, design: .serif))
+                .foregroundStyle(mood.accent.opacity(0.92))
+            Text(subtitle.uppercased())
+                .font(mood.solo ? LoverFont.lato(10, light: true) : .system(size: 10, weight: .medium))
+                .tracking(1.4)
+                .foregroundStyle(mood.stone)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 22)
+        .padding(.top, 18)
+        .padding(.bottom, 12)
+    }
+}
+
+struct JourneyCard: View {
+    @Environment(\.mood) private var mood
+    @Environment(AppRepository.self) private var repository
+
+    var body: some View {
+        let session = repository.session
+        let togetherUnset = !mood.solo && (session.needsTogetherDate || (session.togetherDate ?? "").isEmpty || session.lovingDays == nil)
+        VStack(spacing: 8) {
+            if mood.solo {
+                Text("WAITING").font(.system(size: 11, weight: .medium)).tracking(1.2).foregroundStyle(mood.accent)
+                Text("等待你的出现").font(.system(size: 28, weight: .semibold, design: .serif)).foregroundStyle(mood.accent.opacity(0.92))
+                HStack(alignment: .lastTextBaseline, spacing: 4) {
+                    Text("\(waitingDaysSinceRegistration(session.user?.createdAt))")
+                        .font(.system(size: 46, design: .serif))
+                    Text("天").foregroundStyle(mood.stone)
+                }
+                Text("每一天，都是给未来的礼物").foregroundStyle(mood.stone)
+            } else if togetherUnset {
+                Text("Loving Journey").font(.system(size: 11, weight: .medium)).foregroundStyle(mood.accent)
+                Text("还未设置在一起的时间").font(.system(size: 28, weight: .semibold, design: .serif)).foregroundStyle(mood.accent.opacity(0.92))
+                Text("请到「我们」中设置").foregroundStyle(mood.stone)
+            } else {
+                Text("Loving Journey").font(.system(size: 11, weight: .medium)).foregroundStyle(mood.accent)
+                HStack(alignment: .lastTextBaseline, spacing: 4) {
+                    Text("\(session.lovingDays ?? 0)").font(.system(size: 46, design: .serif))
+                    Text("天").foregroundStyle(mood.stone)
+                }
+                Text("每一天，都算数").foregroundStyle(mood.stone)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(28)
+        .background(
+            LinearGradient(colors: [mood.blush, mood.peach.opacity(0.7)], startPoint: .topLeading, endPoint: .bottomTrailing),
+            in: RoundedRectangle(cornerRadius: 34, style: .continuous)
+        )
+        .padding(.horizontal, 20)
+    }
+}
+
+struct QuoteCard: View {
+    @Environment(\.mood) private var mood
+    var quote: DailyQuote?
+
+    var body: some View {
+        let fallback = mood.solo ? "把今天过成日记里值得留下的一页。" : "平凡的日子，因为有你，每一天都值得被记住。"
+        let raw = quote?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let text = raw.isEmpty ? fallback : raw
+        VStack(alignment: .leading, spacing: 12) {
+            Text("每日寄语").font(.system(size: 10, weight: .light)).tracking(4).foregroundStyle(mood.soft.opacity(0.8))
+            Text(text).font(.system(size: 14)).foregroundStyle(mood.stone.opacity(0.9)).lineSpacing(4)
+            if let author = quote?.author?.trimmingCharacters(in: .whitespacesAndNewlines), !author.isEmpty {
+                Text("— \(author)").font(.system(size: 10)).tracking(2).foregroundStyle(mood.stone.opacity(0.4))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(24)
+        .background(
+            LinearGradient(colors: [mood.blush.opacity(0.95), mood.solo ? mood.softSurface : .white, mood.peach.opacity(mood.solo ? 0.55 : 0.45)], startPoint: .topLeading, endPoint: .bottomTrailing),
+            in: RoundedRectangle(cornerRadius: 40, style: .continuous)
+        )
+        .padding(.horizontal, 20)
+    }
+}
+
+struct GlimpseStrip: View {
+    @Environment(\.mood) private var mood
+    var media: [MediaItem]
+    var onMedia: (MediaItem) -> Void
+    var onAll: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("近期掠影").foregroundStyle(mood.accent.opacity(0.55))
+                Spacer()
+                if !media.isEmpty {
+                    Button("查看全部 →", action: onAll).font(.system(size: 12)).foregroundStyle(mood.stone.opacity(0.55))
+                }
+            }
+            .padding(.horizontal, 22)
+            if media.isEmpty {
+                Text("还没有影像，存下第一个瞬间吧")
+                    .font(.system(size: 14))
+                    .foregroundStyle(mood.stone)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 12)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(media.prefix(8)) { item in
+                            Button { onMedia(item) } label: {
+                                RemoteImage(urlString: item.cover?.previewURL)
+                                    .frame(width: 140, height: 180)
+                                    .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                }
+            }
+        }
+    }
+}
+
+struct RemoteImage: View {
+    var urlString: String?
+
+    var body: some View {
+        if let urlString, let url = URL(string: urlString) {
+            AsyncImage(url: url) { phase in
+                if let image = phase.image {
+                    image.resizable().scaledToFill()
+                } else {
+                    Color.black.opacity(0.06)
+                }
+            }
+        } else {
+            Color.black.opacity(0.06)
+        }
+    }
+}
+
+struct TimelinePage: View {
+    @Environment(\.mood) private var mood
+    @Environment(AppRepository.self) private var repository
+    var onMedia: (MediaItem) -> Void
+    var onUnread: () -> Void
+    @State private var memory: PendingOutingMemory?
+
+    var body: some View {
+        let solo = !repository.session.linked
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    PageHeader(title: solo ? "时光" : "相爱时光", subtitle: solo ? "Quiet Moments" : "Visual Memories")
+                    if !solo {
+                        Button { onUnread() } label: {
+                            Text(repository.session.mediaUnread > 0 ? "\(repository.session.mediaUnread)" : "未读")
+                                .font(.system(size: 12, weight: .medium))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(mood.blush, in: Capsule())
+                        }
+                        .padding(.trailing, 18)
+                    }
+                }
+                if !repository.session.mediaYears.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack {
+                            yearChip(nil, title: "全部")
+                            ForEach(repository.session.mediaYears, id: \.self) { year in
+                                yearChip(year, title: "\(year)年")
+                            }
+                        }
+                        .padding(.horizontal, 18)
+                    }
+                }
+                ForEach(repository.session.pendingOutingMemories) { item in
+                    Button { memory = item } label: {
+                        Text("写下「\(item.placeName)」的时光")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(18)
+                            .background(mood.blush.opacity(0.7), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 18)
+                }
+                if repository.session.media.isEmpty && repository.session.pendingOutingMemories.isEmpty {
+                    Text(repository.mediaYear != nil ? "这一年还没有时光记录" : (solo ? "选择照片或视频，记录这一刻" : "选择照片或视频，记录共同的故事"))
+                        .foregroundStyle(mood.stone)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 28)
+                }
+                ForEach(repository.session.media) { item in
+                    Button { onMedia(item) } label: {
+                        HStack(spacing: 12) {
+                            RemoteImage(urlString: item.cover?.previewURL)
+                                .frame(width: 72, height: 72)
+                                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.caption.isEmpty ? "未写说明" : item.caption).lineLimit(2)
+                                Text(item.mediaDate).font(.system(size: 12)).foregroundStyle(mood.stone)
+                            }
+                            Spacer()
+                        }
+                        .padding(12)
+                        .background(.white.opacity(0.9), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 18)
+                    .onAppear {
+                        if item.id == repository.session.media.last?.id {
+                            Task { await repository.loadMoreMedia() }
+                        }
+                    }
+                }
+            }
+            .padding(.bottom, 24)
+        }
+        .sheet(item: $memory) { item in
+            MemoryComposeSheet(memory: item)
+        }
+    }
+
+    private func yearChip(_ year: Int?, title: String) -> some View {
+        let on = repository.mediaYear == year
+        return Button(title) {
+            Task { await repository.refreshMedia(year: year) }
+        }
+        .font(.system(size: 13, weight: on ? .semibold : .regular))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(on ? mood.blush : mood.softSurface, in: Capsule())
+    }
+}
+
+struct AnniversaryPage: View {
+    @Environment(\.mood) private var mood
+    @Environment(AppRepository.self) private var repository
+    var openCreate: Binding<Bool>
+    @State private var editing: Anniversary?
+
+    var body: some View {
+        let solo = !repository.session.linked
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                PageHeader(title: solo ? "纪念日" : "爱的纪念日", subtitle: solo ? "Gentle Dates" : "Eternal Dates")
+                if repository.session.anniversaries.isEmpty {
+                    Text("把重要的日子珍藏在这里").foregroundStyle(mood.stone).frame(maxWidth: .infinity).padding(.top, 20)
+                }
+                ForEach(repository.session.anniversaries) { item in
+                    Button { editing = item } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(item.title).font(.system(size: 18, weight: .semibold, design: .serif))
+                            Text(item.date).foregroundStyle(mood.stone)
+                            if let countdown = item.countdown {
+                                Text(countdown.reached ? "就是今天" : "还有 \(countdown.days) 天").foregroundStyle(mood.soft)
+                            }
+                            Text(item.type == "milestone" ? "里程碑" : "年度纪念").font(.system(size: 12)).foregroundStyle(mood.stone)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(20)
+                        .background(.white.opacity(0.92), in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 18)
+                }
+                Button { editing = Anniversary.empty } label: {
+                    Text("添加新的纪念日").foregroundStyle(mood.soft).frame(maxWidth: .infinity).padding(.vertical, 18)
+                }
+                .padding(.horizontal, 18)
+            }
+        }
+        .onChange(of: openCreate.wrappedValue) { _, open in
+            if open {
+                editing = .empty
+                openCreate.wrappedValue = false
+            }
+        }
+        .sheet(item: $editing) { item in
+            AnniversaryEditor(item: item.id.isEmpty ? nil : item)
+        }
+    }
+}
+
+struct LettersPage: View {
+    @Environment(\.mood) private var mood
+    @Environment(AppRepository.self) private var repository
+    var onLetter: (Letter) -> Void
+
+    var body: some View {
+        let solo = !repository.session.linked
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                PageHeader(title: solo ? "为爱信封" : "爱的信封", subtitle: solo ? "Letters to Love" : "Secret Letters")
+                if repository.session.letters.isEmpty {
+                    Text("给 TA 写第一封信吧").foregroundStyle(mood.stone).frame(maxWidth: .infinity).padding(.top, 20)
+                }
+                ForEach(repository.session.letters) { letter in
+                    Button { onLetter(letter) } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(letter.title).font(.system(size: 18, weight: .semibold, design: .serif))
+                            Text(letter.summary?.nilIfEmpty ?? (letter.isUnlocked ? "可以拆开" : "还未到日子")).foregroundStyle(mood.stone).lineLimit(2)
+                            HStack {
+                                Text(letter.senderNickname).font(.system(size: 12)).foregroundStyle(mood.stone)
+                                if letter.senderId == repository.session.user?.id {
+                                    Text(letter.deliveryStatus == "read" ? "已阅" : "已寄").font(.system(size: 12)).foregroundStyle(mood.soft)
+                                } else if letter.isSealed(for: repository.session.user?.id) {
+                                    Text("未拆").font(.system(size: 12)).foregroundStyle(mood.accent)
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(20)
+                        .background((letter.isSealed(for: repository.session.user?.id) ? mood.blush.opacity(0.45) : Color.white.opacity(0.94)), in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 18)
+                }
+            }
+        }
+    }
+}
+
+struct ProfilePage: View {
+    @Environment(\.mood) private var mood
+    @Environment(AppRepository.self) private var repository
+    @Environment(NoticeCenter.self) private var notices
+    @State private var showBind = false
+    @State private var phone = ""
+    @State private var spaceName = ""
+    @State private var together = Date()
+    @State private var confirm: String?
+    @State private var reason = ""
+    @State private var avatarItem: PhotosPickerItem?
+    @State private var coverItem: PhotosPickerItem?
+
+    var body: some View {
+        let session = repository.session
+        let partner = session.members.first { $0.id != session.user?.id }
+        let hasPartner = session.linked && partner != nil
+        let solo = !session.linked
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                PageHeader(title: solo ? "我的小宇宙" : "我们的小宇宙", subtitle: solo ? "My Soft World" : "Our Private World")
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(session.spaceName?.nilIfEmpty ?? (solo ? "我的小宇宙" : "我们的小宇宙"))
+                        .font(.system(size: 22, weight: .semibold, design: .serif))
+                    if let invite = session.incomingBinds.first(where: { !$0.id.isEmpty }) {
+                        Text("\(invite.requesterNickname)邀请您绑定").foregroundStyle(mood.stone)
+                        HStack {
+                            Button("拒绝") { Task { await run { try await repository.rejectBind(id: invite.id) } } }
+                            Button("同意") { Task { await run { try await repository.acceptBind(id: invite.id) } } }
+                                .buttonStyle(LoverPrimaryButtonStyle())
+                        }
+                    } else if !hasPartner {
+                        if let outgoing = session.outgoingBind, !outgoing.id.isEmpty {
+                            Text("已向 \(outgoing.targetNickname.isEmpty ? outgoing.targetPhone : outgoing.targetNickname) 发送绑定邀请")
+                            Button("取消请求") { Task { await run { try await repository.cancelBind(id: outgoing.id) } } }
+                        } else {
+                            Text("现在还没有我们喔，快去绑定另一半吧").foregroundStyle(mood.stone)
+                            Button("绑定另一半") { showBind = true }.buttonStyle(LoverPrimaryButtonStyle())
+                        }
+                    } else if let partner {
+                        Text("\(session.user?.nickname ?? "我") · \(partner.nickname)")
+                        if let days = session.lovingDays { Text("在一起 \(days) 天").foregroundStyle(mood.stone) }
+                    }
+                    PhotosPicker(selection: $avatarItem, matching: .images) { Text("更换头像").foregroundStyle(mood.soft) }
+                    if hasPartner {
+                        PhotosPicker(selection: $coverItem, matching: .images) { Text("更换情侣合照").foregroundStyle(mood.soft) }
+                        Button("清除合照") { Task { await run { try await repository.updateCoupleCover(data: nil, clear: true) } } }
+                    }
+                }
+                .padding(20)
+                .background(.white.opacity(0.94), in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+                .padding(.horizontal, 18)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("空间名称")
+                    TextField("空间名称", text: $spaceName)
+                        .textFieldStyle(.roundedBorder)
+                    Button("保存空间名") { Task { await run { try await repository.updateSpaceName(spaceName) } } }
+                    if hasPartner {
+                        DatePicker("在一起的日子", selection: $together, displayedComponents: .date)
+                        Button("保存日期") { Task { await run { try await repository.updateTogetherDate(dayString(together)) } } }
+                    }
+                }
+                .padding(.horizontal, 22)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("空间设置").font(.system(size: 22, design: .serif))
+                    Text("空间装扮  暖玫瑰 · 默认主题").foregroundStyle(mood.stone)
+                    Text("隐私控制  仅情侣双方可见").foregroundStyle(mood.stone)
+                    Text("关于 Lover  版本 \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0")").foregroundStyle(mood.stone)
+                }
+                .padding(.horizontal, 22)
+                if hasPartner {
+                    if session.pendingUnbinding == nil {
+                        Button("申请解除情侣绑定") { confirm = "request" }.frame(maxWidth: .infinity)
+                    } else if session.pendingUnbinding?.requestedBy == session.user?.id {
+                        Text("解绑申请等待伴侣确认").foregroundStyle(mood.stone)
+                        Button("取消解绑申请") { confirm = "cancel" }.frame(maxWidth: .infinity)
+                    } else {
+                        Text("伴侣发起了解绑申请").foregroundStyle(mood.error)
+                        Button("确认解除绑定") { confirm = "confirm" }.frame(maxWidth: .infinity)
+                        Button("拒绝并取消申请") { confirm = "cancel" }.frame(maxWidth: .infinity)
+                    }
+                }
+                Button("退出登录") { confirm = "logout" }.frame(maxWidth: .infinity).padding(.bottom, 24)
+            }
+        }
+        .onAppear {
+            spaceName = session.spaceName ?? ""
+            if let raw = session.togetherDate, let date = dateFromDay(raw) { together = date }
+        }
+        .sheet(isPresented: $showBind) {
+            NavigationStack {
+                VStack(spacing: 16) {
+                    SoftField(label: "对方手机号", text: $phone, placeholder: "请输入手机号", keyboard: .phonePad, limit: 11)
+                    Button("发送绑定邀请") {
+                        Task { await run { try await repository.requestBind(phone: phone); showBind = false } }
+                    }
+                    .buttonStyle(LoverPrimaryButtonStyle())
+                    Spacer()
+                }
+                .padding(24)
+                .navigationTitle("绑定另一半")
+                .navigationBarTitleDisplayMode(.inline)
+            }
+        }
+        .alert(confirmTitle, isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } })) {
+            Button("取消", role: .cancel) { confirm = nil }
+            Button("确认") { Task { await confirmAction() } }
+        } message: {
+            Text(confirmMessage)
+        }
+        .onChange(of: avatarItem) { _, item in
+            guard let item else { return }
+            Task {
+                if let file = try? await item.loadTransferable(type: GalleryFile.self), !file.isVideo,
+                   let image = UIImage(data: file.data), let jpeg = image.jpegData(compressionQuality: 0.86) {
+                    await run { try await repository.updateAvatar(data: jpeg) }
+                }
+            }
+        }
+        .onChange(of: coverItem) { _, item in
+            guard let item else { return }
+            Task {
+                if let file = try? await item.loadTransferable(type: GalleryFile.self), !file.isVideo,
+                   let image = UIImage(data: file.data), let jpeg = image.jpegData(compressionQuality: 0.86) {
+                    await run { try await repository.updateCoupleCover(data: jpeg, clear: false) }
+                }
+            }
+        }
+    }
+
+    private var confirmTitle: String {
+        switch confirm {
+        case "request": return "申请解绑？"
+        case "confirm": return "确认双方解绑？"
+        case "cancel": return "取消解绑申请？"
+        default: return "确认退出？"
+        }
+    }
+
+    private var confirmMessage: String {
+        switch confirm {
+        case "request": return "申请提交后，需要伴侣确认才会正式解绑。"
+        case "logout": return "退出后可再次使用手机号登录。"
+        default: return ""
+        }
+    }
+
+    private func confirmAction() async {
+        let action = confirm
+        confirm = nil
+        await run {
+            switch action {
+            case "request": try await repository.requestUnbinding(reason: nil)
+            case "confirm":
+                if let id = repository.session.pendingUnbinding?.id { try await repository.confirmUnbinding(id: id) }
+            case "cancel":
+                if let id = repository.session.pendingUnbinding?.id { try await repository.cancelUnbinding(id: id) }
+            case "logout": await repository.logout()
+            default: break
+            }
+        }
+    }
+
+    private func run(_ work: () async throws -> Void) async {
+        do { try await work() } catch {
+            notices.error((error as? BackendError)?.message ?? "操作失败")
+        }
+    }
+}
+
+struct MediaDetailSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.mood) private var mood
+    @Environment(AppRepository.self) private var repository
+    @Environment(NoticeCenter.self) private var notices
+    @State var item: MediaItem
+    @State private var full: MediaItem?
+    @State private var editing = false
+    @State private var confirmDelete = false
+
+    var body: some View {
+        let shown = full ?? item
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    TabView {
+                        ForEach(shown.assets) { part in
+                            RemoteImage(urlString: part.url.nilIfEmpty ?? part.previewURL)
+                                .frame(height: 320)
+                                .clipped()
+                        }
+                    }
+                    .frame(height: 320)
+                    .tabViewStyle(.page)
+                    Text(shown.caption.isEmpty ? "未写说明" : shown.caption).font(.system(size: 20, design: .serif))
+                    Text(shown.mediaDate).foregroundStyle(mood.stone)
+                    Button("删除") { confirmDelete = true }.foregroundStyle(mood.error)
+                }
+                .padding(20)
+            }
+            .navigationTitle("时光")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("编辑") { editing = true } }
+            }
+        }
+        .task {
+            full = await repository.ensureOriginals(item)
+            await repository.markMediaRead(id: item.id)
+        }
+        .sheet(isPresented: $editing) {
+            MediaComposeSheet(existing: shown)
+        }
+        .alert("删除这条时光？", isPresented: $confirmDelete) {
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) {
+                Task {
+                    do {
+                        try await repository.deleteMedia(id: item.id)
+                        dismiss()
+                    } catch {
+                        notices.error((error as? BackendError)?.message ?? "删除失败")
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct MediaComposeSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.mood) private var mood
+    @Environment(AppRepository.self) private var repository
+    @Environment(NoticeCenter.self) private var notices
+    var existing: MediaItem?
+    @State private var caption = ""
+    @State private var date = Date()
+    @State private var cells: [MediaDraftCell] = []
+    @State private var seeded = false
+    @State private var busy = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(existing == nil ? (repository.session.linked ? "存下这些属于我们的时光" : "存下这一刻的时光") : "编辑时光")
+                        .font(.system(size: 24, weight: .semibold, design: .serif))
+                    if existing != nil {
+                        Text("可修改描述与媒体 · 长按拖动排序")
+                            .font(.system(size: 13))
+                            .foregroundStyle(mood.stone)
+                    }
+                    MediaDraftGrid(cells: $cells)
+                    SoftField(label: "说明", text: $caption, placeholder: "写一句想留下的话", limit: 200)
+                    DatePicker("日期", selection: $date, displayedComponents: .date)
+                    Button(busy ? "保存中…" : "保存") { Task { await save() } }
+                        .buttonStyle(LoverPrimaryButtonStyle())
+                        .disabled(busy || cells.isEmpty)
+                }
+                .padding(20)
+            }
+            .navigationTitle("时光")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
+        }
+        .onAppear {
+            guard !seeded else { return }
+            seeded = true
+            caption = existing?.caption ?? ""
+            if let raw = existing?.mediaDate, let parsed = dateFromDay(raw) { date = parsed }
+            cells = (existing?.assets ?? []).sorted { $0.sortOrder < $1.sortOrder }.map { .remote($0) }
+        }
+    }
+
+    private func save() async {
+        busy = true
+        defer { busy = false }
+        do {
+            try await repository.saveMedia(id: existing?.id, caption: caption, date: dayString(date), cells: cells)
+            dismiss()
+        } catch {
+            notices.error((error as? BackendError)?.message ?? "保存失败")
+        }
+    }
+}
+
+struct MemoryComposeSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(AppRepository.self) private var repository
+    @Environment(NoticeCenter.self) private var notices
+    var memory: PendingOutingMemory
+    @State private var caption = ""
+    @State private var cells: [MediaDraftCell] = []
+    @State private var busy = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("写下「\(memory.placeName)」的时光").font(.system(size: 22, design: .serif))
+                    MediaDraftGrid(cells: $cells)
+                    SoftField(label: "说明", text: $caption, limit: 200)
+                    Button(busy ? "保存中…" : "完成这次时光") { Task { await save() } }
+                        .buttonStyle(LoverPrimaryButtonStyle())
+                        .disabled(busy)
+                }
+                .padding(20)
+            }
+            .navigationTitle("出行回忆")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
+        }
+        .onAppear { caption = memory.caption }
+    }
+
+    private func save() async {
+        busy = true
+        defer { busy = false }
+        let picks = cells.compactMap { cell -> PickedMedia? in
+            if case .local(let pick) = cell { return pick }
+            return nil
+        }
+        do {
+            if !memory.mediaItemId.isEmpty {
+                try await repository.updateMedia(
+                    id: memory.mediaItemId,
+                    caption: caption,
+                    date: memory.mediaDate.isEmpty ? dayString(Date()) : memory.mediaDate,
+                    picks: picks
+                )
+            }
+            if !memory.id.isEmpty { try await repository.completeOuting(id: memory.id) }
+            dismiss()
+        } catch {
+            notices.error((error as? BackendError)?.message ?? "保存失败")
+        }
+    }
+}
+
+struct AnniversaryEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(AppRepository.self) private var repository
+    @Environment(NoticeCenter.self) private var notices
+    var item: Anniversary?
+    @State private var title = ""
+    @State private var date = Date()
+    @State private var yearly = true
+    @State private var confirmDelete = false
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(item == nil ? "新的纪念日" : "编辑纪念日").font(.system(size: 24, design: .serif))
+                Text("年度会循环倒数，里程碑指向那天").font(.system(size: 13)).foregroundStyle(.secondary)
+                HStack {
+                    Button("年度纪念") { yearly = true }.buttonStyle(.bordered).tint(yearly ? .pink : .gray)
+                    Button("里程碑") { yearly = false }.buttonStyle(.bordered).tint(yearly ? .gray : .pink)
+                }
+                SoftField(label: "纪念日名称", text: $title, placeholder: "例如：正式在一起", limit: 30)
+                DatePicker("纪念日期", selection: $date, displayedComponents: .date)
+                Button("保存") { Task { await save() } }
+                    .buttonStyle(LoverPrimaryButtonStyle())
+                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if item != nil {
+                    Button("删除") { confirmDelete = true }.foregroundStyle(.red)
+                }
+                Spacer()
+            }
+            .padding(20)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
+        }
+        .onAppear {
+            title = item?.title ?? ""
+            yearly = item?.type != "milestone"
+            if let raw = item?.date, let parsed = dateFromDay(raw) { date = parsed }
+        }
+        .alert("确认删除", isPresented: $confirmDelete) {
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) {
+                Task {
+                    if let id = item?.id {
+                        try? await repository.deleteAnniversary(id: id)
+                        dismiss()
+                    }
+                }
+            }
+        } message: {
+            Text("删除后无法恢复，确定要删除「\(item?.title ?? "")」吗？")
+        }
+    }
+
+    private func save() async {
+        let type = yearly ? "yearly" : "milestone"
+        do {
+            if let item {
+                try await repository.updateAnniversary(id: item.id, title: title, date: dayString(date), type: type)
+            } else {
+                try await repository.addAnniversary(title: title, date: dayString(date), type: type)
+            }
+            dismiss()
+        } catch {
+            notices.error((error as? BackendError)?.message ?? "保存失败")
+        }
+    }
+}
+
+struct LetterComposeSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(AppRepository.self) private var repository
+    @Environment(NoticeCenter.self) private var notices
+    @State private var title = ""
+    @State private var content = ""
+    @State private var instant = true
+    @State private var unlock = Calendar.current.date(byAdding: .month, value: 1, to: Date()) ?? Date()
+    @State private var onBind = false
+
+    var body: some View {
+        let linked = repository.session.linked
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("写给 TA").font(.system(size: 24, design: .serif))
+                    Text(instant ? "即刻送达的一封情书" : "封存到未来的时间胶囊").foregroundStyle(.secondary)
+                    HStack {
+                        Button("即时信") { if linked { instant = true } }.disabled(!linked)
+                        Button("时间胶囊") { instant = false }
+                    }
+                    if !linked { Text("未绑定另一半时，只能写时间胶囊").font(.system(size: 13)).foregroundStyle(.secondary) }
+                    SoftField(label: "标题", text: $title, limit: 40)
+                    Text("正文").font(.system(size: 13)).foregroundStyle(.secondary)
+                    TextEditor(text: $content).frame(minHeight: 160).overlay { RoundedRectangle(cornerRadius: 16).stroke(.gray.opacity(0.2)) }
+                    if !instant {
+                        Toggle("对方和我绑定后拆开", isOn: $onBind)
+                        if !onBind { DatePicker("拆信日期", selection: $unlock, displayedComponents: .date) }
+                    }
+                    Button(instant ? "寄出" : "封存") { Task { await save() } }
+                        .buttonStyle(LoverPrimaryButtonStyle())
+                        .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                .padding(20)
+            }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
+        }
+        .onAppear { instant = linked }
+    }
+
+    private func save() async {
+        do {
+            try await repository.addLetter(
+                title: title,
+                content: content,
+                type: instant ? "instant" : "capsule",
+                unlockDate: onBind ? nil : dayString(unlock),
+                unlockOnBind: onBind
+            )
+            dismiss()
+        } catch {
+            notices.error((error as? BackendError)?.message ?? "寄出失败")
+        }
+    }
+}
+
+struct LetterRoute: Identifiable {
+    var letter: Letter
+    var animate: Bool
+    var id: String { letter.id }
+}
+
+struct LetterDetailSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.mood) private var mood
+    @Environment(AppRepository.self) private var repository
+    @Environment(NoticeCenter.self) private var notices
+    @State var letter: Letter
+    var playOpenAnimation: Bool
+    @State private var confirmDelete = false
+    @State private var lift: CGFloat = 0
+    @State private var flap: CGFloat = 0
+    @State private var showContent = false
+    @State private var contentAlpha: Double = 0
+
+    init(letter: Letter, playOpenAnimation: Bool) {
+        self.playOpenAnimation = playOpenAnimation
+        _letter = State(initialValue: letter)
+        let animate = playOpenAnimation && letter.isUnlocked
+        _showContent = State(initialValue: !animate)
+        _contentAlpha = State(initialValue: animate ? 0 : 1)
+    }
+
+    var body: some View {
+        let mine = letter.senderId == repository.session.user?.id
+        ZStack {
+            mood.background.ignoresSafeArea()
+            VStack(spacing: 0) {
+                HStack {
+                    Button { dismiss() } label: {
+                        Image(systemName: "chevron.left").foregroundStyle(mood.accent)
+                    }
+                    Spacer()
+                    if mine {
+                        Button { confirmDelete = true } label: {
+                            Image(systemName: "trash").foregroundStyle(Color(hex: 0xC45C5C))
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                ZStack(alignment: .top) {
+                    if playOpenAnimation && letter.isUnlocked && contentAlpha < 0.95 {
+                        envelope.padding(.top, 48)
+                    }
+                    if showContent {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 14) {
+                                Text(letter.type == "instant" ? "Instant" : "Time Capsule")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(mood.soft)
+                                Text(letter.title).font(.system(size: 28, design: .serif))
+                                Text(letter.senderNickname).foregroundStyle(mood.stone)
+                                if !letter.isUnlocked {
+                                    Text(letter.unlockOnPartnerBind ? "和对方绑定后才能拆开" : "还未到拆信的日子")
+                                        .foregroundStyle(mood.stone)
+                                } else {
+                                    Text(letter.content ?? "").font(.system(size: 16)).lineSpacing(6)
+                                }
+                                if mine { Text(letter.deliveryStatus == "read" ? "已阅" : "已寄").foregroundStyle(mood.soft) }
+                            }
+                            .padding(22)
+                        }
+                        .opacity(contentAlpha)
+                    }
+                }
+            }
+        }
+        .task { await play() }
+        .alert("确认删除", isPresented: $confirmDelete) {
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) {
+                Task {
+                    do {
+                        try await repository.deleteLetter(id: letter.id)
+                        dismiss()
+                    } catch {
+                        notices.error((error as? BackendError)?.message ?? "删除失败")
+                    }
+                }
+            }
+        } message: {
+            Text("删除后无法恢复，确定要删除这封信吗？")
+        }
+    }
+
+    private var envelope: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 18)
+                    .fill(mood.soft.opacity(0.35))
+                Image(systemName: "heart.fill").foregroundStyle(mood.soft)
+            }
+            .frame(width: 200, height: 140)
+            .scaleEffect(x: 1, y: 1 - 0.25 * flap, anchor: .bottom)
+            .rotationEffect(.degrees(-8 * flap))
+            .offset(y: -36 * flap)
+            .opacity(1 - 0.85 * flap)
+            ZStack {
+                UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 18, bottomTrailingRadius: 18, topTrailingRadius: 0)
+                    .fill(Color.white.opacity(0.96))
+                Image(systemName: "envelope.fill")
+                    .font(.system(size: 32))
+                    .foregroundStyle(mood.soft.opacity(0.55))
+            }
+            .frame(width: 200, height: 120)
+            Text("正在拆开信件…")
+                .font(.system(size: 15))
+                .foregroundStyle(mood.stone)
+                .padding(.top, 18)
+        }
+        .offset(y: -12 * lift)
+        .scaleEffect(0.96 + 0.04 * lift)
+    }
+
+    private func play() async {
+        guard playOpenAnimation, letter.isUnlocked else {
+            showContent = true
+            contentAlpha = 1
+            return
+        }
+        withAnimation(.timingCurve(0.4, 0, 0.2, 1, duration: 0.42)) { lift = 1 }
+        try? await Task.sleep(for: .milliseconds(420))
+        withAnimation(.timingCurve(0.4, 0, 0.2, 1, duration: 0.65)) { flap = 1 }
+        try? await Task.sleep(for: .milliseconds(830))
+        showContent = true
+        withAnimation(.timingCurve(0.4, 0, 0.2, 1, duration: 0.48)) { contentAlpha = 1 }
+    }
+}
+
+struct UnreadMediaSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(AppRepository.self) private var repository
+    @State private var items: [MediaItem] = []
+    var onMedia: (MediaItem) -> Void
+
+    var body: some View {
+        NavigationStack {
+            List(items) { item in
+                Button {
+                    onMedia(item)
+                    dismiss()
+                } label: {
+                    VStack(alignment: .leading) {
+                        Text(item.caption.isEmpty ? "未写说明" : item.caption)
+                        Text(item.mediaDate).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .overlay { if items.isEmpty { Text("对方的新时光会出现在这里").foregroundStyle(.secondary) } }
+            .navigationTitle("未读时光")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("全部已读") {
+                        Task {
+                            await repository.markAllMediaRead()
+                            items = []
+                        }
+                    }
+                }
+            }
+        }
+        .task { items = await repository.fetchUnreadMedia() }
+    }
+}
+
+struct GalleryFile: Transferable {
+    var data: Data
+    var isVideo: Bool
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(importedContentType: .image) { data in
+            GalleryFile(data: data, isVideo: false)
+        }
+        DataRepresentation(importedContentType: .movie) { data in
+            GalleryFile(data: data, isVideo: true)
+        }
+    }
+
+    static func load(_ items: [PhotosPickerItem]) async -> [PickedMedia] {
+        var result: [PickedMedia] = []
+        for item in items.prefix(20) {
+            guard let file = try? await item.loadTransferable(type: GalleryFile.self) else { continue }
+            let video = file.isVideo
+            result.append(PickedMedia(
+                data: file.data,
+                filename: video ? "clip.mp4" : "photo.jpg",
+                mime: video ? "video/mp4" : "image/jpeg",
+                isVideo: video,
+                thumbnailJPEG: nil
+            ))
+        }
+        return result
+    }
+}
+
+extension Anniversary {
+    static var empty: Anniversary {
+        let data = #"{"id":"","title":"","date":"","type":"yearly"}"#.data(using: .utf8)!
+        return (try? JSONDecoder().decode(Anniversary.self, from: data))!
+    }
+}
+
+private extension String {
+    var nilIfEmpty: String? {
+        let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+}
+
+func dateFromDay(_ raw: String) -> Date? {
+    let formatter = DateFormatter()
+    formatter.calendar = Calendar(identifier: .gregorian)
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = .current
+    formatter.dateFormat = "yyyy-MM-dd"
+    return formatter.date(from: String(raw.prefix(10)))
+}

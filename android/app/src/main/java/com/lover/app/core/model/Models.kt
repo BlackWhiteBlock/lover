@@ -478,6 +478,7 @@ data class OutingInvite(
     val role: String = "",
     val mediaItemId: String? = null,
     val createdAt: String = "",
+    val meetAt: String? = null,
     val place: OutingPlace,
 )
 
@@ -485,7 +486,23 @@ data class OutingInvite(
 data class CurrentOutingResponse(val invite: OutingInvite? = null)
 
 @Serializable
-data class CreateOutingRequest(val placeId: String, val recordMemory: Boolean = true)
+data class HereAddress(
+    val city: String = "",
+    val detail: String = "",
+)
+
+@Serializable
+data class DescribeHereRequest(
+    val latitude: Double,
+    val longitude: Double,
+)
+
+@Serializable
+data class CreateOutingRequest(
+    val placeId: String,
+    val recordMemory: Boolean = true,
+    val meetAt: String,
+)
 
 @Serializable
 data class VisitedOutingPlacesResponse(val placeIds: List<String> = emptyList())

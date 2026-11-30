@@ -1,5 +1,11 @@
 package com.lover.app.core.design
 
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.os.Build
+import android.util.TypedValue
+import android.widget.EditText
 import android.widget.NumberPicker
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -38,16 +45,35 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import kotlin.math.min
 
 private val SoftFieldShape = RoundedCornerShape(22.dp)
 private val displayFormatter = DateTimeFormatter.ofPattern("yyyy年M月d日")
+
+private fun dateWithWeekday(year: Int, month: Int, day: Int): String {
+    val date = runCatching { LocalDate.of(year, month, day) }.getOrNull()
+    val week = when (date?.dayOfWeek) {
+        DayOfWeek.MONDAY -> "周一"
+        DayOfWeek.TUESDAY -> "周二"
+        DayOfWeek.WEDNESDAY -> "周三"
+        DayOfWeek.THURSDAY -> "周四"
+        DayOfWeek.FRIDAY -> "周五"
+        DayOfWeek.SATURDAY -> "周六"
+        DayOfWeek.SUNDAY -> "周日"
+        null -> ""
+    }
+    return if (week.isEmpty()) "${year}年${month}月${day}日" else "${year}年${month}月${day}日 $week"
+}
+private val timeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
 @Composable
 fun softTextFieldColors() = OutlinedTextFieldDefaults.colors(
@@ -164,6 +190,144 @@ fun LoverDateField(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+fun LoverTimeField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    val mood = LocalMood.current
+    var showSheet by remember { mutableStateOf(false) }
+    val parsed = remember(value) { runCatching { LocalTime.parse(value) }.getOrNull() }
+    val display = parsed?.format(timeFormatter) ?: value.ifBlank { "请选择时间" }
+
+    Column(modifier = modifier) {
+        Box {
+            SoftTextField(
+                value = display,
+                onValueChange = {},
+                label = label,
+                readOnly = true,
+                trailingIcon = {
+                    Icon(Icons.Rounded.Schedule, contentDescription = null, tint = mood.soft)
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .clip(SoftFieldShape)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { showSheet = true },
+                    ),
+            )
+        }
+    }
+
+    if (showSheet) {
+        LoverTimePickerSheet(
+            initial = parsed ?: LocalTime.of(14, 0),
+            onDismiss = { showSheet = false },
+            onConfirm = { picked ->
+                onValueChange(picked.format(timeFormatter))
+                showSheet = false
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LoverTimePickerSheet(
+    initial: LocalTime,
+    onDismiss: () -> Unit,
+    onConfirm: (LocalTime) -> Unit,
+) {
+    val mood = LocalMood.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var hour by remember { mutableIntStateOf(initial.hour) }
+    var minute by remember { mutableIntStateOf(initial.minute) }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = mood.background,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 12.dp, bottom = 4.dp)
+                    .height(4.dp)
+                    .fillMaxWidth(0.12f)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(mood.softOutline),
+            )
+        },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                "时间",
+                style = MaterialTheme.typography.titleLarge,
+                color = mood.accent,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                "%02d:%02d".format(hour, minute),
+                style = MaterialTheme.typography.headlineMedium,
+                color = mood.accent,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(top = 8.dp, bottom = 12.dp),
+            )
+            Row(modifier = Modifier.fillMaxWidth()) {
+                WheelCaption("时", Modifier.weight(1f))
+                WheelCaption("分", Modifier.weight(1f))
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                WheelNumberPicker(
+                    value = hour,
+                    range = 0..23,
+                    onValueChange = { hour = it },
+                    formatter = { "%02d".format(it) },
+                    modifier = Modifier.weight(1f),
+                )
+                WheelNumberPicker(
+                    value = minute,
+                    range = 0..59,
+                    onValueChange = { minute = it },
+                    formatter = { "%02d".format(it) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
+            ) {
+                TextButton(onClick = onDismiss) { Text("取消", color = mood.stone) }
+                Button(
+                    onClick = { onConfirm(LocalTime.of(hour, minute)) },
+                    colors = ButtonDefaults.buttonColors(containerColor = mood.soft),
+                    shape = RoundedCornerShape(18.dp),
+                    contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp),
+                ) { Text("确认") }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 fun LoverDatePickerSheet(
     initialDate: LocalDate,
     minDate: LocalDate?,
@@ -234,40 +398,42 @@ fun LoverDatePickerSheet(
                 style = MaterialTheme.typography.titleLarge,
                 color = mood.accent,
                 fontWeight = FontWeight.Medium,
-                modifier = Modifier.padding(bottom = 4.dp),
             )
             Text(
-                "上下滑动选择年月日",
-                style = MaterialTheme.typography.labelMedium,
-                color = mood.stone,
-                modifier = Modifier.padding(bottom = 12.dp),
+                dateWithWeekday(year, month, day),
+                style = MaterialTheme.typography.headlineMedium,
+                color = mood.accent,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(top = 8.dp, bottom = 12.dp),
             )
+            Row(modifier = Modifier.fillMaxWidth()) {
+                WheelCaption("年", Modifier.weight(1.3f))
+                WheelCaption("月", Modifier.weight(1f))
+                WheelCaption("日", Modifier.weight(1f))
+            }
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 WheelNumberPicker(
                     value = year,
                     range = yearRange,
                     onValueChange = { year = it },
-                    formatter = { "$it 年" },
-                    modifier = Modifier.weight(1.2f),
+                    formatter = { "$it" },
+                    modifier = Modifier.weight(1.3f),
                 )
                 WheelNumberPicker(
                     value = month,
                     range = monthRange,
                     onValueChange = { month = it },
-                    formatter = { "$it 月" },
+                    formatter = { "$it" },
                     modifier = Modifier.weight(1f),
                 )
                 WheelNumberPicker(
                     value = day,
                     range = dayRange,
                     onValueChange = { day = it },
-                    formatter = { "$it 日" },
+                    formatter = { "$it" },
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -295,6 +461,18 @@ fun LoverDatePickerSheet(
             }
         }
     }
+}
+
+@Composable
+private fun WheelCaption(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        modifier = modifier,
+        textAlign = TextAlign.Center,
+        color = LocalMood.current.stone,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Medium,
+    )
 }
 
 @Composable
@@ -331,7 +509,47 @@ private fun WheelNumberPicker(
             picker.displayedValues = labels
             picker.value = safeValue
             picker.setOnValueChangedListener { _, _, newVal -> onValueChange(newVal) }
+            picker.useClearType()
         },
-        modifier = modifier.height(160.dp),
+        modifier = modifier.height(196.dp),
     )
+}
+
+private fun NumberPicker.useClearType() {
+    val scaled = resources.displayMetrics.scaledDensity
+    val textPx = 22f * scaled
+    wrapSelectorWheel = (maxValue - minValue) <= 40
+    runCatching {
+        val textSizeField = NumberPicker::class.java.getDeclaredField("mTextSize")
+        textSizeField.isAccessible = true
+        textSizeField.setInt(this, textPx.toInt())
+    }
+    runCatching {
+        val paintField = NumberPicker::class.java.getDeclaredField("mSelectorWheelPaint")
+        paintField.isAccessible = true
+        (paintField.get(this) as Paint).apply {
+            textSize = textPx
+            color = 0xFF3A2C2A.toInt()
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+    }
+    runCatching {
+        val divider = NumberPicker::class.java.getDeclaredField("mSelectionDivider")
+        divider.isAccessible = true
+        divider.set(this, ColorDrawable(0xFFB84F66.toInt()))
+    }
+    if (Build.VERSION.SDK_INT >= 29) {
+        selectionDividerHeight = (2f * resources.displayMetrics.density).toInt().coerceAtLeast(2)
+    }
+    post {
+        for (index in 0 until childCount) {
+            (getChildAt(index) as? EditText)?.apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+                setTextColor(0xFFB84F66.toInt())
+                typeface = Typeface.DEFAULT_BOLD
+                isCursorVisible = false
+            }
+        }
+        invalidate()
+    }
 }

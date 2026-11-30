@@ -47,3 +47,19 @@
 - 验收结果：五个 Tab，文案空间 / 时光 / 纪念 / 信封 / 我或我们。未绑定用 Soleil，已绑定用 Couple。各页只有标题和安卓同款空文案。
 - divergence：没有发布按钮、未读红点、出行浮球。空间页没有相爱天数和日签。这些分别属于后续切片，避免半成品入口。
 - 下一切片准备：切片 4 一键登录，或切片 7 空间首页。切片 15 出行仍在打磨之前。
+
+## 切片 7–13、15 — 主路径内容 — 2026-11-30
+
+- 安卓参考：`HomeSections.kt`、`MainScreen.kt`、`TimelineGallery.kt`、`ComposerScreens.kt`、`MediaDetailScreen.kt`、`LetterDetailScreen.kt`、`CoupleScreen.kt`、`feature/outing/`
+- iOS 主要文件：`FeedScreens.swift`、`ContentRepository.swift`、`ContentModels.swift`、`MainShellView.swift`
+- 验收结果：空间、时光、纪念、信封、我们、出行邀请都接到同一套 API。本机没有 Xcode，未在模拟器点按。
+- divergence：没有阿里云 iOS SDK，登录仍只有短信。时光不支持长按排序。拆信是按钮，不是安卓的信封动效。出行浮球不能拖动。视频封面生成失败时，这条视频会按后端规则保存失败并提示。
+
+## 补齐启动、排序、拆信、浮球、一键登录入口 — 2026-11-30
+
+- 安卓参考：`SplashScreen.kt`、`heart_petal.xml`、`MediaComposeGrid.kt`、`LetterDetailScreen.kt`、`OutingEntryBall`、`AuthScreen.kt`
+- iOS 主要文件：`SplashView.swift`、`MediaDraftGrid.swift`、`LetterDetailSheet`、`OutingEntryBall.swift`、`AuthView.swift`、`LoverPnvsBridge.m`
+- 验收结果：启动按 6.8 秒花瓣合心。时光编辑可长按拖动排序并按这个顺序提交。封存信打开后先播信封掀开，再显示正文。已绑定用户的空间页有可拖动浮球，松手吸边。登录页先显示一键登录，短信收在「其他手机号 / 验证码登录」后面。
+- divergence：仓库里没有阿里云 iOS SDK 二进制。未把 `ATAuthSDK.framework` 加进 Xcode 时，按钮是「本机号码一键登录（暂不可用）」，短信表单会展开。后端已接受 `platform=ios` 和 `PNVS_IOS_SDK_SECRET`。绑定转场仍是玫瑰色遮罩。视频封面生成失败时，这条视频会按后端规则保存失败并提示。本机没有 Xcode，未编译。
+
+
