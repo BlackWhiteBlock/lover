@@ -384,7 +384,7 @@ private fun PlaceCard(place: OutingPlace?, idle: String) {
                 )
             } else {
                 Image(
-                    painter = painterResource(outingBackdrop(place?.name)),
+                    painter = painterResource(outingBackdrop()),
                     contentDescription = null,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
@@ -452,15 +452,7 @@ internal fun OutingHomeBanner(
     )
 }
 
-private fun outingBackdrop(name: String?): Int = when (name) {
-    "玄武湖环湖" -> R.drawable.outing_xuanwu
-    "颐和路公馆区" -> R.drawable.outing_yihe
-    "台城" -> R.drawable.outing_taicheng
-    "清凉山" -> R.drawable.outing_qingliang
-    "莫愁湖" -> R.drawable.outing_mochou
-    "老门东" -> R.drawable.outing_laomendong
-    else -> R.drawable.outing_idle
-}
+private fun outingBackdrop(): Int = R.drawable.outing_idle
 
 @Composable
 internal fun OutingEntryBall(

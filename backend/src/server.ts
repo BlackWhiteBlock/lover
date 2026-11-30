@@ -1,8 +1,16 @@
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
+import { seedOutingPlaceImages } from './seed-outing-place-images.js';
 
 const config = loadConfig();
 const app = await buildApp(config);
+
+try {
+  const uploaded = await seedOutingPlaceImages(config);
+  if (uploaded.length) app.log.info({ places: uploaded }, 'outing place images stored');
+} catch (error) {
+  app.log.error(error, 'outing place image seed failed');
+}
 
 try {
   await app.listen({ host: config.host, port: config.port });

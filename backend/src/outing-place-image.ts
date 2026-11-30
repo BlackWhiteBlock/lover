@@ -4,6 +4,7 @@ import path from 'node:path';
 import jwt from 'jsonwebtoken';
 import qiniu from 'qiniu';
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { Config } from './config.js';
 import type { AppContext } from './types.js';
 import { badRequest } from './errors.js';
 import { assertSafeObjectKey } from './storage/object-key.js';
@@ -30,20 +31,20 @@ function normalizeMime(value: string) {
   return mime === 'image/jpg' ? 'image/jpeg' : mime;
 }
 
-async function putBytes(context: AppContext, objectKey: string, body: Buffer, mime: string) {
-  const provider = createStorageProvider(context.config);
+export async function putStoredObject(config: Config, objectKey: string, body: Buffer, mime: string) {
+  const provider = createStorageProvider(config);
   if (provider.name === 'local') {
-    const target = resolveLocalObjectPath(context.config.storage.dir, objectKey);
+    const target = resolveLocalObjectPath(config.storage.dir, objectKey);
     await fs.mkdir(path.dirname(target), { recursive: true });
     await fs.writeFile(target, body);
     return;
   }
   const mac = new qiniu.auth.digest.Mac(
-    context.config.storage.qiniu.accessKey,
-    context.config.storage.qiniu.secretKey,
+    config.storage.qiniu.accessKey,
+    config.storage.qiniu.secretKey,
   );
   const policy = new qiniu.rs.PutPolicy({
-    scope: `${context.config.storage.qiniu.bucket}:${objectKey}`,
+    scope: `${config.storage.qiniu.bucket}:${objectKey}`,
     expires: 600,
     insertOnly: 1,
   });
@@ -132,7 +133,7 @@ export async function saveOutingPlaceImage(context: AppContext, placeId: string,
   const objectKey = assertSafeObjectKey(
     `outing-places/${placeId}/${randomBytes(12).toString('hex')}.${extensionFor(mime)}`,
   );
-  await putBytes(context, objectKey, body, mime);
+  await putStoredObject(context.config, objectKey, body, mime);
   await context.db.query(
     `update outing_places set image_key = $2, image_mime = $3 where id = $1`,
     [placeId, objectKey, mime],

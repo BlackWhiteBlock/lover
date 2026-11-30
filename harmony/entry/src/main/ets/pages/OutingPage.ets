@@ -321,7 +321,7 @@ struct OutingPage {
           .height(280)
           .objectFit(ImageFit.Cover)
       } else {
-        Image(this.backdrop(place))
+        Image(this.backdrop())
           .width('100%')
           .height(280)
           .objectFit(ImageFit.Cover)
@@ -408,26 +408,7 @@ struct OutingPage {
     return place !== null ? place.imageUrl : ''
   }
 
-  private backdrop(place: OutingPlace | null): Resource {
-    const name = place === null ? '' : place.name
-    if (name === '玄武湖环湖') {
-      return $r('app.media.outing_xuanwu')
-    }
-    if (name === '颐和路公馆区') {
-      return $r('app.media.outing_yihe')
-    }
-    if (name === '台城') {
-      return $r('app.media.outing_taicheng')
-    }
-    if (name === '清凉山') {
-      return $r('app.media.outing_qingliang')
-    }
-    if (name === '莫愁湖') {
-      return $r('app.media.outing_mochou')
-    }
-    if (name === '老门东') {
-      return $r('app.media.outing_laomendong')
-    }
+  private backdrop(): Resource {
     return $r('app.media.outing_idle')
   }
 

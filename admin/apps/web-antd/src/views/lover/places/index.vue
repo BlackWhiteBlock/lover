@@ -40,7 +40,7 @@ const form = reactive<OutingPlace>({
 });
 
 const columns = [
-  { key: 'image', title: '背景', width: 112 },
+  { key: 'image', title: '当前背景', width: 112 },
   { dataIndex: 'city', title: '城市' },
   { dataIndex: 'name', title: '地点' },
   { dataIndex: 'area', title: '区域' },
@@ -154,7 +154,7 @@ onMounted(load);
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === 'image'">
           <img v-if="record.imageUrl" :src="record.imageUrl" alt="" class="place-thumb" />
-          <span v-else class="text-xs text-stone-400">内置</span>
+          <span v-else class="text-xs text-stone-400">未上传</span>
         </template>
         <template v-else-if="column.key === 'active'">{{ record.active ? '是' : '否' }}</template>
         <template v-else-if="column.key === 'action'">
@@ -178,7 +178,7 @@ onMounted(load);
             这张图是抽到该地点时卡片的背景，地点名、一句话和区域会叠在图的下半部分。
           </p>
           <p class="spec">推荐规格：横图 16:9，1600×900 或 1920×1080。JPG、PNG 或 WebP，建议不超过 2MB，最大 5MB。画面主体放在中间偏上，下半部分会压一层深色。</p>
-          <p class="spec">未上传时，App 继续使用内置背景。更换后，已绑定的两端下次打开都会看到新图。</p>
+          <p class="spec">下面是这个地点当前正在使用的背景。未上传时，App 只用一张通用底图。保存新图后，两端下次打开都会换成新图。</p>
           <img
             v-if="previewUrl || currentImage"
             :src="previewUrl || currentImage"
