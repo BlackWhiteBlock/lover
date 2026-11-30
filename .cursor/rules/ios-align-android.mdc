@@ -28,6 +28,12 @@ alwaysApply: false
 安卓 `MainTab`：`HOME, TIMELINE, ANNIVERSARY, LETTERS, PROFILE`
 展示名：空间 / 时光 / 纪念 / 信封 / 我|我们（随绑定状态变化）
 
+出行不是第六个 Tab。它是空间页浮球/横幅和时光页「待写回忆」，参考 `feature/outing/`。
+
+## 根界面
+
+Splash 是盖在最上层的遮罩，不是与登录互斥的路由。下面按会话：加载中 / 无 token 登录 / 未建档 Onboarding / 已建档五 Tab。未登录用 Couple 主题；已登录且未绑定才用 Soleil。
+
 ## 技术栈约束
 
 | 层 | 选择 |

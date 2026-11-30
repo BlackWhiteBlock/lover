@@ -26,6 +26,7 @@ import { Area, curves } from '@kit.ArkUI'
 import {
   EmptyCoupleCard, IncomingBindCard, BoundCoupleCard, ProfileSettingRow, bindInviterLabel,
 } from './ProfileSections'
+import { ThemeTransitionOverlay } from '../core/design/ThemeTransitionOverlay'
 
 class NavItem {
   tab: MainTab = MainTab.HOME
@@ -45,6 +46,12 @@ struct MainPage {
   @State noticeMessage: string | null = null
   @State promptTogetherDate: boolean = false
   @State togetherDraft: string = ''
+  @State revealVisible: boolean = false
+  @State revealLinkId: string = ''
+  @State sessionUserId: string = ''
+  @State postponedBindIds: string[] = []
+  @State bindPromptLabel: string = ''
+  @State showBindPrompt: boolean = false
   @State ballX: number = 0
   @State ballY: number = 0
   @State ballDragging: boolean = false
@@ -105,16 +112,86 @@ struct MainPage {
 
   syncFromVm(): void {
     this.uiEpoch = this.vm.uiEpoch
-    this.mood = this.vm.data.linked ? CoupleMood : SoleilMood
+    const uid = this.vm.data.user?.id ?? ''
+    if (uid !== this.sessionUserId) {
+      this.sessionUserId = uid
+      this.postponedBindIds = []
+    }
+    // 揭幕播放时底下已经是情侣粉，和安卓 revealVisible 时 soloMode=false 一致
+    this.mood = (this.vm.data.linked || this.revealVisible) ? CoupleMood : SoleilMood
     this.errorMessage = this.vm.errorMessage
     this.successMessage = this.vm.successMessage
     this.noticeMessage = this.vm.noticeMessage
     this.promptTogetherDate = this.vm.promptTogetherDate
+    const eventId = this.vm.coupleRevealEvent ?? ''
+    if (eventId.length > 0 && !this.revealVisible) {
+      this.revealLinkId = eventId
+      this.revealVisible = true
+      this.mood = CoupleMood
+    }
+    this.refreshBindPrompt()
     if (!this.togetherDraft) {
       const d = new Date()
       d.setFullYear(d.getFullYear() - 1)
       this.togetherDraft = DateUtils.formatDate(d)
     }
+  }
+
+  private incomingBind(): IncomingBindRequest | null {
+    if (this.vm.data.linked) {
+      return null
+    }
+    const list = this.vm.data.pendingIncomingBinds
+    if (list.length > 0 && list[0].id.length > 0) {
+      return list[0]
+    }
+    const fromCouple = this.vm.data.couple?.pendingIncomingBinds ?? []
+    if (fromCouple.length > 0 && fromCouple[0].id.length > 0) {
+      return fromCouple[0]
+    }
+    return null
+  }
+
+  private refreshBindPrompt(): void {
+    const incoming = this.incomingBind()
+    if (!incoming || this.currentIndex === (MainTab.PROFILE as number)) {
+      this.showBindPrompt = false
+      this.bindPromptLabel = ''
+      return
+    }
+    if (this.postponedBindIds.indexOf(incoming.id) >= 0) {
+      this.showBindPrompt = false
+      return
+    }
+    this.bindPromptLabel = bindInviterLabel(incoming.requesterNickname, incoming.requesterPhone)
+    this.showBindPrompt = true
+  }
+
+  private postponeIncoming(): void {
+    const incoming = this.incomingBind()
+    if (!incoming) {
+      this.showBindPrompt = false
+      return
+    }
+    if (this.postponedBindIds.indexOf(incoming.id) < 0) {
+      const next: string[] = []
+      for (let i = 0; i < this.postponedBindIds.length; i++) {
+        next.push(this.postponedBindIds[i])
+      }
+      next.push(incoming.id)
+      this.postponedBindIds = next
+    }
+    this.showBindPrompt = false
+  }
+
+  private finishReveal(): void {
+    const id = this.revealLinkId
+    this.revealVisible = false
+    this.revealLinkId = ''
+    if (id.length > 0) {
+      this.vm.finishCoupleReveal(id)
+    }
+    this.syncFromVm()
   }
 
   /** API 未读数 + 本地未拆列表兜底 */
@@ -387,13 +464,17 @@ struct MainPage {
           .onClick(() => this.onFab())
       }
 
-      if (this.promptTogetherDate) {
+      if (this.promptTogetherDate && !this.revealVisible) {
         Column() {
           Column({ space: 14 }) {
             Text('设置在一起的日子？')
               .fontSize(FontSizes.titleLarge)
               .fontFamily(Fonts.GARAMOND)
               .fontColor(this.mood.onSurface)
+            Text('可以稍后在「我们」里再设置')
+              .fontSize(FontSizes.bodyMedium)
+              .fontFamily(Fonts.LATO)
+              .fontColor(this.mood.stone)
             TextInput({ placeholder: 'YYYY-MM-DD', text: this.togetherDraft })
               .height(52)
               .borderRadius(Radii.small)
@@ -433,9 +514,71 @@ struct MainPage {
         .justifyContent(FlexAlign.Center)
         .backgroundColor('rgba(0,0,0,0.35)')
       }
+
+      if (this.showBindPrompt) {
+        Column() {
+          Column({ space: 14 }) {
+            Text('收到绑定邀请')
+              .fontSize(FontSizes.titleLarge)
+              .fontFamily(Fonts.GARAMOND)
+              .fontColor(this.mood.onSurface)
+              .width('100%')
+            Text(`有一个来自「${this.bindPromptLabel}」的绑定邀请，请及时到「我」里去处理`)
+              .fontSize(FontSizes.bodyMedium)
+              .fontFamily(Fonts.LATO)
+              .fontColor(this.mood.stone)
+              .width('100%')
+            Row({ space: 12 }) {
+              Button('暂时不处理')
+                .layoutWeight(1)
+                .height(48)
+                .backgroundColor(this.mood.softSurface)
+                .fontColor(this.mood.stone)
+                .borderRadius(Radii.small)
+                .onClick(() => this.postponeIncoming())
+              Button('马上去')
+                .layoutWeight(1)
+                .height(48)
+                .backgroundColor(this.mood.soft)
+                .fontColor(Colors.white)
+                .borderRadius(Radii.small)
+                .onClick(() => {
+                  this.postponeIncoming()
+                  this.selectTab(MainTab.PROFILE)
+                })
+            }
+            .width('100%')
+          }
+          .width('86%')
+          .padding(22)
+          .backgroundColor(this.mood.background)
+          .borderRadius(28)
+        }
+        .width('100%')
+        .height('100%')
+        .justifyContent(FlexAlign.Center)
+        .backgroundColor('rgba(0,0,0,0.35)')
+      }
+
+      if (this.revealVisible) {
+        ThemeTransitionOverlay({
+          visible: true,
+          onComplete: () => this.finishReveal(),
+        })
+      }
     }
     .width('100%')
     .height('100%')
+    .onBackPress(() => {
+      if (this.revealVisible) {
+        return true
+      }
+      if (this.showBindPrompt) {
+        this.postponeIncoming()
+        return true
+      }
+      return false
+    })
     .onAreaChange((_old: Area, neu: Area) => {
       this.homeWidth = neu.width as number
       this.homeHeight = neu.height as number
@@ -983,6 +1126,17 @@ struct AnniversaryTabContent {
         subtitle: this.mood.solo ? 'Gentle Dates' : 'Eternal Dates',
       })
       List({ space: 16 }) {
+        if (this.anniversaries.length === 0) {
+          ListItem() {
+            Text('把重要的日子珍藏在这里')
+              .fontSize(FontSizes.bodyMedium)
+              .fontFamily(Fonts.LATO)
+              .fontColor(this.mood.stone)
+              .width('100%')
+              .textAlign(TextAlign.Center)
+              .padding({ top: 28, bottom: 8 })
+          }
+        }
         ForEach(this.anniversaries, (item: Anniversary) => {
           ListItem() {
             Column() {
@@ -1006,11 +1160,26 @@ struct AnniversaryTabContent {
                 .opacity(0.9)
                 .margin({ top: 4 })
               if (item.countdown) {
-                Text(item.countdown.reached ? '已到达' : `还有 ${item.countdown.days} 天`)
-                  .fontSize(FontSizes.bodyMedium)
-                  .fontFamily(Fonts.LATO)
-                  .fontColor(Colors.white)
-                  .margin({ top: 10 })
+                Row({ space: 4 }) {
+                  Text('还有')
+                    .fontSize(FontSizes.bodySmall)
+                    .fontFamily(Fonts.LATO)
+                    .fontColor(Colors.white)
+                    .opacity(0.7)
+                    .margin({ bottom: 4 })
+                  Text(item.countdown.reached ? '✓' : `${item.countdown.days}`)
+                    .fontSize(FontSizes.headlineMedium)
+                    .fontFamily(Fonts.GARAMOND)
+                    .fontColor(Colors.white)
+                  Text(item.countdown.reached ? '已达成' : '天')
+                    .fontSize(FontSizes.bodySmall)
+                    .fontFamily(Fonts.LATO)
+                    .fontColor(Colors.white)
+                    .opacity(0.7)
+                    .margin({ bottom: 4 })
+                }
+                .alignItems(VerticalAlign.Bottom)
+                .margin({ top: 8 })
               }
             }
             .width('100%')
@@ -1080,6 +1249,16 @@ struct LettersTabContent {
     AppNav.pushLetterDetail(item.id, false)
   }
 
+  private lockHint(item: Letter): string {
+    if (item.unlockOnPartnerBind) {
+      return '时间胶囊 · 绑定另一半后解锁'
+    }
+    if (item.unlockAt && item.unlockAt.length >= 10) {
+      return `时间胶囊 · ${item.unlockAt.substring(0, 10)} 解锁`
+    }
+    return '时间胶囊 · 尚未解锁'
+  }
+
   private statusLabel(item: Letter): string {
     if (item.deliveryStatus === 'read') {
       return '已阅'
@@ -1098,19 +1277,14 @@ struct LettersTabContent {
         subtitle: this.mood.solo ? 'Letters to Love' : 'Secret Letters',
       })
       if (this.letters.length === 0) {
-        Column({ space: 8 }) {
-          Text('还没有信件')
-            .fontSize(FontSizes.bodyLarge)
-            .fontFamily(Fonts.LATO)
-            .fontColor(this.mood.stone)
-          Text('写一封留给未来的信')
-            .fontSize(FontSizes.bodySmall)
-            .fontFamily(Fonts.LATO_LIGHT)
-            .fontColor(this.mood.stone)
-        }
-        .width('100%')
-        .layoutWeight(1)
-        .justifyContent(FlexAlign.Center)
+        Text('给 TA 写第一封信吧')
+          .fontSize(FontSizes.bodyLarge)
+          .fontFamily(Fonts.LATO)
+          .fontColor(this.mood.stone)
+          .width('100%')
+          .textAlign(TextAlign.Center)
+          .layoutWeight(1)
+          .margin({ top: 48 })
       } else {
         List({ space: 14 }) {
           ForEach(this.letters, (item: Letter) => {
@@ -1150,7 +1324,7 @@ struct LettersTabContent {
                     .fontColor(this.mood.onSurface)
 
                   if (!item.isUnlocked) {
-                    Text(item.unlockOnPartnerBind ? '绑定另一半后解锁' : '尚未解锁')
+                    Text(this.lockHint(item))
                       .fontSize(FontSizes.bodySmall)
                       .fontFamily(Fonts.LATO)
                       .fontStyle(FontStyle.Italic)

@@ -45,11 +45,10 @@ struct LetterComposePage {
             .fontSize(FontSizes.titleLarge)
             .fontFamily(Fonts.GARAMOND)
             .fontColor(this.mood.onSurface)
-          Text('LETTER')
+          Text(this.type === LetterType.INSTANT ? '即刻送达的一封情书' : '封存到未来的时间胶囊')
             .fontSize(FontSizes.labelSmall)
             .fontFamily(Fonts.LATO_LIGHT)
             .fontColor(this.mood.stone)
-            .letterSpacing(1.2)
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
@@ -65,11 +64,11 @@ struct LetterComposePage {
         Column({ space: 14 }) {
           SoftTextField({
             mood: this.mood, label: '标题', value: $title,
-            placeholder: '给 TA 的标题', maxLength: 40,
+            placeholder: '给这封信起个名字', maxLength: 40,
           })
           SoftTextField({
-            mood: this.mood, label: '正文', value: $content,
-            placeholder: '写下想说的话…', multiline: true, areaHeight: 160,
+            mood: this.mood, label: '想对 TA 说的话', value: $content,
+            placeholder: '写下此刻的心意…', multiline: true, areaHeight: 160,
           })
 
           Column({ space: 8 }) {
@@ -107,7 +106,7 @@ struct LetterComposePage {
                 .select(this.unlockOnPartnerBind)
                 .selectedColor(this.mood.accent)
                 .onChange((v: boolean) => { this.unlockOnPartnerBind = v })
-              Text('绑定另一半后自动开启')
+              Text('在绑定另一半以后，自动开启')
                 .fontSize(FontSizes.bodyMedium)
                 .fontFamily(Fonts.LATO)
                 .fontColor(this.mood.onSurface)
@@ -119,10 +118,15 @@ struct LetterComposePage {
             if (!this.unlockOnPartnerBind) {
               LoverDateField({
                 mood: this.mood,
-                label: '解锁日期（须晚于今天）',
+                label: '解锁日期',
                 value: $unlockDate,
                 minDate: DateUtils.formatDate(new Date(Date.now() + 24 * 60 * 60 * 1000)),
               })
+              Text('到期前双方都无法阅读正文')
+                .fontSize(FontSizes.bodySmall)
+                .fontFamily(Fonts.LATO)
+                .fontColor(this.mood.stone)
+                .width('100%')
             }
           }
 
@@ -142,7 +146,7 @@ struct LetterComposePage {
       Column() {
         SoftPrimaryButton({
           mood: this.mood,
-          label: this.saving ? '寄出中…' : '寄出',
+          label: this.actionLabel(),
           isEnabled: !this.saving,
           onTap: () => this.save(),
         })
@@ -153,6 +157,13 @@ struct LetterComposePage {
     .width('100%')
     .height('100%')
     .backgroundColor(this.mood.background)
+  }
+
+  private actionLabel(): string {
+    if (this.saving) {
+      return this.type === LetterType.CAPSULE ? '封存中…' : '寄出中…'
+    }
+    return this.type === LetterType.CAPSULE ? '封存' : '寄出'
   }
 
   async save(): Promise<void> {

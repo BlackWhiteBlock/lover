@@ -24,6 +24,7 @@ type PlaceRow = {
   blurb: string;
   area: string;
   address: string;
+  category: string;
   imageKey: string | null;
   imageMime: string | null;
 };
@@ -41,6 +42,7 @@ type InviteRow = {
   blurb: string;
   area: string;
   address: string;
+  category: string;
   imageKey: string | null;
   imageMime: string | null;
 };
@@ -59,6 +61,7 @@ async function presentInvite(context: AppContext, row: InviteRow, userId: string
       blurb: row.blurb,
       area: row.area,
       address: row.address,
+      category: row.category,
       imageUrl: await signOutingPlaceImage(context, {
         id: row.placeId,
         imageKey: row.imageKey,
@@ -73,7 +76,7 @@ const placeImageColumns = `p.image_key as "imageKey", p.image_mime as "imageMime
 const inviteSelect = `
   select i.id, i.initiator_id as "initiatorId", i.recipient_id as "recipientId",
          i.status, i.media_item_id as "mediaItemId", i.created_at as "createdAt",
-         p.id as "placeId", p.city, p.name, p.blurb, p.area, p.address, ${placeImageColumns}
+         p.id as "placeId", p.city, p.name, p.blurb, p.area, p.address, p.category, ${placeImageColumns}
   from outing_invites i
   join outing_places p on p.id = i.place_id
 `;
@@ -95,7 +98,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
   app.get('/api/outing-places', { preHandler: auth }, async (request) => {
     await requireLink(context, request.user.id);
     const result = await db.query<PlaceRow>(
-      `select id, city, name, blurb, area, address,
+      `select id, city, name, blurb, area, address, category,
               image_key as "imageKey", image_mime as "imageMime"
        from outing_places
        where active
@@ -109,6 +112,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
       blurb: row.blurb,
       area: row.area,
       address: row.address,
+      category: row.category,
       imageUrl: await signOutingPlaceImage(context, row),
     })));
     return { city, places };
@@ -160,7 +164,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
     const link = await requireLink(context, request.user.id);
     const input = createSchema.parse(request.body);
     const place = await db.query<PlaceRow>(
-      `select id, city, name, blurb, area, address,
+      `select id, city, name, blurb, area, address, category,
               image_key as "imageKey", image_mime as "imageMime"
        from outing_places where id = $1 and active`,
       [input.placeId],
@@ -176,7 +180,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
          )
          select i.id, i.initiator_id as "initiatorId", i.recipient_id as "recipientId",
                 i.status, i.media_item_id as "mediaItemId", i.created_at as "createdAt",
-                p.id as "placeId", p.city, p.name, p.blurb, p.area, p.address, ${placeImageColumns}
+                p.id as "placeId", p.city, p.name, p.blurb, p.area, p.address, p.category, ${placeImageColumns}
          from inserted i
          join outing_places p on p.id = i.place_id`,
         [link.id, request.user.id, recipientId, input.placeId],
@@ -225,7 +229,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
         const locked = await client.query<InviteRow & { placeName: string }>(
           `select i.id, i.initiator_id as "initiatorId", i.recipient_id as "recipientId",
                   i.status, i.media_item_id as "mediaItemId", i.created_at as "createdAt",
-                  p.id as "placeId", p.city, p.name, p.blurb, p.area, p.address, p.name as "placeName",
+                  p.id as "placeId", p.city, p.name, p.blurb, p.area, p.address, p.category, p.name as "placeName",
                   ${placeImageColumns}
            from outing_invites i
            join outing_places p on p.id = i.place_id

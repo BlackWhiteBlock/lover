@@ -16,7 +16,7 @@ import {
   IncomingBindRequest, OutgoingBindRequest,
   PartnerActivityEvent, JsonMap, DailyQuote,
   MediaUnreadPage, MediaUnreadSummary,
-  OutingPlace, OutingInvite, PendingOutingMemory, MediaFileInput,
+  OutingPlace, OutingInvite, PendingOutingMemory, MediaFileInput, MediaEditStep,
 } from '../model/Models'
 import type {
   SendSmsRequest, LoginRequest, OnboardingRequest,
@@ -572,6 +572,42 @@ export class AppRepository {
       order.push(added)
     }
     await this.updateMedia(mediaId, caption, date, order.length > 0 ? order : null)
+  }
+
+  /**
+   * 按最终顺序同步媒体。已有项只传 partId；新文件先上传再写入 assetId。
+   * 对齐安卓 AppRepository.updateMedia(assetOrder)。
+   */
+  async updateMediaOrdered(
+    id: string,
+    caption: string,
+    date: string | null,
+    steps: MediaEditStep[],
+  ): Promise<void> {
+    const order: MediaAssetOrderItem[] = []
+    for (let i = 0; i < steps.length; i++) {
+      const step = steps[i]
+      if (step.file) {
+        const file = step.file
+        let thumbnailAssetId: string | null = null
+        if (file.isVideo) {
+          thumbnailAssetId = await this.tryUploadVideoThumbnail(file)
+        }
+        const assetId = await this.uploadAsset(
+          file.fileName, file.mimeType, file.data.byteLength, file.data, 'media',
+        )
+        const added: MediaAssetOrderItem = {
+          type: file.isVideo ? MediaType.VIDEO : MediaType.IMAGE,
+          assetId,
+          thumbnailAssetId,
+        }
+        order.push(added)
+      } else if (step.partId.length > 0) {
+        const kept: MediaAssetOrderItem = { partId: step.partId }
+        order.push(kept)
+      }
+    }
+    await this.updateMedia(id, caption, date, order.length > 0 ? order : null)
   }
 
   /** 登录后不阻塞进首页：后台补齐时光列表、年份、未读与纪念/信封 */

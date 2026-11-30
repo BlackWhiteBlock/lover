@@ -1,0 +1,155 @@
+import Foundation
+import Observation
+
+@MainActor
+@Observable
+final class NoticeCenter {
+    struct Item: Equatable, Identifiable {
+        var id = UUID()
+        var text: String
+        var isError: Bool
+    }
+
+    private(set) var current: Item?
+    private var dismissTask: Task<Void, Never>?
+
+    func info(_ text: String) { show(text, isError: false) }
+    func error(_ text: String) { show(text, isError: true) }
+
+    func clear() {
+        dismissTask?.cancel()
+        current = nil
+    }
+
+    private func show(_ text: String, isError: Bool) {
+        dismissTask?.cancel()
+        current = Item(text: text, isError: isError)
+        dismissTask = Task {
+            try? await Task.sleep(for: .seconds(3.6))
+            guard !Task.isCancelled else { return }
+            current = nil
+        }
+    }
+}
+
+/// 对齐 `AppRepository` 里登录、恢复会话、建档、首页必需数据。
+@MainActor
+@Observable
+final class AppRepository {
+    let session = SessionStore()
+    let notices = NoticeCenter()
+    private let api: APIClient
+    private var restoring = false
+    private var bootstrapped = false
+
+    init() {
+        api = APIClient(sessionStore: session)
+    }
+
+    func bootstrap() async {
+        session.loadFromDisk()
+        await restoreSession()
+        bootstrapped = true
+    }
+
+    func sendSms(phone: String) async throws -> SendSmsResponse {
+        try await api.sendSms(phone: phone)
+    }
+
+    func login(phone: String, code: String) async throws {
+        let auth: AuthResponse
+        do {
+            auth = try await api.login(phone: phone, code: code)
+        } catch {
+            throw error
+        }
+        session.saveTokens(access: auth.accessToken, refresh: auth.refreshToken)
+        do {
+            let me = try await api.me()
+            session.applyMe(me, clearContent: true)
+            if session.profileCompleted {
+                try await refreshHomeEssentials(fetchMe: false)
+            } else {
+                session.markReady()
+            }
+        } catch {
+            session.clearSession()
+            throw error
+        }
+    }
+
+    func restoreSession() async {
+        guard session.accessToken != nil else { return }
+        restoring = true
+        session.sessionReady = false
+        defer { restoring = false }
+        do {
+            let me = try await api.me()
+            session.applyMe(me, clearContent: false)
+            if session.profileCompleted {
+                try await refreshHomeEssentials(fetchMe: false)
+            } else {
+                session.markReady()
+            }
+        } catch {
+            session.markReady()
+            if let backend = error as? BackendError, backend.isUnauthorized || session.accessToken == nil {
+                notices.clear()
+            } else {
+                notices.error((error as? BackendError)?.message ?? "刷新失败，已显示缓存")
+            }
+        }
+    }
+
+    func completeOnboarding(nickname: String, gender: String, birthday: String, spaceName: String) async throws {
+        session.sessionReady = false
+        do {
+            let result = try await api.onboarding(
+                nickname: nickname.trimmingCharacters(in: .whitespacesAndNewlines),
+                gender: gender,
+                birthday: birthday,
+                spaceName: spaceName.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+            session.applyOnboarding(result)
+            try await refreshHomeEssentials(fetchMe: true)
+        } catch {
+            if !session.sessionReady {
+                session.markReady()
+            }
+            throw error
+        }
+    }
+
+    func refreshSessionQuietly() async {
+        guard bootstrapped, session.accessToken != nil, session.sessionLoaded, !restoring else { return }
+        do {
+            try await refreshHomeEssentials(fetchMe: true)
+        } catch {
+            if let backend = error as? BackendError, backend.isUnauthorized || session.accessToken == nil {
+                notices.clear()
+            }
+        }
+    }
+
+    func markRevealShown(_ linkId: String) {
+        session.markRevealShown(linkId)
+    }
+
+    /// 空间首页必需数据。时光 / 纪念 / 信封的预热留到对应切片。
+    func refreshHomeEssentials(fetchMe: Bool) async throws {
+        let me: MeResponse?
+        if fetchMe {
+            me = try? await api.me()
+        } else {
+            me = nil
+        }
+        let bootstrap = try? await api.bootstrap()
+        let couple = try? await api.coupleSpace()
+        let pending = try? await api.pendingBinds()
+        if me == nil && bootstrap == nil && couple == nil && pending == nil {
+            throw BackendError(code: "NETWORK_ERROR", message: "刷新失败，请检查网络后重试")
+        }
+        _ = pending
+        session.applyHome(me: me, bootstrap: bootstrap, couple: couple)
+    }
+}

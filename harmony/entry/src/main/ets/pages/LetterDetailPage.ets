@@ -89,6 +89,17 @@ struct LetterDetailPage {
     })
   }
 
+  private lockDetail(): string {
+    if (this.letter.unlockOnPartnerBind) {
+      return '这封时间胶囊将在绑定另一半以后自动开启。'
+    }
+    const at = this.letter.unlockAt ?? ''
+    if (at.length >= 10) {
+      return `这封时间胶囊将在 ${at.substring(0, 10)} 解锁。`
+    }
+    return '这封时间胶囊尚未解锁。'
+  }
+
   private statusLabel(): string {
     if (!this.letter) {
       return ''
@@ -193,28 +204,16 @@ struct LetterDetailPage {
                   .alignSelf(ItemAlign.Start)
 
                 if (!this.letter.isUnlocked) {
-                  Column({ space: 8 }) {
-                    Text('这封信还未解锁')
-                      .fontSize(FontSizes.bodyLarge)
-                      .fontFamily(Fonts.LATO)
-                      .fontColor(this.mood.stone)
-                    if (this.letter.unlockAt) {
-                      Text(`解锁日期：${this.letter.unlockAt.substring(0, 10)}`)
-                        .fontSize(FontSizes.bodyMedium)
-                        .fontColor(this.mood.accent)
-                    }
-                    if (this.letter.unlockOnPartnerBind) {
-                      Text('绑定另一半后自动解锁')
-                        .fontSize(FontSizes.bodyMedium)
-                        .fontColor(this.mood.accent)
-                    }
-                  }
-                  .width('100%')
-                  .padding(32)
-                  .backgroundColor(this.mood.softSurface)
-                  .borderRadius(Radii.medium)
-                  .alignItems(HorizontalAlign.Center)
-                  .margin({ top: 24 })
+                  Text(this.lockDetail())
+                    .fontSize(FontSizes.bodyLarge)
+                    .fontFamily(Fonts.LATO)
+                    .fontColor(this.mood.stone)
+                    .textAlign(TextAlign.Center)
+                    .width('100%')
+                    .padding(32)
+                    .backgroundColor(this.mood.softSurface)
+                    .borderRadius(Radii.medium)
+                    .margin({ top: 24 })
                 }
 
                 if (this.letter.isUnlocked && this.letter.content) {
@@ -258,7 +257,7 @@ struct LetterDetailPage {
   }
 
   async confirmDelete(): Promise<void> {
-    const ok = await AppDialog.confirm('确认删除', '确定要删除这封信吗？删除后无法恢复。')
+    const ok = await AppDialog.confirm('确认删除', '删除后无法恢复，确定要删除这封信吗？', '删除', '取消')
     if (!ok) {
       return
     }

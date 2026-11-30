@@ -446,6 +446,7 @@ data class OutingPlace(
     val blurb: String = "",
     val area: String = "",
     val address: String = "",
+    val category: String = "",
     val imageUrl: String? = null,
 )
 

@@ -693,6 +693,7 @@ export class OutingPlace {
   blurb: string = ''
   area: string = ''
   address: string = ''
+  category: string = ''
   imageUrl: string = ''
 
   static fromJson(json: JsonMap): OutingPlace {
@@ -704,6 +705,7 @@ export class OutingPlace {
     place.blurb = (obj.blurb as string) ?? ''
     place.area = (obj.area as string) ?? ''
     place.address = (obj.address as string) ?? ''
+    place.category = (obj.category as string) ?? ''
     place.imageUrl = (obj.imageUrl as string) ?? ''
     return place
   }
@@ -1140,4 +1142,10 @@ export class MediaFileInput {
   thumbFileName: string = ''
   /** Stable key for ForEach. */
   draftId: string = ''
+}
+
+/** 编辑时光时的一项：已有 partId，或待上传的本地文件。 */
+export class MediaEditStep {
+  partId: string = ''
+  file: MediaFileInput | null = null
 }

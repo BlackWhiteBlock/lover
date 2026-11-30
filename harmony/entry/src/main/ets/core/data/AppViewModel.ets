@@ -10,7 +10,7 @@ import { isUnauthorized } from '../network/NetworkErrors'
 import { MediaPicker, PickedMediaFile } from '../media/MediaPicker'
 import {
   AppState, AnniversaryType, Letter, LetterType, MediaItem, MediaFileInput,
-  UserLookupResponse, MediaAssetOrderItem, MediaUnreadPage,
+  UserLookupResponse, MediaAssetOrderItem, MediaEditStep, MediaUnreadPage,
 } from '../model/Models'
 import { common } from '@kit.AbilityKit'
 import { DateUtils } from '../util/DateUtils'
@@ -71,9 +71,14 @@ export class AppViewModel {
   pendingInviteCode: string | null = null
   /** Unread sheet / cross-list open: detail page may not be in current media cache. */
   pendingOpenMedia: MediaItem | null = null
-  /** Auto-clear top notices (已保存 / 已删除 / errors) after 2s. */
+  /** Auto-clear top notices (已保存 / 已删除 / errors). Matches Android LoverNotice 3.6s. */
   private noticeClearTimer: number = -1
-  private static readonly NOTICE_DISMISS_MS: number = 2000
+  private static readonly NOTICE_DISMISS_MS: number = 3600
+  /** null = 还没见过本次登录的绑定状态；false→true 才播揭幕。 */
+  private previousLinked: boolean | null = null
+  private bindPollTimer: number = -1
+  private bindPollInFlight: boolean = false
+  private static readonly BIND_POLL_MS: number = 4000
 
   private constructor(
     repository: AppRepository,
@@ -85,7 +90,7 @@ export class AppViewModel {
     this.httpClient = httpClient
   }
 
-  /** Show banner then auto-dismiss after 2 seconds. */
+  /** Show banner then auto-dismiss after 3.6 seconds. */
   private armNoticeAutoDismiss(): void {
     if (this.noticeClearTimer >= 0) {
       clearTimeout(this.noticeClearTimer)
@@ -150,7 +155,89 @@ export class AppViewModel {
   }
 
   bumpUi(): void {
+    this.noteCoupleTransition()
+    this.syncBindPoll()
     this.uiEpoch = this.uiEpoch + 1
+  }
+
+  /**
+   * 对齐安卓 MainViewModel：冷启动已经是情侣则静默记下 linkId；
+   * 本次会话里从未绑定变为已绑定才发出 coupleRevealEvent。
+   */
+  private noteCoupleTransition(): void {
+    const state = this.data
+    if (!state.accessToken) {
+      this.previousLinked = null
+      this.coupleRevealEvent = null
+      this.selectedTab = MainTab.HOME
+      return
+    }
+    const linkId = this.currentLinkId()
+    const prev = this.previousLinked
+    this.previousLinked = state.linked
+    const shown = state.coupleThemeRevealShownLinkId ?? ''
+    if (prev === null && state.linked && linkId.length > 0 && shown !== linkId) {
+      this.repository.markCoupleThemeRevealShown(linkId)
+    } else if (prev === false && state.linked && linkId.length > 0 && shown !== linkId) {
+      this.coupleRevealEvent = linkId
+    }
+  }
+
+  private currentLinkId(): string {
+    const direct = this.data.coupleLinkId ?? ''
+    if (direct.length > 0) {
+      return direct
+    }
+    return this.data.couple?.coupleLinkId ?? ''
+  }
+
+  private outgoingBindId(): string {
+    const direct = this.data.pendingOutgoingBind?.id ?? ''
+    if (direct.length > 0) {
+      return direct
+    }
+    return this.data.couple?.pendingOutgoingBind?.id ?? ''
+  }
+
+  /** 发起人有未完成出站请求时，每 4 秒刷新，对方同意后立刻进入揭幕。 */
+  private syncBindPoll(): void {
+    const token = this.data.accessToken ?? ''
+    const shouldPoll = token.length > 0 &&
+      this.outgoingBindId().length > 0 &&
+      !this.data.linked
+    if (shouldPoll && this.bindPollTimer < 0) {
+      this.bindPollTimer = setInterval(() => {
+        this.pollOutgoingBind()
+      }, AppViewModel.BIND_POLL_MS)
+    } else if (!shouldPoll && this.bindPollTimer >= 0) {
+      clearInterval(this.bindPollTimer)
+      this.bindPollTimer = -1
+    }
+  }
+
+  private async pollOutgoingBind(): Promise<void> {
+    if (this.bindPollInFlight || !this.data.accessToken) {
+      return
+    }
+    this.bindPollInFlight = true
+    try {
+      await this.repository.refreshAll()
+      await this.refreshMediaUnreadBadge()
+      await this.refreshLetterUnreadBadge()
+    } catch (_e) {
+      // 轮询失败留到下一次；前台刷新仍会兜底
+    } finally {
+      this.bindPollInFlight = false
+      this.bumpUi()
+    }
+  }
+
+  finishCoupleReveal(linkId: string): void {
+    this.coupleRevealEvent = null
+    if (linkId.length > 0) {
+      this.repository.markCoupleThemeRevealShown(linkId)
+    }
+    this.bumpUi()
   }
 
   offerInviteCode(code: string | null): void {
@@ -167,6 +254,8 @@ export class AppViewModel {
       this.bumpUi()
       return
     }
+    // 先记下本地会话的绑定状态，刷新后若 false→true 才会揭幕（冷启动已绑定则静默）
+    this.noteCoupleTransition()
     try {
       await this.repository.restoreSession()
       await this.refreshMediaUnreadBadge()
@@ -322,9 +411,27 @@ export class AppViewModel {
     this.bumpUi()
   }
 
-  async completeOnboarding(nickname: string, gender: string, birthday: string, spaceName: string): Promise<void> {
+  async completeOnboarding(
+    nickname: string,
+    gender: string,
+    birthday: string,
+    spaceName: string,
+    avatarFile: MediaFileInput | null = null,
+    localPreviewUrl: string = '',
+  ): Promise<void> {
     await this.repository.completeOnboarding(nickname, gender, birthday, spaceName)
     this.bumpUi()
+    // 空间已建好后再传头像；失败不回滚资料，提示稍后在「我」里重试（对齐安卓）
+    if (avatarFile) {
+      try {
+        await this.repository.updateAvatar(avatarFile, localPreviewUrl)
+        this.bumpUi()
+      } catch (_e) {
+        this.errorMessage = '头像上传失败，可稍后在资料里重试'
+        this.armNoticeAutoDismiss()
+        this.bumpUi()
+      }
+    }
   }
 
   // ─── Binding ────────────────────────────────────────
@@ -471,6 +578,29 @@ export class AppViewModel {
   async updateMedia(id: string, caption: string, date: string | null,
     assetOrder: MediaAssetOrderItem[] | null = null): Promise<void> {
     await this.launchAction('已保存', () => this.repository.updateMedia(id, caption, date, assetOrder))
+  }
+
+  async updateMediaOrdered(
+    id: string, caption: string, date: string | null, steps: MediaEditStep[],
+  ): Promise<void> {
+    await this.launchAction('已保存', () => this.repository.updateMediaOrdered(id, caption, date, steps))
+  }
+
+  /** 选图，不写入创作页队列。编辑时光「继续添加」用。 */
+  async pickMediaFiles(maxItems: number): Promise<MediaFileInput[]> {
+    if (!this.mediaPicker || maxItems <= 0) {
+      return []
+    }
+    try {
+      const picked = await this.mediaPicker.pickMedia(maxItems, true)
+      return MediaPicker.toMediaInputs(picked)
+    } catch (error) {
+      const err = error instanceof Error ? error : new Error(String(error))
+      this.errorMessage = err.message ?? '选择媒体失败'
+      this.armNoticeAutoDismiss()
+      this.bumpUi()
+      return []
+    }
   }
 
   async deleteMedia(id: string): Promise<void> {
@@ -664,7 +794,7 @@ export class AppViewModel {
   }
 
   markCoupleThemeRevealShown(linkId: string): void {
-    this.repository.markCoupleThemeRevealShown(linkId)
+    this.finishCoupleReveal(linkId)
   }
 
   clearMessages(): void {

@@ -34,11 +34,13 @@ const previewUrl = ref('');
 const picked = ref<File | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 const cities = ref<OutingCity[]>([]);
+const categories = ref<string[]>([]);
 const form = reactive<OutingPlace>({
   active: true,
   address: '',
   area: '',
   blurb: '',
+  category: '经典必游',
   city: '南京',
   name: '',
   sortOrder: 1,
@@ -51,11 +53,15 @@ const areaOptions = computed(() => {
   const found = cities.value.find((item) => item.city === form.city);
   return (found?.areas ?? []).map((area) => ({ label: area, value: area }));
 });
+const categoryOptions = computed(() =>
+  categories.value.map((item) => ({ label: item, value: item })),
+);
 
 const columns = [
   { key: 'image', title: '当前背景', width: 112 },
   { dataIndex: 'city', title: '城市' },
   { dataIndex: 'name', title: '地点' },
+  { dataIndex: 'category', title: '类型' },
   { dataIndex: 'area', title: '区域' },
   { dataIndex: 'address', title: '地址' },
   { dataIndex: 'blurb', title: '一句话' },
@@ -68,6 +74,7 @@ async function load() {
   const [placePage, cityPage] = await Promise.all([listPlaces(), listOutingCities()]);
   items.value = placePage.items;
   cities.value = cityPage.cities;
+  categories.value = cityPage.categories;
 }
 
 function onCityChange(city: string) {
@@ -89,6 +96,7 @@ function blank() {
   form.name = '';
   form.area = '';
   form.address = '';
+  form.category = categories.value[0] || '经典必游';
   form.blurb = '';
   form.sortOrder = items.value.length + 1;
   form.active = true;
@@ -103,6 +111,7 @@ function edit(row: OutingPlace | Record<string, any>) {
   form.name = place.name;
   form.area = place.area;
   form.address = place.address || '';
+  form.category = place.category || categories.value[0] || '经典必游';
   form.blurb = place.blurb;
   form.sortOrder = place.sortOrder;
   form.active = place.active;
@@ -135,6 +144,7 @@ async function save() {
     active: form.active,
     address: form.address?.trim() || '',
     area: form.area,
+    category: form.category,
     blurb: form.blurb,
     city: form.city,
     name: form.name,
@@ -200,6 +210,9 @@ onMounted(load);
           />
         </FormItem>
         <FormItem label="地点"><Input v-model:value="form.name" /></FormItem>
+        <FormItem label="类型">
+          <Select v-model:value="form.category" :options="categoryOptions" style="width: 100%" />
+        </FormItem>
         <FormItem label="区域">
           <Select
             v-model:value="form.area"

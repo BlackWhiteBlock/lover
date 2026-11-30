@@ -345,6 +345,12 @@ struct OutingPage {
             .fontSize(FontSizes.headlineMedium)
             .fontColor(Color.White)
         } else {
+          if (place.category.length > 0) {
+            Text(place.category)
+              .fontSize(FontSizes.labelSmall)
+              .fontColor('rgba(255,255,255,0.78)')
+              .margin({ bottom: 8 })
+          }
           Text(place.name)
             .fontSize(FontSizes.headlineMedium)
             .fontColor(Color.White)

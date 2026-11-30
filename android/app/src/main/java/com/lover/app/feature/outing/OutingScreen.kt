@@ -414,6 +414,14 @@ private fun PlaceCard(place: OutingPlace?, idle: String) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.padding(28.dp),
                 ) {
+                    if (place.category.isNotBlank()) {
+                        Text(
+                            place.category,
+                            color = Color.White.copy(alpha = 0.78f),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
                     Text(place.name, style = MaterialTheme.typography.headlineMedium, color = Color.White, textAlign = TextAlign.Center)
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(place.blurb, color = Color.White.copy(alpha = 0.92f), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)

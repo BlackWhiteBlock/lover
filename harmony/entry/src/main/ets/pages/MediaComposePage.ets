@@ -11,6 +11,7 @@ import { SoftTextField, SoftPrimaryButton, LoverDateField } from '../core/design
 import { MediaFileInput } from '../core/model/Models'
 import { DateUtils } from '../core/util/DateUtils'
 import { MediaTakenDateReader } from '../core/media/MediaTakenDateReader'
+import { relocateItem } from '../core/util/ListReorder'
 
 const MAX_MEDIA_PICK: number = 20
 
@@ -68,6 +69,9 @@ struct MediaComposePage {
   private subtitle(): string {
     if (this.drafts.length === 0) {
       return '添加照片或视频'
+    }
+    if (this.drafts.length > 1) {
+      return `已选 ${this.drafts.length} 项 · 长按排序`
     }
     return `已选 ${this.drafts.length} 项`
   }
@@ -177,6 +181,13 @@ struct MediaComposePage {
                         .backgroundColor('rgba(0,0,0,0.35)')
                         .position({ x: '38%', y: '38%' })
                     }
+                    Text(`${this.draftIndex(item.draftId)}`)
+                      .fontSize(11)
+                      .fontColor(Colors.white)
+                      .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+                      .borderRadius(6)
+                      .backgroundColor(this.mood.soft)
+                      .position({ x: 6, y: '78%' })
                     Text('×')
                       .fontSize(14)
                       .fontColor(Colors.white)
@@ -198,8 +209,28 @@ struct MediaComposePage {
             .columnsGap(8)
             .rowsGap(8)
             .width('100%')
+            .editMode(this.drafts.length > 1)
+            .supportAnimation(true)
+            .onItemDragStart((_event: ItemDragInfo, itemIndex: number) => {
+              return this.composeDragPreview(itemIndex)
+            })
+            .onItemDrop((_event: ItemDragInfo, itemIndex: number, insertIndex: number, isSuccess: boolean) => {
+              this.onComposeDrop(itemIndex, insertIndex, isSuccess)
+            })
 
-            Text('点击右上角 × 可移除')
+            if (this.drafts.length > 1) {
+              Text('长按拖动可调整顺序')
+                .fontSize(FontSizes.bodySmall)
+                .fontFamily(Fonts.LATO)
+                .fontColor(this.mood.stone)
+                .width('100%')
+            } else {
+              Text('点击右上角 × 可移除')
+                .fontSize(FontSizes.bodySmall)
+                .fontFamily(Fonts.LATO)
+                .fontColor(this.mood.stone)
+                .width('100%')
+            }
               .fontSize(FontSizes.bodySmall)
               .fontFamily(Fonts.LATO)
               .fontColor(this.mood.stone)
@@ -269,6 +300,40 @@ struct MediaComposePage {
     .width('100%')
     .height('100%')
     .backgroundColor(this.mood.background)
+  }
+
+  @Builder
+  composeDragPreview(index: number) {
+    Stack() {
+      if (index >= 0 && index < this.drafts.length && this.draftPreview(this.drafts[index]).length > 0) {
+        Image(this.previewSrc(this.draftPreview(this.drafts[index])))
+          .width(96)
+          .height(96)
+          .objectFit(ImageFit.Cover)
+      }
+    }
+    .width(96)
+    .height(96)
+    .borderRadius(16)
+    .clip(true)
+    .backgroundColor(this.mood.blush)
+  }
+
+  private draftIndex(draftId: string): number {
+    for (let i = 0; i < this.drafts.length; i++) {
+      if (this.drafts[i].draftId === draftId) {
+        return i + 1
+      }
+    }
+    return 1
+  }
+
+  private onComposeDrop(from: number, insertIndex: number, isSuccess: boolean): void {
+    if (!isSuccess || insertIndex < 0 || from === insertIndex) {
+      return
+    }
+    this.vm.pendingComposeFiles = relocateItem(this.vm.pendingComposeFiles, from, insertIndex)
+    this.syncDrafts()
   }
 
   private close(): void {

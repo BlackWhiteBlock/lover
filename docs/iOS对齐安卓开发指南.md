@@ -34,7 +34,25 @@
 | 本地会话 | Keychain + UserDefaults / AppStorage（token 放 Keychain） |
 | 导航 | 根状态机（Splash / Auth / Onboarding / Main）+ TabView |
 | 图片 | 与安卓一样处理「签名 URL」；注意缓存键不要只认完整带 token 的 URL |
-| 工程位置 | 建议 monorepo 下新建 `ios/`（与 `android/`、`harmony/`、`backend/` 并列） |
+| 工程位置 | monorepo 下 `ios/`（与 `android/`、`harmony/`、`backend/` 并列） |
+| 最低系统 | iOS 17（与 `.cursor/rules/ios-align-android.mdc` 一致） |
+| 状态 | `@Observable` |
+
+### 0.4 根界面与主题（以安卓 `MainActivity` 为准）
+
+根界面**不是** Splash / Auth / Onboarding / Main 四个互斥页面。
+
+- **Splash 是遮罩**：动画结束前盖在最上层；下面同时按会话决定去哪。
+- 会话未从磁盘读完，或已有 token 但 `restore` 尚未完成（`sessionReady == false`）时，下面是居中加载。
+- 无 token → 短信登录；有 token 且未建档 → Onboarding；已建档 → 五 Tab。
+- **未登录用 Couple 玫瑰主题**。已登录、且不在绑定转场中、且 `linked == false` 才用 Soleil。
+- 冷启动时已经绑定：静默记下「转场已播过」，不要再播。只有本次会话里从「未绑定 → 已绑定」才播玫瑰转场。
+- 回到前台调用 `refreshSessionQuietly()`。
+- 五 Tab 不变：空间 / 时光 / 纪念 / 信封 / 我|我们。**出行不是第六个 Tab**，它是空间页上的浮球和横幅，时光页另有「待写回忆」入口。
+
+### 0.5 编译环境
+
+本仓库可以在 Windows 上编写 Swift 与 `xcodeproj`。**编译和模拟器验收必须在 Mac 的 Xcode 上做**。iOS 模拟器访问本机后端用 `http://127.0.0.1:4000/`（安卓模拟器是 `10.0.2.2`，这是平台差异）。
 
 ---
 
@@ -98,35 +116,17 @@ Plan 满意后再进入阶段 B。若 Plan 有争议，继续在 Plan 模式里�
 
 ---
 
-## 3. 阶段 B — 写 Cursor 规则（防止 Agent 跑偏）
+## 3. 阶段 B — Cursor 规则（已落地，勿重复创建）
 
-### 3.1 你怎么开
+规则文件已存在，新开 Agent 会按 `ios/**` 命中：
 
-切到 **Agent** 模式，粘贴：
+- [`.cursor/rules/ios-align-android.mdc`](../.cursor/rules/ios-align-android.mdc)：安卓为唯一 UI/交互标准、先定位安卓再写 iOS、共用 backend、禁止自创主流程、一次一个切片。
+- [`.cursor/rules/fullstack-dual-app.mdc`](../.cursor/rules/fullstack-dual-app.mdc) 已覆盖 Android / Harmony / iOS 三端。不要再按旧说明把它当成「只有两端」。
 
-```text
-请根据 docs/iOS对齐安卓开发指南.md，给你自己加上rules
+### 3.1 规则验收
 
-规则要求：
-1. iOS UI/交互以 android/ 为唯一参考；
-2. 实现 iOS 功能时先定位安卓参考文件，再镜像行为；
-3. 与安卓/鸿蒙共用同一 backend API；
-4. 禁止 iOS 自创主流程；平台限制必须写 divergence；
-5. 本阶段只改 ios/（除非明确要改 API 合同）；
-6. 不使用 Multitask；一次任务只做一个垂直切片。
-
-写完后用几句话总结规则要点。
-```
-
-### 3.2 建议同时更新全栈规则（可选但推荐）
-
-现有 `.cursor/rules/fullstack-dual-app.mdc` 只写了 Android + Harmony。  
-在合适时机让 Agent **扩展为三端**：Android 为参考，Harmony + iOS 对齐。  
-这可在切片 0 之前或之后做一次，单独开一个小 Agent 任务即可。
-
-### 3.3 规则验收
-
-- [ ] `ios-align-android` 规则已存在  
+- [x] `ios-align-android` 规则已存在
+- [x] 全栈规则已包含 iOS
 - [ ] 新开 Agent 时，模型会主动找安卓参考路径  
 
 ---
@@ -137,9 +137,9 @@ Plan 满意后再进入阶段 B。若 Plan 有争议，继续在 Plan 模式里�
 
 | 切片 | 名称 | 安卓主要参考 | 验收（用户可见） |
 |------|------|--------------|------------------|
-| **0** | 工程骨架 + 主题 | `core/design/*`、`MainActivity.kt` | 能编译运行；颜色/字体气质接近安卓 |
-| **1** | 网络层 + Token 静默刷新 | `core/network/*`、`TokenStore.kt`、`AppRepository.call` | access 过期后自动 refresh 重试；失败才回登录 |
-| **2** | Splash + 会话恢复 | `feature/splash/*`、`MainActivity` 根路由 | 有 token 进主页/引导，无 token 进登录 |
+| **0** | 工程骨架 + 主题 | `core/design/*`、`MainActivity.kt` | 能在 Mac 上编译运行；Couple / Soleil 色板与「lover.」字标接近安卓 |
+| **1** | 网络层 + Token 静默刷新 | `core/network/*`、`TokenStore.kt`、`AppRepository` 的登录/恢复 | access 过期后单飞 refresh 并重试；失败才回登录 |
+| **2** | Splash 遮罩 + 会话恢复 | `feature/splash/*`、`MainActivity` 根路由 | Splash 盖在上面；有 token 且已建档进主壳，未建档进引导，无 token 进登录 |
 | **3** | 短信登录 | `feature/auth/*` | 发码、登录、错误提示对齐 |
 | **4** | 本机号一键登录（可后置） | `core/auth/PnvsLoginHelper.kt`、`docs/阿里云本机号一键登录.md` | iOS 号码认证能登录（依赖阿里云 iOS 配置） |
 | **5** | Onboarding 建档 | `feature/onboarding/*` | 昵称/性别/生日/空间名提交后进主页 |
@@ -150,10 +150,12 @@ Plan 满意后再进入阶段 B。若 Plan 有争议，继续在 Plan 模式里�
 | **10** | 纪念日 | `MainScreen` 纪念 Tab、`AnniversaryCompose` | 列表 + 新增/编辑对齐 |
 | **11** | 信封列表 + 详情拆信 | `LetterDetailScreen.kt`、信封未读 | 未拆红点、拆信动效、已寄/已阅对齐 |
 | **12** | 我们 / 绑定 / 解绑 | `MainScreen` Profile、`CoupleScreen.kt` | 卡片、绑定、解绑、退出对齐 |
-| **13** | 个人头像 / 空间编辑 | Profile 头像编辑、Space 编辑相关 | 点自己头像可改头像；绑定后合照逻辑对齐 |
-| **14** | 打磨与回归 | 全文 | 对照下方「全量回归清单」 |
+| **13** | 个人头像 / 空间编辑 | Profile 头像编辑、Space 编辑相关 | 点自己头像可改头像；绑定后合照逻辑对齐。建档页的可选头像也在此补齐 |
+| **15** | 出行 | `feature/outing/OutingScreen.kt`、`OutingViewModel.kt`；空间浮球在 `MainScreen.kt` | 空间浮球与待处理横幅；邀请 / 接受 / 拒绝 / 取消 / 完成；时光页待写回忆。不是第六个 Tab。放在打磨之前 |
+| **14** | 打磨与回归 | 全文 | 放在切片 15 之后；对照下方「全量回归清单」 |
 
-> 说明：切片 4（一键登录）可放到 3 之后立刻做，也可等主路径通了再做；**不要插队打乱 0→3→5→6**。
+> 说明：切片 4（一键登录）可放到 3 之后立刻做，也可等主路径通了再做；**不要插队打乱 0→3→5→6**。  
+> 出行（切片 15）依赖空间与时光，放在打磨之前。未做之前不要在空间页放一个点进去是空的浮球。
 
 ---
 
@@ -263,7 +265,8 @@ iOS 必须同样实现，并吸取鸿蒙教训：
 - 切片 8–9（时光上传/多图/签名 URL）  
 - 切片 11（信封拆信动效与已读）  
 - 切片 12（绑定/解绑状态机）  
-- 切片 4（一键登录，涉及阿里云 iOS SDK）  
+- 切片 4（一键登录，涉及阿里云 iOS SDK）
+- 切片 15（出行：定位城市、抽地点、邀请状态机）  
 
 短 Plan 提示词：
 
@@ -307,6 +310,7 @@ iOS 必须同样实现，并吸取鸿蒙教训：
 | 信封详情 | `feature/main/LetterDetailScreen.kt` |
 | 发布 | `feature/main/ComposerScreens.kt` |
 | 绑定 | `feature/couple/CoupleScreen.kt` |
+| 出行 | `feature/outing/OutingScreen.kt`、`feature/outing/OutingViewModel.kt`（入口在 `MainScreen` 空间浮球 / 时光待写回忆，不是 Tab） |
 
 ### 8.3 五 Tab 对齐（必须一致）
 
@@ -367,7 +371,8 @@ ios/
 - [ ] 时光：浏览、未读、年筛选、发布、详情  
 - [ ] 纪念：增删改  
 - [ ] 信封：未读红点、拆信、已寄/已阅  
-- [ ] 我们：绑定、解绑流程、个人头像、情侣合照（若有）  
+- [ ] 我们：绑定、解绑流程、个人头像、情侣合照（若有）
+- [ ] 出行：空间浮球、邀请中的横幅、接受/拒绝/完成、时光待写回忆  
 
 ### 体验
 
@@ -387,6 +392,9 @@ ios/
 | 更新资料用错 HTTP 方法 | 确认真实发出 PATCH/POST；可走后端 POST 别名 |
 | 改完 UI 状态不刷新 | 状态要用可观察对象；返回前台要同步 |
 | 只对齐「长得像」不对齐状态机 | 绑定中/已绑定/解绑申请等状态必须对齐 |
+| 把 Splash 做成与登录互斥的一页 | Splash 是遮罩；下面同时走会话门闩 |
+| 给出行单独做一个第六 Tab | 出行是空间上的浮层，不是 `MainTab` |
+| 在 Windows 上认为「编译通过」 | 只能在 Mac 的 Xcode 里编译和跑模拟器 |
 
 ---
 
@@ -401,14 +409,14 @@ ios/
 
 ---
 
-## 13. 你现在立刻做的第一步
+## 13. 接着做哪一刀
 
-1. Cursor 切换到 **Plan**。  
-2. 粘贴 **§2.1** 的 Plan 提示词。  
-3. 审完 Plan → 按 **§3** 写规则。  
-4. 新开 **Agent**，粘贴 **§5.3** 做切片 0。  
+规则已经写好。若 `ios/` 已存在，不要重建工程，从对齐日志 `docs/ios-alignment-log.md` 的下一切片继续。
 
-完成切片 0 后，再开新 Agent，用 **§5.2 模板** 做切片 1。
+若还没有 `ios/`：
+
+1. 用 **§5.3** 做切片 0（在 Mac 上用 Xcode 编译验收）。
+2. 之后每个切片新开 Agent，用 **§5.2** 模板，并附上安卓参考路径。
 
 ---
 

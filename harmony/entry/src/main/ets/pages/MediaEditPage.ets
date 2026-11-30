@@ -8,14 +8,16 @@ import { CoupleMood, SoleilMood, Colors, FontSizes } from '../core/design/Theme'
 import type { MoodPalette } from '../core/design/Theme'
 import { Fonts } from '../core/design/Fonts'
 import { SoftTextField, SoftPrimaryButton, LoverDateField } from '../core/design/SoftInputs'
-import { MediaItem, MediaAssetPart, MediaType } from '../core/model/Models'
+import { MediaItem, MediaAssetPart, MediaType, MediaFileInput, MediaEditStep } from '../core/model/Models'
 import { DateUtils } from '../core/util/DateUtils'
+import { relocateItem } from '../core/util/ListReorder'
 
 class EditCell {
   id: string = ''
   url: string = ''
   isVideo: boolean = false
   partId: string = ''
+  file: MediaFileInput | null = null
 }
 
 @Entry
@@ -30,10 +32,12 @@ struct MediaEditPage {
   @State errorMsg: string = ''
   @State isOwner: boolean = false
   @State ready: boolean = false
+  @State picking: boolean = false
   private vm: AppViewModel = AppViewModel.getInstance()
   private mediaId: string = ''
   private originalCaption: string = ''
   private originalDate: string = ''
+  private originalOrder: string = ''
 
   aboutToAppear(): void {
     this.mood = this.vm.data.linked ? CoupleMood : SoleilMood
@@ -61,6 +65,7 @@ struct MediaEditPage {
     const uid = this.vm.data.user?.id ?? ''
     this.isOwner = uid.length > 0 && !!item.uploaderId && item.uploaderId === uid
     this.cells = this.buildCells(item)
+    this.originalOrder = this.orderKey()
     this.ready = true
   }
 
@@ -83,6 +88,19 @@ struct MediaEditPage {
     return MediaItem.partUrl(part)
   }
 
+  private orderKey(): string {
+    const parts: string[] = []
+    for (let i = 0; i < this.cells.length; i++) {
+      const cell = this.cells[i]
+      parts.push(cell.partId.length > 0 ? `p:${cell.partId}` : `n:${cell.id}`)
+    }
+    return parts.join('|')
+  }
+
+  private mediaDirty(): boolean {
+    return this.orderKey() !== this.originalOrder
+  }
+
   private dirty(): boolean {
     if (this.caption.trim() !== this.originalCaption.trim()) {
       return true
@@ -90,11 +108,25 @@ struct MediaEditPage {
     if (this.isOwner && this.date !== this.originalDate) {
       return true
     }
+    if (this.isOwner && this.mediaDirty()) {
+      return true
+    }
     return false
   }
 
+  private remaining(): number {
+    return Math.max(0, 20 - this.cells.length)
+  }
+
   private removeCell(cellId: string): void {
-    if (!this.isOwner || this.cells.length <= 1) {
+    let target: EditCell | null = null
+    for (let i = 0; i < this.cells.length; i++) {
+      if (this.cells[i].id === cellId) {
+        target = this.cells[i]
+        break
+      }
+    }
+    if (target === null || !this.canRemove(target)) {
       return
     }
     const next: EditCell[] = []
@@ -119,7 +151,7 @@ struct MediaEditPage {
             .fontSize(FontSizes.titleLarge)
             .fontFamily(Fonts.GARAMOND)
             .fontColor(this.mood.accent)
-          Text(this.isOwner ? '可修改描述与媒体' : '仅可修改文字描述')
+          Text(this.isOwner ? '可修改描述与媒体 · 长按拖动排序' : '仅可修改文字描述')
             .fontSize(FontSizes.labelSmall)
             .fontFamily(Fonts.LATO)
             .fontColor(this.mood.stone)
@@ -181,7 +213,7 @@ struct MediaEditPage {
                             .backgroundColor('rgba(0,0,0,0.35)')
                             .position({ x: '38%', y: '38%' })
                         }
-                        if (this.isOwner && this.cells.length > 1) {
+                        if (this.canRemove(cell)) {
                           Text('×')
                             .fontSize(14)
                             .fontColor(Colors.white)
@@ -193,6 +225,13 @@ struct MediaEditPage {
                             .margin({ top: 6, right: 6 })
                             .onClick(() => this.removeCell(cell.id))
                         }
+                        Text(`${this.cellIndex(cell.id)}`)
+                          .fontSize(11)
+                          .fontColor(Colors.white)
+                          .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+                          .borderRadius(6)
+                          .backgroundColor(this.mood.soft)
+                          .position({ x: 6, y: '78%' })
                       }
                       .width('100%')
                       .aspectRatio(1)
@@ -204,13 +243,29 @@ struct MediaEditPage {
                 .columnsGap(8)
                 .rowsGap(8)
                 .width('100%')
+                .editMode(this.isOwner && this.cells.length > 1)
+                .supportAnimation(true)
+                .onItemDragStart((_event: ItemDragInfo, itemIndex: number) => {
+                  return this.editDragPreview(itemIndex)
+                })
+                .onItemDrop((_event: ItemDragInfo, itemIndex: number, insertIndex: number, isSuccess: boolean) => {
+                  this.onEditDrop(itemIndex, insertIndex, isSuccess)
+                })
 
                 if (this.isOwner && this.cells.length > 1) {
-                  Text('可移除多余媒体；完整排序/继续添加后续对齐')
+                  Text('长按拖动可调整顺序')
                     .fontSize(FontSizes.bodySmall)
                     .fontFamily(Fonts.LATO)
                     .fontColor(this.mood.stone)
                     .width('100%')
+                }
+                if (this.isOwner && this.remaining() > 0) {
+                  Text(this.picking ? '选择中…' : `继续添加（还可 ${this.remaining()} 项）`)
+                    .fontSize(FontSizes.bodyMedium)
+                    .fontFamily(Fonts.LATO)
+                    .fontColor(this.mood.soft)
+                    .padding({ top: 4, bottom: 4 })
+                    .onClick(() => this.pickMore())
                 }
               }
               .width('100%')
@@ -298,6 +353,101 @@ struct MediaEditPage {
     .backgroundColor(this.mood.background)
   }
 
+  private canRemove(cell: EditCell): boolean {
+    if (cell.file !== null) {
+      return true
+    }
+    return this.isOwner && this.cells.length > 1
+  }
+
+  private cellIndex(id: string): number {
+    for (let i = 0; i < this.cells.length; i++) {
+      if (this.cells[i].id === id) {
+        return i + 1
+      }
+    }
+    return 1
+  }
+
+  private editSteps(): MediaEditStep[] {
+    const steps: MediaEditStep[] = []
+    for (let i = 0; i < this.cells.length; i++) {
+      const cell = this.cells[i]
+      const step = new MediaEditStep()
+      if (cell.file) {
+        step.file = cell.file
+      } else {
+        step.partId = cell.partId
+      }
+      steps.push(step)
+    }
+    return steps
+  }
+
+  @Builder
+  editDragPreview(index: number) {
+    Stack() {
+      if (index >= 0 && index < this.cells.length && this.cells[index].url.length > 0) {
+        Image(this.cells[index].url)
+          .width(96)
+          .height(96)
+          .objectFit(ImageFit.Cover)
+      }
+    }
+    .width(96)
+    .height(96)
+    .borderRadius(16)
+    .clip(true)
+    .backgroundColor(this.mood.blush)
+  }
+
+  private onEditDrop(from: number, insertIndex: number, isSuccess: boolean): void {
+    if (!this.isOwner || !isSuccess || insertIndex < 0 || from === insertIndex) {
+      return
+    }
+    this.cells = relocateItem(this.cells, from, insertIndex)
+  }
+
+  async pickMore(): Promise<void> {
+    if (!this.isOwner || this.picking || this.remaining() <= 0) {
+      return
+    }
+    this.picking = true
+    this.errorMsg = ''
+    try {
+      const files = await this.vm.pickMediaFiles(this.remaining())
+      if (files.length === 0) {
+        return
+      }
+      const next: EditCell[] = []
+      for (let i = 0; i < this.cells.length; i++) {
+        next.push(this.cells[i])
+      }
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i]
+        const cell = new EditCell()
+        cell.id = file.draftId.length > 0 ? file.draftId : `new_${Date.now()}_${i}`
+        cell.file = file
+        cell.isVideo = file.isVideo
+        cell.url = this.localPreview(file)
+        next.push(cell)
+      }
+      this.cells = next
+    } catch (e) {
+      this.errorMsg = e instanceof Error ? e.message : '选择媒体失败'
+    } finally {
+      this.picking = false
+    }
+  }
+
+  private localPreview(file: MediaFileInput): string {
+    const path = file.previewPath.length > 0 ? file.previewPath : file.cachePath
+    if (path.startsWith('file://') || path.startsWith('http') || path.startsWith('data:')) {
+      return path
+    }
+    return path.length > 0 ? `file://${path}` : ''
+  }
+
   async save(): Promise<void> {
     if (!this.dirty() || this.saving || this.cells.length === 0) {
       return
@@ -306,8 +456,11 @@ struct MediaEditPage {
     this.errorMsg = ''
     try {
       const dateToSave = (this.isOwner && this.date !== this.originalDate) ? this.date : null
-      // Caption/date only for now; media order sync when grid reorder lands
-      await this.vm.updateMedia(this.mediaId, this.caption.trim(), dateToSave, null)
+      if (this.isOwner && this.mediaDirty()) {
+        await this.vm.updateMediaOrdered(this.mediaId, this.caption.trim(), dateToSave, this.editSteps())
+      } else {
+        await this.vm.updateMedia(this.mediaId, this.caption.trim(), dateToSave, null)
+      }
       AppNav.back()
     } catch (e) {
       this.errorMsg = e instanceof Error ? e.message : '保存失败'
@@ -320,7 +473,12 @@ struct MediaEditPage {
     if (this.deleting || this.mediaId.length === 0) {
       return
     }
-    const ok = await AppDialog.confirm('确认删除', '删除后无法恢复，确定要删除这段时光吗？')
+    const ok = await AppDialog.confirm(
+      '删除这段时光？',
+      '将删除整条时光及其中的全部照片/视频，确认删除吗？',
+      '删除',
+      '取消',
+    )
     if (!ok) {
       return
     }

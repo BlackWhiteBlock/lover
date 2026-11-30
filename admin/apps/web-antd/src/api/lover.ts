@@ -89,10 +89,16 @@ export interface OutingCity {
   city: string;
 }
 
+export interface OutingCityCatalog {
+  categories: string[];
+  cities: OutingCity[];
+}
+
 export interface OutingPlace {
   active: boolean;
   address?: string;
   area: string;
+  category?: string;
   blurb: string;
   city: string;
   id?: string;
@@ -154,7 +160,7 @@ export function listCoupleBinds(params: { limit: number; offset: number }) {
 }
 
 export function listOutingCities() {
-  return requestClient.get<{ cities: OutingCity[] }>('/admin/outing-cities');
+  return requestClient.get<OutingCityCatalog>('/admin/outing-cities');
 }
 
 export function listPlaces() {
