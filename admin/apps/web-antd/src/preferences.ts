@@ -20,10 +20,10 @@ export const overridesPreferences = defineOverridesPreferences({
   app: {
     defaultHomePath: '/dashboard',
     enableRefreshToken: false,
-    name: import.meta.env.VITE_APP_TITLE,
+    name: 'Lover Admin',
   },
   copyright: {
-    companyName: 'loveradmin',
+    companyName: 'Lover Admin',
     companySiteLink: '',
     date: '2026',
     enable: true,

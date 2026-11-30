@@ -1,4 +1,4 @@
-import { initPreferences } from '@vben/preferences';
+import { initPreferences, updatePreferences } from '@vben/preferences';
 import { unmountGlobalLoading } from '@vben/utils';
 
 import { overridesPreferences, preferencesExtension } from './preferences';
@@ -18,6 +18,11 @@ async function initApplication() {
     extension: preferencesExtension,
     namespace,
     overrides: overridesPreferences,
+  });
+  // 旧缓存里可能还存着 loveradmin 或 Vben Admin，产品名以这里为准。
+  updatePreferences({
+    app: { name: 'Lover Admin' },
+    copyright: { companyName: 'Lover Admin' },
   });
 
   // 启动应用并挂载
