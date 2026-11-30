@@ -28,6 +28,30 @@ test('app access tokens cannot call admin routes', async () => {
   }
 });
 
+test('admin login ignores the demo fields sent by the login page', async () => {
+  const config = loadConfig({ NODE_ENV: 'test', LOG_LEVEL: 'silent' });
+  const database = {
+    query: async () => ({ rowCount: 0, rows: [] }),
+  } as unknown as Database;
+  const app = await buildApp(config, database);
+  try {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/admin/auth/login',
+      payload: {
+        selectAccount: 'vben',
+        username: 'admin',
+        password: '123456',
+        captcha: true,
+      },
+    });
+    assert.equal(response.statusCode, 401);
+    assert.equal(response.json().error.message, '用户名或密码错误');
+  } finally {
+    await app.close();
+  }
+});
+
 test('admin login rejects an empty body', async () => {
   const config = loadConfig({ NODE_ENV: 'test', LOG_LEVEL: 'silent' });
   const database = {

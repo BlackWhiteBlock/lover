@@ -12,7 +12,7 @@ const SESSION_DAYS = 7;
 const loginSchema = z.object({
   username: z.string().trim().min(1).max(40),
   password: z.string().min(1).max(200),
-}).strict();
+});
 
 const pageSchema = z.object({
   q: z.string().trim().max(40).optional(),
