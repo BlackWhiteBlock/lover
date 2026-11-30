@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 
 import {
   Button,
@@ -8,6 +8,7 @@ import {
   Input,
   InputNumber,
   Modal,
+  Select,
   Space,
   Switch,
   Table,
@@ -17,9 +18,11 @@ import {
 import {
   createPlace,
   deletePlace,
+  listOutingCities,
   listPlaces,
   updatePlace,
   uploadPlaceImage,
+  type OutingCity,
   type OutingPlace,
 } from '#/api/lover';
 
@@ -30,8 +33,10 @@ const currentImage = ref('');
 const previewUrl = ref('');
 const picked = ref<File | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
+const cities = ref<OutingCity[]>([]);
 const form = reactive<OutingPlace>({
   active: true,
+  address: '',
   area: '',
   blurb: '',
   city: '南京',
@@ -39,11 +44,20 @@ const form = reactive<OutingPlace>({
   sortOrder: 1,
 });
 
+const cityOptions = computed(() =>
+  cities.value.map((item) => ({ label: item.city, value: item.city })),
+);
+const areaOptions = computed(() => {
+  const found = cities.value.find((item) => item.city === form.city);
+  return (found?.areas ?? []).map((area) => ({ label: area, value: area }));
+});
+
 const columns = [
   { key: 'image', title: '当前背景', width: 112 },
   { dataIndex: 'city', title: '城市' },
   { dataIndex: 'name', title: '地点' },
   { dataIndex: 'area', title: '区域' },
+  { dataIndex: 'address', title: '地址' },
   { dataIndex: 'blurb', title: '一句话' },
   { dataIndex: 'sortOrder', title: '排序' },
   { dataIndex: 'active', key: 'active', title: '上架' },
@@ -51,7 +65,14 @@ const columns = [
 ];
 
 async function load() {
-  items.value = (await listPlaces()).items;
+  const [placePage, cityPage] = await Promise.all([listPlaces(), listOutingCities()]);
+  items.value = placePage.items;
+  cities.value = cityPage.cities;
+}
+
+function onCityChange(city: string) {
+  const areas = cities.value.find((item) => item.city === city)?.areas ?? [];
+  if (!areas.includes(form.area)) form.area = '';
 }
 
 function resetImage() {
@@ -64,9 +85,10 @@ function resetImage() {
 
 function blank() {
   editingId.value = '';
-  form.city = '南京';
+  form.city = cities.value[0]?.city || '南京';
   form.name = '';
   form.area = '';
+  form.address = '';
   form.blurb = '';
   form.sortOrder = items.value.length + 1;
   form.active = true;
@@ -80,6 +102,7 @@ function edit(row: OutingPlace | Record<string, any>) {
   form.city = place.city;
   form.name = place.name;
   form.area = place.area;
+  form.address = place.address || '';
   form.blurb = place.blurb;
   form.sortOrder = place.sortOrder;
   form.active = place.active;
@@ -110,6 +133,7 @@ function onFile(event: Event) {
 async function save() {
   const body: OutingPlace = {
     active: form.active,
+    address: form.address?.trim() || '',
     area: form.area,
     blurb: form.blurb,
     city: form.city,
@@ -167,15 +191,32 @@ onMounted(load);
     </Table>
     <Modal v-model:open="open" :width="640" title="地点" @ok="save">
       <Form layout="vertical">
-        <FormItem label="城市"><Input v-model:value="form.city" /></FormItem>
+        <FormItem label="城市">
+          <Select
+            v-model:value="form.city"
+            :options="cityOptions"
+            style="width: 100%"
+            @change="onCityChange"
+          />
+        </FormItem>
         <FormItem label="地点"><Input v-model:value="form.name" /></FormItem>
-        <FormItem label="区域"><Input v-model:value="form.area" /></FormItem>
+        <FormItem label="区域">
+          <Select
+            v-model:value="form.area"
+            :options="areaOptions"
+            placeholder="选择区域"
+            style="width: 100%"
+          />
+        </FormItem>
+        <FormItem label="地址">
+          <Input v-model:value="form.address" placeholder="例如：玄武巷 1 号" />
+        </FormItem>
         <FormItem label="一句话"><Input v-model:value="form.blurb" /></FormItem>
         <FormItem label="排序"><InputNumber v-model:value="form.sortOrder" :min="0" /></FormItem>
         <FormItem label="上架"><Switch v-model:checked="form.active" /></FormItem>
         <FormItem label="卡片背景">
           <p class="spec">
-            这张图是抽到该地点时卡片的背景，地点名、一句话和区域会叠在图的下半部分。
+            这张图是抽到该地点时卡片的背景，地点名、一句话、区域和地址会叠在图的下半部分。
           </p>
           <p class="spec">推荐规格：横图 16:9，1600×900 或 1920×1080。JPG、PNG 或 WebP，建议不超过 2MB，最大 5MB。画面主体放在中间偏上，下半部分会压一层深色。</p>
           <p class="spec">下面是这个地点当前正在使用的背景。未上传时，App 只用一张通用底图。保存新图后，两端下次打开都会换成新图。</p>

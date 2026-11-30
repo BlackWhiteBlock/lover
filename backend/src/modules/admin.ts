@@ -4,7 +4,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { formatCalendarDate, lovingDays } from '../domain.js';
-import { conflict, notFound, unauthorized } from '../errors.js';
+import { badRequest, conflict, notFound, unauthorized } from '../errors.js';
+import { outingCities, outingCityAreas } from '../outing-cities.js';
 import { saveOutingPlaceImage, signOutingPlaceImage } from '../outing-place-image.js';
 import { createStorageProvider } from '../storage/provider.js';
 import type { AppContext } from '../types.js';
@@ -42,9 +43,18 @@ const placeSchema = z.object({
   name: z.string().trim().min(1).max(80),
   blurb: z.string().trim().min(1).max(160),
   area: z.string().trim().min(1).max(80),
+  address: z.string().trim().max(160).default(''),
   sortOrder: z.number().int().min(0).max(10000),
   active: z.boolean(),
 }).strict();
+
+function parsePlace(body: unknown) {
+  const input = placeSchema.parse(body);
+  const areas = outingCityAreas(input.city);
+  if (!areas) throw badRequest('UNKNOWN_CITY', '请从列表中选择城市');
+  if (!areas.includes(input.area)) throw badRequest('UNKNOWN_AREA', '请从列表中选择该城市的区域');
+  return input;
+}
 
 const quoteSchema = z.object({
   body: z.string().trim().min(1).max(500),
@@ -420,6 +430,10 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
     };
   });
 
+  app.get('/api/admin/outing-cities', auth, async () => {
+    return { cities: outingCities };
+  });
+
   app.get('/api/admin/outing-places', auth, async () => {
     const rows = await db.query<{
       id: string;
@@ -427,12 +441,13 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
       name: string;
       blurb: string;
       area: string;
+      address: string;
       sortOrder: number;
       active: boolean;
       imageKey: string | null;
       imageMime: string | null;
     }>(
-      `select id, city, name, blurb, area, sort_order as "sortOrder", active,
+      `select id, city, name, blurb, area, address, sort_order as "sortOrder", active,
               image_key as "imageKey", image_mime as "imageMime"
        from outing_places
        order by city asc, sort_order asc, name asc`,
@@ -443,6 +458,7 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
       name: row.name,
       blurb: row.blurb,
       area: row.area,
+      address: row.address,
       sortOrder: row.sortOrder,
       active: row.active,
       imageUrl: await signOutingPlaceImage(context, row),
@@ -452,12 +468,12 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
 
   app.post('/api/admin/outing-places', auth, async (request, reply) => {
     const admin = requireAdmin(request);
-    const input = placeSchema.parse(request.body);
+    const input = parsePlace(request.body);
     const created = await db.query<{ id: string }>(
-      `insert into outing_places(city, name, blurb, area, sort_order, active)
-       values ($1, $2, $3, $4, $5, $6)
+      `insert into outing_places(city, name, blurb, area, address, sort_order, active)
+       values ($1, $2, $3, $4, $5, $6, $7)
        returning id`,
-      [input.city, input.name, input.blurb, input.area, input.sortOrder, input.active],
+      [input.city, input.name, input.blurb, input.area, input.address, input.sortOrder, input.active],
     );
     const id = created.rows[0]!.id;
     await writeAudit(db, admin.id, 'outing_place.create', 'outing_place', id, input.name);
@@ -467,12 +483,12 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
   app.post('/api/admin/outing-places/:id', auth, async (request) => {
     const admin = requireAdmin(request);
     const { id } = uuidParams.parse(request.params);
-    const input = placeSchema.parse(request.body);
+    const input = parsePlace(request.body);
     const updated = await db.query(
       `update outing_places
-       set city = $2, name = $3, blurb = $4, area = $5, sort_order = $6, active = $7
+       set city = $2, name = $3, blurb = $4, area = $5, address = $6, sort_order = $7, active = $8
        where id = $1`,
-      [id, input.city, input.name, input.blurb, input.area, input.sortOrder, input.active],
+      [id, input.city, input.name, input.blurb, input.area, input.address, input.sortOrder, input.active],
     );
     if (!updated.rowCount) throw notFound('地点不存在');
     await writeAudit(db, admin.id, 'outing_place.update', 'outing_place', id, input.name);

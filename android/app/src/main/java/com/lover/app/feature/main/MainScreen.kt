@@ -516,6 +516,7 @@ fun MainScreen(
                     mediaId = memory.mediaItemId,
                     placeName = memory.placeName,
                     area = memory.area,
+                    address = memory.address,
                     initialDate = memory.mediaDate,
                     initialCaption = memory.caption.ifBlank { memory.placeName },
                     onClose = { outingMemory = null },

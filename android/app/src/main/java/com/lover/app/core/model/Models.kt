@@ -445,6 +445,7 @@ data class OutingPlace(
     val name: String,
     val blurb: String = "",
     val area: String = "",
+    val address: String = "",
     val imageUrl: String? = null,
 )
 
@@ -478,6 +479,7 @@ data class PendingOutingMemory(
     val placeName: String,
     val blurb: String = "",
     val area: String = "",
+    val address: String = "",
     val city: String = "南京",
     val mediaDate: String = "",
     val caption: String = "",

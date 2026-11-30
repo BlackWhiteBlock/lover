@@ -78,6 +78,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import coil.compose.AsyncImage
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.lover.app.R
@@ -213,6 +214,7 @@ fun OutingMemoryScreen(
     mediaId: String,
     placeName: String,
     area: String,
+    address: String = "",
     initialDate: String,
     initialCaption: String,
     onClose: () -> Unit,
@@ -257,6 +259,9 @@ fun OutingMemoryScreen(
         }
         if (area.isNotBlank()) {
             Text(area, color = mood.stone, style = MaterialTheme.typography.bodySmall)
+        }
+        if (address.isNotBlank()) {
+            Text(address, color = mood.stone, style = MaterialTheme.typography.bodySmall)
         }
         LoverDateField(value = date, onValueChange = { date = it }, label = "日期")
         SoftTextField(
@@ -414,6 +419,17 @@ private fun PlaceCard(place: OutingPlace?, idle: String) {
                     Text(place.blurb, color = Color.White.copy(alpha = 0.92f), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(place.area, color = Color.White.copy(alpha = 0.78f), style = MaterialTheme.typography.labelSmall)
+                    if (place.address.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            place.address,
+                            color = Color.White.copy(alpha = 0.72f),
+                            style = MaterialTheme.typography.labelSmall,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }

@@ -692,6 +692,7 @@ export class OutingPlace {
   name: string = ''
   blurb: string = ''
   area: string = ''
+  address: string = ''
   imageUrl: string = ''
 
   static fromJson(json: JsonMap): OutingPlace {
@@ -702,6 +703,7 @@ export class OutingPlace {
     place.name = (obj.name as string) ?? ''
     place.blurb = (obj.blurb as string) ?? ''
     place.area = (obj.area as string) ?? ''
+    place.address = (obj.address as string) ?? ''
     place.imageUrl = (obj.imageUrl as string) ?? ''
     return place
   }
@@ -736,6 +738,7 @@ export class PendingOutingMemory {
   placeName: string = ''
   blurb: string = ''
   area: string = ''
+  address: string = ''
   city: string = '南京'
   mediaDate: string = ''
   caption: string = ''
@@ -749,6 +752,7 @@ export class PendingOutingMemory {
     item.placeName = (obj.placeName as string) ?? ''
     item.blurb = (obj.blurb as string) ?? ''
     item.area = (obj.area as string) ?? ''
+    item.address = (obj.address as string) ?? ''
     item.city = (obj.city as string) ?? '南京'
     item.mediaDate = (obj.mediaDate as string) ?? ''
     item.caption = (obj.caption as string) ?? ''

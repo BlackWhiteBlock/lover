@@ -16,6 +16,7 @@ export class OutingPageParams {
   mediaId: string = ''
   placeName: string = ''
   area: string = ''
+  address: string = ''
   mediaDate: string = ''
   caption: string = ''
 }
@@ -32,6 +33,7 @@ struct OutingPage {
   @State message: string = ''
   @State placeName: string = ''
   @State area: string = ''
+  @State address: string = ''
   @State date: string = ''
   @State caption: string = ''
   @State partIds: string[] = []
@@ -51,6 +53,7 @@ struct OutingPage {
       this.mediaId = params.mediaId
       this.placeName = params.placeName
       this.area = params.area
+      this.address = params.address
       this.date = params.mediaDate
       this.caption = params.caption
       this.loadMemory()
@@ -280,6 +283,9 @@ struct OutingPage {
       if (this.area.length > 0) {
         Text(this.area).fontSize(FontSizes.bodySmall).fontColor(this.mood.stone)
       }
+      if (this.address.length > 0) {
+        Text(this.address).fontSize(FontSizes.bodySmall).fontColor(this.mood.stone)
+      }
       LoverDateField({
         mood: this.mood,
         value: $date,
@@ -352,6 +358,15 @@ struct OutingPage {
             .fontSize(FontSizes.labelSmall)
             .fontColor('rgba(255,255,255,0.78)')
             .margin({ top: 8 })
+          if (place.address.length > 0) {
+            Text(place.address)
+              .fontSize(FontSizes.labelSmall)
+              .fontColor('rgba(255,255,255,0.72)')
+              .textAlign(TextAlign.Center)
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .margin({ top: 6 })
+          }
         }
       }
       .width('100%')

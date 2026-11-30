@@ -142,7 +142,7 @@ test('local completion retains size validation', () => {
   }));
 });
 
-test('migration executor orders the real 001–016 migrations', async () => {
+test('migration executor orders the real 001–017 migrations', async () => {
   const entries = await fs.readdir(new URL('../db/migrations/', import.meta.url));
   assert.deepEqual(orderedMigrationNames(entries), [
     '001_initial.sql',
@@ -161,5 +161,6 @@ test('migration executor orders the real 001–016 migrations', async () => {
     '014_outings.sql',
     '015_admin.sql',
     '016_outing_place_image.sql',
+    '017_outing_place_address.sql',
   ]);
 });

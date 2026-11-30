@@ -639,6 +639,7 @@ struct TimelineTabContent {
             params.mediaId = item.mediaItemId
             params.placeName = item.placeName
             params.area = item.area
+            params.address = item.address
             params.mediaDate = item.mediaDate
             params.caption = item.caption.length > 0 ? item.caption : item.placeName
             AppNav.push('pages/OutingPage', params)

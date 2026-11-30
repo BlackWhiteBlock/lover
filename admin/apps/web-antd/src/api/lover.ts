@@ -84,8 +84,14 @@ export interface CoupleBind {
   targetPhone: string;
 }
 
+export interface OutingCity {
+  areas: string[];
+  city: string;
+}
+
 export interface OutingPlace {
   active: boolean;
+  address?: string;
   area: string;
   blurb: string;
   city: string;
@@ -145,6 +151,10 @@ export function listCoupleLinks(params: {
 
 export function listCoupleBinds(params: { limit: number; offset: number }) {
   return requestClient.get<PageResult<CoupleBind>>('/admin/couple-binds', { params });
+}
+
+export function listOutingCities() {
+  return requestClient.get<{ cities: OutingCity[] }>('/admin/outing-cities');
 }
 
 export function listPlaces() {

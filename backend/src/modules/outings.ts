@@ -23,6 +23,7 @@ type PlaceRow = {
   name: string;
   blurb: string;
   area: string;
+  address: string;
   imageKey: string | null;
   imageMime: string | null;
 };
@@ -39,6 +40,7 @@ type InviteRow = {
   name: string;
   blurb: string;
   area: string;
+  address: string;
   imageKey: string | null;
   imageMime: string | null;
 };
@@ -56,6 +58,7 @@ async function presentInvite(context: AppContext, row: InviteRow, userId: string
       name: row.name,
       blurb: row.blurb,
       area: row.area,
+      address: row.address,
       imageUrl: await signOutingPlaceImage(context, {
         id: row.placeId,
         imageKey: row.imageKey,
@@ -70,7 +73,7 @@ const placeImageColumns = `p.image_key as "imageKey", p.image_mime as "imageMime
 const inviteSelect = `
   select i.id, i.initiator_id as "initiatorId", i.recipient_id as "recipientId",
          i.status, i.media_item_id as "mediaItemId", i.created_at as "createdAt",
-         p.id as "placeId", p.city, p.name, p.blurb, p.area, ${placeImageColumns}
+         p.id as "placeId", p.city, p.name, p.blurb, p.area, p.address, ${placeImageColumns}
   from outing_invites i
   join outing_places p on p.id = i.place_id
 `;
@@ -92,7 +95,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
   app.get('/api/outing-places', { preHandler: auth }, async (request) => {
     await requireLink(context, request.user.id);
     const result = await db.query<PlaceRow>(
-      `select id, city, name, blurb, area,
+      `select id, city, name, blurb, area, address,
               image_key as "imageKey", image_mime as "imageMime"
        from outing_places
        where active
@@ -105,6 +108,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
       name: row.name,
       blurb: row.blurb,
       area: row.area,
+      address: row.address,
       imageUrl: await signOutingPlaceImage(context, row),
     })));
     return { city, places };
@@ -130,12 +134,13 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
       placeName: string;
       blurb: string;
       area: string;
+      address: string;
       city: string;
       mediaDate: string;
       caption: string;
       assetCount: number;
     }>(
-      `select i.id, m.id as "mediaItemId", p.name as "placeName", p.blurb, p.area, p.city,
+      `select i.id, m.id as "mediaItemId", p.name as "placeName", p.blurb, p.area, p.address, p.city,
               m.media_date as "mediaDate", m.caption,
               (select count(*)::int from media_item_assets a where a.media_item_id = m.id) as "assetCount"
        from outing_invites i
@@ -155,7 +160,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
     const link = await requireLink(context, request.user.id);
     const input = createSchema.parse(request.body);
     const place = await db.query<PlaceRow>(
-      `select id, city, name, blurb, area,
+      `select id, city, name, blurb, area, address,
               image_key as "imageKey", image_mime as "imageMime"
        from outing_places where id = $1 and active`,
       [input.placeId],
@@ -171,7 +176,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
          )
          select i.id, i.initiator_id as "initiatorId", i.recipient_id as "recipientId",
                 i.status, i.media_item_id as "mediaItemId", i.created_at as "createdAt",
-                p.id as "placeId", p.city, p.name, p.blurb, p.area, ${placeImageColumns}
+                p.id as "placeId", p.city, p.name, p.blurb, p.area, p.address, ${placeImageColumns}
          from inserted i
          join outing_places p on p.id = i.place_id`,
         [link.id, request.user.id, recipientId, input.placeId],
@@ -220,7 +225,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
         const locked = await client.query<InviteRow & { placeName: string }>(
           `select i.id, i.initiator_id as "initiatorId", i.recipient_id as "recipientId",
                   i.status, i.media_item_id as "mediaItemId", i.created_at as "createdAt",
-                  p.id as "placeId", p.city, p.name, p.blurb, p.area, p.name as "placeName",
+                  p.id as "placeId", p.city, p.name, p.blurb, p.area, p.address, p.name as "placeName",
                   ${placeImageColumns}
            from outing_invites i
            join outing_places p on p.id = i.place_id
