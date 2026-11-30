@@ -6,13 +6,6 @@ const config = loadConfig();
 const app = await buildApp(config);
 
 try {
-  const uploaded = await seedOutingPlaceImages(config);
-  if (uploaded.length) app.log.info({ places: uploaded }, 'outing place images stored');
-} catch (error) {
-  app.log.error(error, 'outing place image seed failed');
-}
-
-try {
   await app.listen({ host: config.host, port: config.port });
   app.log.info(
     {
@@ -27,4 +20,14 @@ try {
   app.log.error(error);
   process.exitCode = 1;
   await app.close();
+}
+
+if (!process.exitCode) {
+  void seedOutingPlaceImages(config)
+    .then((uploaded) => {
+      if (uploaded.length) app.log.info({ places: uploaded }, 'outing place images stored');
+    })
+    .catch((error) => {
+      app.log.error(error, 'outing place image seed failed');
+    });
 }

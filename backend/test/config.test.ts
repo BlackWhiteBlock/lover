@@ -54,6 +54,26 @@ test('STORAGE_DRIVER is accepted as alias when STORAGE_PROVIDER is unset', () =>
   assert.equal(config.storage.provider, 'qiniu');
 });
 
+test('PUBLIC_BASE_URL ignores a trailing comment and surrounding quotes', () => {
+  const commented = loadConfig({
+    NODE_ENV: 'development',
+    PUBLIC_BASE_URL: 'https://api.loverlyy.space # 对外地址',
+  });
+  const quoted = loadConfig({
+    NODE_ENV: 'development',
+    PUBLIC_BASE_URL: '"https://api.loverlyy.space"',
+  });
+  assert.equal(commented.publicBaseUrl, 'https://api.loverlyy.space');
+  assert.equal(quoted.publicBaseUrl, 'https://api.loverlyy.space');
+});
+
+test('PUBLIC_BASE_URL rejects a value that is still not a URL', () => {
+  assert.throws(
+    () => loadConfig({ NODE_ENV: 'development', PUBLIC_BASE_URL: 'https://api.loverlyy.space extra' }),
+    /PUBLIC_BASE_URL 不是合法网址/,
+  );
+});
+
 test('STORAGE_PROVIDER wins over STORAGE_DRIVER when both are set', () => {
   const config = loadConfig({
     NODE_ENV: 'development',

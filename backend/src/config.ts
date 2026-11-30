@@ -41,13 +41,7 @@ const envSchema = z.object({
   QINIU_DOWNLOAD_DOMAIN: z.string().default(''),
   QINIU_DOWNLOAD_EXPIRES_SECONDS: z.coerce.number().int().min(60).max(86400).default(3600),
   QINIU_IMAGE_THUMB_FOP: z.string().default('imageMogr2/auto-orient/thumbnail/800x/format/webp/quality/75'),
-  PUBLIC_BASE_URL: z.preprocess((raw) => {
-    if (typeof raw !== 'string') return 'http://localhost:4000';
-    const trimmed = raw.trim();
-    if (!trimmed) return 'http://localhost:4000';
-    if (!/^https?:\/\//i.test(trimmed)) return `https://${trimmed}`;
-    return trimmed;
-  }, z.string().url()),
+  PUBLIC_BASE_URL: z.preprocess(normalizePublicBaseUrl, z.string().url()),
   CORS_ORIGIN: z.string().default('http://localhost:5173'),
   LOG_LEVEL: z.string().default('info'),
   TRUST_PROXY: booleanString.default(false),
@@ -174,6 +168,22 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
       displayName: value.ADMIN_DISPLAY_NAME.trim() || '管理员',
     },
   } as const;
+}
+
+function normalizePublicBaseUrl(raw: unknown) {
+  const fallback = 'http://localhost:4000';
+  if (typeof raw !== 'string') return fallback;
+  let value = raw.replace(/^\uFEFF/, '').trim();
+  value = value.replace(/^['"]+|['"]+$/g, '').trim();
+  value = value.replace(/\s+#.*$/, '').trim();
+  value = value.replace(/\u3000/g, '').trim();
+  if (!value) return fallback;
+  if (!/^https?:\/\//i.test(value)) value = `https://${value}`;
+  try {
+    return new URL(value).href.replace(/\/+$/, '');
+  } catch {
+    throw new Error(`PUBLIC_BASE_URL 不是合法网址：${value}`);
+  }
 }
 
 function normalizeDomain(value: string) {
