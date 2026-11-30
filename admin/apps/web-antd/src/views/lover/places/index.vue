@@ -5,6 +5,7 @@ import {
   Button,
   Form,
   FormItem,
+  Image,
   Input,
   InputNumber,
   Modal,
@@ -195,7 +196,13 @@ onMounted(load);
     <Table :columns="columns" :data-source="items" :pagination="false" row-key="id">
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === 'image'">
-          <img v-if="record.imageUrl" :src="record.imageUrl" alt="" class="place-thumb" />
+          <Image
+            v-if="record.imageUrl"
+            :preview="{ src: record.imageUrl }"
+            :src="record.imageUrl"
+            alt="当前背景"
+            class="place-thumb"
+          />
           <span v-else class="text-xs text-stone-400">未上传</span>
         </template>
         <template v-else-if="column.key === 'active'">{{ record.active ? '是' : '否' }}</template>
@@ -241,10 +248,11 @@ onMounted(load);
           </p>
           <p class="spec">推荐规格：横图 16:9，1600×900 或 1920×1080。JPG、PNG 或 WebP，建议不超过 2MB，最大 5MB。画面主体放在中间偏上，下半部分会压一层深色。</p>
           <p class="spec">下面是这个地点当前正在使用的背景。未上传时，App 只用一张通用底图。保存新图后，两端下次打开都会换成新图。</p>
-          <img
+          <Image
             v-if="previewUrl || currentImage"
+            :preview="{ src: previewUrl || currentImage }"
             :src="previewUrl || currentImage"
-            alt=""
+            alt="当前背景"
             class="place-preview"
           />
           <input
@@ -267,24 +275,33 @@ onMounted(load);
   line-height: 1.6;
 }
 
-.place-thumb,
-.place-preview {
+:deep(.place-thumb),
+:deep(.place-preview) {
   display: block;
-  object-fit: cover;
   background: #f6eee9;
+  cursor: zoom-in;
 }
 
-.place-thumb {
+:deep(.place-thumb .ant-image-img),
+:deep(.place-preview .ant-image-img) {
+  display: block;
+  object-fit: cover;
+}
+
+:deep(.place-thumb .ant-image-img) {
   width: 96px;
   height: 54px;
   border-radius: 8px;
 }
 
-.place-preview {
+:deep(.place-preview) {
+  margin-bottom: 12px;
+}
+
+:deep(.place-preview .ant-image-img) {
   width: 100%;
   max-width: 480px;
   height: 180px;
-  margin-bottom: 12px;
   border-radius: 16px;
 }
 </style>
