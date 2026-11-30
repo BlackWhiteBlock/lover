@@ -5,8 +5,9 @@ import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { formatCalendarDate, lovingDays } from '../domain.js';
 import { badRequest, conflict, notFound, unauthorized } from '../errors.js';
-import { outingCities, outingCityAreas } from '../outing-cities.js';
-import { saveOutingPlaceImage, signOutingPlaceImage } from '../outing-place-image.js';
+import { hasOutingCityArea, listOutingCities } from '../outing-cities.js';
+import { putStoredObject, saveOutingPlaceImage, signOutingPlaceImage } from '../outing-place-image.js';
+import { buildPlaceImportTemplate, confirmPlaceImport, previewPlaceImport } from '../outing-place-import.js';
 import { createStorageProvider } from '../storage/provider.js';
 import type { AppContext } from '../types.js';
 
@@ -55,11 +56,24 @@ const categorySchema = z.object({
   active: z.boolean(),
 }).strict();
 
+async function readImportZip(request: FastifyRequest) {
+  const part = await request.file({ limits: { fileSize: 200 * 1024 * 1024 } });
+  if (!part) throw badRequest('FILE_REQUIRED', '请上传 zip 压缩包');
+  const body = await part.toBuffer();
+  if (part.file.truncated || body.length > 200 * 1024 * 1024) {
+    throw badRequest('ZIP_TOO_LARGE', '压缩包不能超过 200MB');
+  }
+  if (body.length < 4 || body[0] !== 0x50 || body[1] !== 0x4b) {
+    throw badRequest('ZIP_REQUIRED', '请上传 zip 压缩包');
+  }
+  return body;
+}
+
 async function parsePlace(db: AppContext['db'], body: unknown) {
   const input = placeSchema.parse(body);
-  const areas = outingCityAreas(input.city);
-  if (!areas) throw badRequest('UNKNOWN_CITY', '请从列表中选择城市');
-  if (!areas.includes(input.area)) throw badRequest('UNKNOWN_AREA', '请从列表中选择该城市的区域');
+  if (!(await hasOutingCityArea(db, input.city, input.area))) {
+    throw badRequest('UNKNOWN_AREA', '请从列表中选择城市和区域');
+  }
   const known = await db.query(
     `select 1 from outing_place_categories where name = $1`,
     [input.category],
@@ -447,7 +461,7 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
   });
 
   app.get('/api/admin/outing-cities', auth, async () => {
-    return { cities: outingCities };
+    return { cities: await listOutingCities(db) };
   });
 
   app.get('/api/admin/outing-place-categories', auth, async () => {
@@ -570,6 +584,36 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
       imageUrl: await signOutingPlaceImage(context, row),
     })));
     return { items };
+  });
+
+  app.get('/api/admin/outing-places/import-template', auth, async (_request, reply) => {
+    const body = await buildPlaceImportTemplate();
+    return reply
+      .type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+      .header('Content-Disposition', "attachment; filename*=UTF-8''%E5%9C%B0%E7%82%B9%E5%AF%BC%E5%85%A5%E6%A8%A1%E6%9D%BF.xlsx")
+      .send(body);
+  });
+
+  app.post('/api/admin/outing-places/import-preview', auth, async (request) => {
+    return previewPlaceImport(db, await readImportZip(request));
+  });
+
+  app.post('/api/admin/outing-places/import', auth, async (request) => {
+    const admin = requireAdmin(request);
+    const result = await confirmPlaceImport(
+      db,
+      await readImportZip(request),
+      (objectKey, body, mime) => putStoredObject(context.config, objectKey, body, mime),
+    );
+    await writeAudit(
+      db,
+      admin.id,
+      'outing_place.import',
+      'outing_place',
+      'batch',
+      `新增 ${result.summary.created}，跳过 ${result.summary.skip}，失败 ${result.summary.error}，图片失败 ${result.summary.imageFailed}`,
+    );
+    return result;
   });
 
   app.post('/api/admin/outing-places', auth, async (request, reply) => {

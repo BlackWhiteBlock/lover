@@ -13,20 +13,25 @@ import {
   Space,
   Switch,
   Table,
+  Tag,
   message,
 } from 'ant-design-vue';
 
 import {
+  confirmPlaceImport,
   createPlace,
   deletePlace,
+  downloadPlaceImportTemplate,
   listOutingCities,
   listPlaceCategories,
   listPlaces,
+  previewPlaceImport,
   updatePlace,
   uploadPlaceImage,
   type OutingCity,
   type OutingPlace,
   type OutingPlaceCategory,
+  type PlaceImportReport,
 } from '#/api/lover';
 
 const items = ref<OutingPlace[]>([]);
@@ -38,6 +43,12 @@ const picked = ref<File | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 const cities = ref<OutingCity[]>([]);
 const categories = ref<OutingPlaceCategory[]>([]);
+const importOpen = ref(false);
+const importFile = ref<File | null>(null);
+const importInput = ref<HTMLInputElement | null>(null);
+const importReport = ref<PlaceImportReport | null>(null);
+const importConfirmed = ref(false);
+const importing = ref(false);
 const form = reactive<OutingPlace>({
   active: true,
   address: '',
@@ -187,12 +198,111 @@ async function remove(row: OutingPlace | Record<string, any>) {
   await load();
 }
 
+function resetImport() {
+  importFile.value = null;
+  importReport.value = null;
+  importConfirmed.value = false;
+  if (importInput.value) importInput.value.value = '';
+}
+
+function openImport() {
+  resetImport();
+  importOpen.value = true;
+}
+
+function closeImport() {
+  importOpen.value = false;
+  resetImport();
+}
+
+async function downloadTemplate() {
+  const blob = await downloadPlaceImportTemplate();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = '地点导入模板.xlsx';
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+async function onImportFile(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  if (!file.name.toLowerCase().endsWith('.zip')) {
+    message.warning('请上传 zip 压缩包');
+    input.value = '';
+    return;
+  }
+  importFile.value = file;
+  importReport.value = null;
+  importConfirmed.value = false;
+  importing.value = true;
+  try {
+    importReport.value = await previewPlaceImport(file);
+  } catch {
+    importFile.value = null;
+    if (importInput.value) importInput.value.value = '';
+  } finally {
+    importing.value = false;
+  }
+}
+
+async function runImport() {
+  if (!importFile.value || importing.value || importConfirmed.value) return;
+  importing.value = true;
+  try {
+    importReport.value = await confirmPlaceImport(importFile.value);
+    importConfirmed.value = true;
+    const summary = importReport.value.summary;
+    const saved = summary.created + summary.imageFailed;
+    message.success(
+      summary.imageFailed
+        ? `已写入 ${saved} 个地点，其中 ${summary.imageFailed} 个图片没有传上去`
+        : `已导入 ${saved} 个地点`,
+    );
+    await load();
+  } finally {
+    importing.value = false;
+  }
+}
+
+function importStatusText(status: string) {
+  if (status === 'create') return '将新增';
+  if (status === 'skip') return '将跳过';
+  if (status === 'created') return '已导入';
+  if (status === 'image_failed') return '地点已导入，图片失败';
+  return '失败';
+}
+
+function importStatusColor(status: string) {
+  if (status === 'create' || status === 'created') return 'success';
+  if (status === 'skip') return 'default';
+  if (status === 'image_failed') return 'warning';
+  return 'error';
+}
+
+const importColumns = [
+  { dataIndex: 'row', title: '行', width: 64 },
+  { dataIndex: 'city', title: '城市' },
+  { dataIndex: 'name', title: '地点' },
+  { dataIndex: 'category', title: '类型' },
+  { dataIndex: 'area', title: '区域' },
+  { dataIndex: 'active', key: 'importActive', title: '上架', width: 72 },
+  { key: 'importStatus', title: '结果', width: 180 },
+  { dataIndex: 'message', title: '说明' },
+];
+
 onMounted(load);
 </script>
 
 <template>
   <div class="p-4">
-    <Button class="mb-4" type="primary" @click="blank">新增地点</Button>
+    <Space class="mb-4">
+      <Button type="primary" @click="blank">新增地点</Button>
+      <Button @click="downloadTemplate">下载模板</Button>
+      <Button @click="openImport">批量导入</Button>
+    </Space>
     <Table :columns="columns" :data-source="items" :pagination="false" row-key="id">
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === 'image'">
@@ -264,6 +374,61 @@ onMounted(load);
         </FormItem>
       </Form>
     </Modal>
+    <Modal
+      v-model:open="importOpen"
+      :confirm-loading="importing"
+      :footer="null"
+      :width="960"
+      title="批量导入"
+      @cancel="closeImport"
+    >
+      <p class="spec">
+        把「地点.xlsx」和 images 文件夹打成一个 zip。图片列填文件名，例如 玄武湖.jpg。同一城市的同名地点会整行跳过。上架填「是」才上架，空着或「否」先下架。表格里的新类型会自动启用，新城市和新区域也会记下来。
+      </p>
+      <input
+        ref="importInput"
+        accept=".zip,application/zip"
+        class="mb-4"
+        type="file"
+        @change="onImportFile"
+      />
+      <p v-if="importReport" class="spec">
+        <template v-if="importConfirmed">
+          已导入 {{ importReport.summary.created }} 行，跳过 {{ importReport.summary.skip }} 行，失败 {{ importReport.summary.error }} 行，图片失败 {{ importReport.summary.imageFailed }} 行。
+        </template>
+        <template v-else>
+          将新增 {{ importReport.summary.create }} 行，将跳过 {{ importReport.summary.skip }} 行，失败 {{ importReport.summary.error }} 行。确认后才会写入。
+        </template>
+      </p>
+      <Table
+        v-if="importReport"
+        :columns="importColumns"
+        :data-source="importReport.rows"
+        :loading="importing"
+        :pagination="{ pageSize: 8 }"
+        row-key="row"
+        size="small"
+      >
+        <template #bodyCell="{ column, record }">
+          <template v-if="column.key === 'importActive'">{{ record.active ? '是' : '否' }}</template>
+          <template v-else-if="column.key === 'importStatus'">
+            <Tag :color="importStatusColor(record.status)">{{ importStatusText(record.status) }}</Tag>
+          </template>
+        </template>
+      </Table>
+      <Space class="import-actions">
+        <Button @click="closeImport">{{ importConfirmed ? '完成' : '取消' }}</Button>
+        <Button
+          v-if="!importConfirmed"
+          :disabled="importing || !importReport || importReport.summary.create === 0"
+          :loading="importing"
+          type="primary"
+          @click="runImport"
+        >
+          确认导入
+        </Button>
+      </Space>
+    </Modal>
   </div>
 </template>
 
@@ -273,6 +438,12 @@ onMounted(load);
   color: #857a78;
   font-size: 13px;
   line-height: 1.6;
+}
+
+.import-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
 }
 
 :deep(.place-thumb),

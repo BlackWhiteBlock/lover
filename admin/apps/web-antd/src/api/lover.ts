@@ -209,6 +209,52 @@ export function uploadPlaceImage(id: string, file: File) {
   );
 }
 
+export interface PlaceImportRow {
+  active: boolean;
+  address: string;
+  area: string;
+  blurb: string;
+  category: string;
+  city: string;
+  imageName: string;
+  message: string;
+  name: string;
+  row: number;
+  sortOrder: number;
+  status: 'create' | 'created' | 'error' | 'image_failed' | 'skip';
+}
+
+export interface PlaceImportReport {
+  rows: PlaceImportRow[];
+  summary: {
+    create: number;
+    created: number;
+    error: number;
+    imageFailed: number;
+    skip: number;
+  };
+}
+
+export function downloadPlaceImportTemplate() {
+  return requestClient.download<Blob>('/admin/outing-places/import-template');
+}
+
+export function previewPlaceImport(file: File) {
+  return requestClient.upload<PlaceImportReport>(
+    '/admin/outing-places/import-preview',
+    { file },
+    { timeout: 300_000 },
+  );
+}
+
+export function confirmPlaceImport(file: File) {
+  return requestClient.upload<PlaceImportReport>(
+    '/admin/outing-places/import',
+    { file },
+    { timeout: 300_000 },
+  );
+}
+
 export function listOutings(params: {
   limit: number;
   offset: number;
