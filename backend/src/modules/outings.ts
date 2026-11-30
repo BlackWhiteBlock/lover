@@ -95,6 +95,17 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
     return readOutingPlaceImage(context, request, reply);
   });
 
+  app.get('/api/outing-place-categories', { preHandler: auth }, async (request) => {
+    await requireLink(context, request.user.id);
+    const rows = await db.query<{ id: string; name: string; sortOrder: number }>(
+      `select id, name, sort_order as "sortOrder"
+       from outing_place_categories
+       where active
+       order by sort_order asc, name asc`,
+    );
+    return { items: rows.rows };
+  });
+
   app.get('/api/outing-places', { preHandler: auth }, async (request) => {
     await requireLink(context, request.user.id);
     const result = await db.query<PlaceRow>(

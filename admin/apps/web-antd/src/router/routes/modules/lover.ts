@@ -31,6 +31,12 @@ const routes: RouteRecordRaw[] = [
         path: '/outing-places',
       },
       {
+        component: () => import('#/views/lover/categories/index.vue'),
+        meta: { title: '类型' },
+        name: 'OutingCategories',
+        path: '/outing-categories',
+      },
+      {
         component: () => import('#/views/lover/outings/index.vue'),
         meta: { title: '邀约' },
         name: 'Outings',

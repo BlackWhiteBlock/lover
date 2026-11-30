@@ -20,7 +20,7 @@ import type {
   ItemPage, DailyQuote, PartnerActivityPage, MarkActivityReadRequest,
   MarkActivityReadResponse, CoupleSpace,
   MediaYearsResponse, MediaUnreadSummary, MediaUnreadPage, MarkMediaReadRequest,
-  OutingPlacesResponse, CurrentOutingResponse, PendingOutingList, OutingInvite, CreateOutingRequest,
+  OutingPlaceCategoryList, OutingPlacesResponse, CurrentOutingResponse, PendingOutingList, OutingInvite, CreateOutingRequest,
 } from '../model/Models'
 
 export class ApiService {
@@ -279,6 +279,10 @@ export class ApiService {
 
   async markActivityRead(request: MarkActivityReadRequest): Promise<MarkActivityReadResponse> {
     return this.http.post<MarkActivityReadResponse>('api/activity/read', request as Object)
+  }
+
+  async outingPlaceCategories(): Promise<OutingPlaceCategoryList> {
+    return this.http.get<OutingPlaceCategoryList>('api/outing-place-categories')
   }
 
   async outingPlaces(): Promise<OutingPlacesResponse> {

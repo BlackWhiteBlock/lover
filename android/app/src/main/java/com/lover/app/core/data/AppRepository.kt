@@ -934,6 +934,9 @@ class AppRepository @Inject constructor(
     suspend fun outingPlaces(): List<OutingPlace> =
         call { api.outingPlaces() }.places
 
+    suspend fun outingPlaceCategories(): List<String> =
+        call { api.outingPlaceCategories() }.items.map { it.name }
+
     suspend fun createOuting(placeId: String): OutingInvite {
         val created = call { api.createOuting(CreateOutingRequest(placeId)) }
         refreshOutingState(true)

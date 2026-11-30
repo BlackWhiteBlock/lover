@@ -5,7 +5,7 @@ import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { formatCalendarDate, lovingDays } from '../domain.js';
 import { badRequest, conflict, notFound, unauthorized } from '../errors.js';
-import { outingCities, outingCityAreas, outingPlaceCategories } from '../outing-cities.js';
+import { outingCities, outingCityAreas } from '../outing-cities.js';
 import { saveOutingPlaceImage, signOutingPlaceImage } from '../outing-place-image.js';
 import { createStorageProvider } from '../storage/provider.js';
 import type { AppContext } from '../types.js';
@@ -44,16 +44,27 @@ const placeSchema = z.object({
   blurb: z.string().trim().min(1).max(160),
   area: z.string().trim().min(1).max(80),
   address: z.string().trim().max(160).default(''),
-  category: z.enum(outingPlaceCategories),
+  category: z.string().trim().min(1).max(40),
   sortOrder: z.number().int().min(0).max(10000),
   active: z.boolean(),
 }).strict();
 
-function parsePlace(body: unknown) {
+const categorySchema = z.object({
+  name: z.string().trim().min(1).max(40),
+  sortOrder: z.number().int().min(0).max(10000),
+  active: z.boolean(),
+}).strict();
+
+async function parsePlace(db: AppContext['db'], body: unknown) {
   const input = placeSchema.parse(body);
   const areas = outingCityAreas(input.city);
   if (!areas) throw badRequest('UNKNOWN_CITY', '请从列表中选择城市');
   if (!areas.includes(input.area)) throw badRequest('UNKNOWN_AREA', '请从列表中选择该城市的区域');
+  const known = await db.query(
+    `select 1 from outing_place_categories where name = $1`,
+    [input.category],
+  );
+  if (!known.rowCount) throw badRequest('UNKNOWN_CATEGORY', '请从列表中选择景点类型');
   return input;
 }
 
@@ -88,6 +99,10 @@ function iso(value: Date | string | null | undefined) {
 
 function isForeignKey(error: unknown) {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === '23503';
+}
+
+function isUnique(error: unknown) {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === '23505';
 }
 
 function likeTerm(value: string | undefined) {
@@ -432,7 +447,95 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
   });
 
   app.get('/api/admin/outing-cities', auth, async () => {
-    return { cities: outingCities, categories: outingPlaceCategories };
+    return { cities: outingCities };
+  });
+
+  app.get('/api/admin/outing-place-categories', auth, async () => {
+    const rows = await db.query<{
+      id: string;
+      name: string;
+      sortOrder: number;
+      active: boolean;
+    }>(
+      `select id, name, sort_order as "sortOrder", active
+       from outing_place_categories
+       order by sort_order asc, name asc`,
+    );
+    return { items: rows.rows };
+  });
+
+  app.post('/api/admin/outing-place-categories', auth, async (request, reply) => {
+    const admin = requireAdmin(request);
+    const input = categorySchema.parse(request.body);
+    try {
+      const created = await db.query<{ id: string }>(
+        `insert into outing_place_categories(name, sort_order, active)
+         values ($1, $2, $3)
+         returning id`,
+        [input.name, input.sortOrder, input.active],
+      );
+      const id = created.rows[0]!.id;
+      await writeAudit(db, admin.id, 'outing_place_category.create', 'outing_place_category', id, input.name);
+      return reply.code(201).send({ id, ...input });
+    } catch (error) {
+      if (isUnique(error)) throw conflict('CATEGORY_EXISTS', '已有同名类型');
+      throw error;
+    }
+  });
+
+  app.post('/api/admin/outing-place-categories/:id', auth, async (request) => {
+    const admin = requireAdmin(request);
+    const { id } = uuidParams.parse(request.params);
+    const input = categorySchema.parse(request.body);
+    const current = await db.query<{ name: string }>(
+      `select name from outing_place_categories where id = $1`,
+      [id],
+    );
+    const previous = current.rows[0]?.name;
+    if (!previous) throw notFound('类型不存在');
+    try {
+      await db.transaction(async (client) => {
+        if (previous !== input.name) {
+          await client.query(
+            `update outing_places set category = $1 where category = $2`,
+            [input.name, previous],
+          );
+        }
+        const updated = await client.query(
+          `update outing_place_categories
+           set name = $2, sort_order = $3, active = $4
+           where id = $1`,
+          [id, input.name, input.sortOrder, input.active],
+        );
+        if (!updated.rowCount) throw notFound('类型不存在');
+      });
+    } catch (error) {
+      if (isUnique(error)) throw conflict('CATEGORY_EXISTS', '已有同名类型');
+      throw error;
+    }
+    await writeAudit(db, admin.id, 'outing_place_category.update', 'outing_place_category', id, input.name);
+    return { id, ...input };
+  });
+
+  app.delete('/api/admin/outing-place-categories/:id', auth, async (request) => {
+    const admin = requireAdmin(request);
+    const { id } = uuidParams.parse(request.params);
+    const current = await db.query<{ name: string }>(
+      `select name from outing_place_categories where id = $1`,
+      [id],
+    );
+    const name = current.rows[0]?.name;
+    if (!name) throw notFound('类型不存在');
+    const used = await db.query<{ count: number }>(
+      `select count(*)::int as count from outing_places where category = $1`,
+      [name],
+    );
+    if ((used.rows[0]?.count ?? 0) > 0) {
+      throw conflict('CATEGORY_IN_USE', '已有地点使用该类型，请先改到其他类型');
+    }
+    await db.query(`delete from outing_place_categories where id = $1`, [id]);
+    await writeAudit(db, admin.id, 'outing_place_category.delete', 'outing_place_category', id, name);
+    return { ok: true };
   });
 
   app.get('/api/admin/outing-places', auth, async () => {
@@ -471,7 +574,7 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
 
   app.post('/api/admin/outing-places', auth, async (request, reply) => {
     const admin = requireAdmin(request);
-    const input = parsePlace(request.body);
+    const input = await parsePlace(db, request.body);
     const created = await db.query<{ id: string }>(
       `insert into outing_places(city, name, blurb, area, address, category, sort_order, active)
        values ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -486,7 +589,7 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
   app.post('/api/admin/outing-places/:id', auth, async (request) => {
     const admin = requireAdmin(request);
     const { id } = uuidParams.parse(request.params);
-    const input = parsePlace(request.body);
+    const input = await parsePlace(db, request.body);
     const updated = await db.query(
       `update outing_places
        set city = $2, name = $3, blurb = $4, area = $5, address = $6, category = $7, sort_order = $8, active = $9

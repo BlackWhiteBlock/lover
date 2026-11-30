@@ -90,8 +90,14 @@ export interface OutingCity {
 }
 
 export interface OutingCityCatalog {
-  categories: string[];
   cities: OutingCity[];
+}
+
+export interface OutingPlaceCategory {
+  active: boolean;
+  id?: string;
+  name: string;
+  sortOrder: number;
 }
 
 export interface OutingPlace {
@@ -161,6 +167,22 @@ export function listCoupleBinds(params: { limit: number; offset: number }) {
 
 export function listOutingCities() {
   return requestClient.get<OutingCityCatalog>('/admin/outing-cities');
+}
+
+export function listPlaceCategories() {
+  return requestClient.get<{ items: OutingPlaceCategory[] }>('/admin/outing-place-categories');
+}
+
+export function createPlaceCategory(body: OutingPlaceCategory) {
+  return requestClient.post<OutingPlaceCategory>('/admin/outing-place-categories', body);
+}
+
+export function updatePlaceCategory(id: string, body: OutingPlaceCategory) {
+  return requestClient.post<OutingPlaceCategory>(`/admin/outing-place-categories/${id}`, body);
+}
+
+export function deletePlaceCategory(id: string) {
+  return requestClient.delete(`/admin/outing-place-categories/${id}`);
 }
 
 export function listPlaces() {

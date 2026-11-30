@@ -19,11 +19,13 @@ import {
   createPlace,
   deletePlace,
   listOutingCities,
+  listPlaceCategories,
   listPlaces,
   updatePlace,
   uploadPlaceImage,
   type OutingCity,
   type OutingPlace,
+  type OutingPlaceCategory,
 } from '#/api/lover';
 
 const items = ref<OutingPlace[]>([]);
@@ -34,7 +36,7 @@ const previewUrl = ref('');
 const picked = ref<File | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 const cities = ref<OutingCity[]>([]);
-const categories = ref<string[]>([]);
+const categories = ref<OutingPlaceCategory[]>([]);
 const form = reactive<OutingPlace>({
   active: true,
   address: '',
@@ -53,9 +55,11 @@ const areaOptions = computed(() => {
   const found = cities.value.find((item) => item.city === form.city);
   return (found?.areas ?? []).map((area) => ({ label: area, value: area }));
 });
-const categoryOptions = computed(() =>
-  categories.value.map((item) => ({ label: item, value: item })),
-);
+const categoryOptions = computed(() => {
+  const names = categories.value.filter((item) => item.active).map((item) => item.name);
+  if (form.category && !names.includes(form.category)) names.unshift(form.category);
+  return names.map((item) => ({ label: item, value: item }));
+});
 
 const columns = [
   { key: 'image', title: '当前背景', width: 112 },
@@ -71,10 +75,14 @@ const columns = [
 ];
 
 async function load() {
-  const [placePage, cityPage] = await Promise.all([listPlaces(), listOutingCities()]);
+  const [placePage, cityPage, categoryPage] = await Promise.all([
+    listPlaces(),
+    listOutingCities(),
+    listPlaceCategories(),
+  ]);
   items.value = placePage.items;
   cities.value = cityPage.cities;
-  categories.value = cityPage.categories;
+  categories.value = categoryPage.items;
 }
 
 function onCityChange(city: string) {
@@ -96,7 +104,7 @@ function blank() {
   form.name = '';
   form.area = '';
   form.address = '';
-  form.category = categories.value[0] || '经典必游';
+  form.category = categories.value.find((item) => item.active)?.name || '';
   form.blurb = '';
   form.sortOrder = items.value.length + 1;
   form.active = true;
@@ -111,7 +119,7 @@ function edit(row: OutingPlace | Record<string, any>) {
   form.name = place.name;
   form.area = place.area;
   form.address = place.address || '';
-  form.category = place.category || categories.value[0] || '经典必游';
+  form.category = place.category || categories.value.find((item) => item.active)?.name || '';
   form.blurb = place.blurb;
   form.sortOrder = place.sortOrder;
   form.active = place.active;

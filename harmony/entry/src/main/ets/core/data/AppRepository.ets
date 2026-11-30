@@ -16,7 +16,7 @@ import {
   IncomingBindRequest, OutgoingBindRequest,
   PartnerActivityEvent, JsonMap, DailyQuote,
   MediaUnreadPage, MediaUnreadSummary,
-  OutingPlace, OutingInvite, PendingOutingMemory, MediaFileInput, MediaEditStep,
+  OutingPlace, OutingPlaceCategory, OutingInvite, PendingOutingMemory, MediaFileInput, MediaEditStep,
 } from '../model/Models'
 import type {
   SendSmsRequest, LoginRequest, OnboardingRequest,
@@ -503,6 +503,18 @@ export class AppRepository {
   async outingPlaces(): Promise<OutingPlace[]> {
     const response = await this.call(() => this.api.outingPlaces())
     return (response.places ?? []).map((row) => OutingPlace.fromJson(row))
+  }
+
+  async outingPlaceCategories(): Promise<string[]> {
+    const response = await this.call(() => this.api.outingPlaceCategories())
+    const names: string[] = []
+    for (const row of response.items ?? []) {
+      const name = OutingPlaceCategory.fromJson(row).name
+      if (name.length > 0) {
+        names.push(name)
+      }
+    }
+    return names
   }
 
   async createOuting(placeId: string): Promise<void> {

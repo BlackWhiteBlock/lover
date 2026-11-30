@@ -23,6 +23,9 @@ class OutingViewModel @Inject constructor(
     private val _places = MutableStateFlow<List<OutingPlace>>(emptyList())
     val places = _places.asStateFlow()
 
+    private val _categories = MutableStateFlow<List<String>>(emptyList())
+    val categories = _categories.asStateFlow()
+
     private val _busy = MutableStateFlow(false)
     val busy = _busy.asStateFlow()
 
@@ -40,6 +43,7 @@ class OutingViewModel @Inject constructor(
     fun load() {
         viewModelScope.launch {
             runCatching { repository.refreshOutingState() }
+            runCatching { _categories.value = repository.outingPlaceCategories() }
             runCatching { _places.value = repository.outingPlaces() }
                 .onFailure { noticeStore.error(it.message ?: "地点加载失败") }
         }

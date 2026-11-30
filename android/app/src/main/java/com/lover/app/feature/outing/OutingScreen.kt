@@ -19,6 +19,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.shape.CircleShape
@@ -105,11 +106,14 @@ fun OutingScreen(
 ) {
     val state by viewModel.data.collectAsStateWithLifecycle()
     val places by viewModel.places.collectAsStateWithLifecycle()
+    val categories by viewModel.categories.collectAsStateWithLifecycle()
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val cityNote by viewModel.cityNote.collectAsStateWithLifecycle()
     val invite = state.currentOuting?.takeIf { it.status == "pending" }
     var drawn by remember { mutableStateOf<String?>(null) }
-    val drawnPlace = places.firstOrNull { it.id == drawn }
+    var category by remember { mutableStateOf("") }
+    val pool = if (category.isBlank()) places else places.filter { it.category == category }
+    val drawnPlace = pool.firstOrNull { it.id == drawn }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     fun checkCity() {
@@ -180,13 +184,29 @@ fun OutingScreen(
             )
         }
         Spacer(modifier = Modifier.height(8.dp))
+        if (invite == null && categories.isNotEmpty()) {
+            CategoryFilters(
+                categories = categories,
+                selected = category,
+                onSelect = { category = it },
+            )
+            if (category.isNotBlank() && pool.isEmpty()) {
+                Text(
+                    "这一类还没有地点",
+                    modifier = Modifier.padding(start = 4.dp, top = 8.dp),
+                    color = mood.stone,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+        }
         when {
             invite == null -> DrawStage(
                 place = drawnPlace,
                 busy = busy,
-                enabled = places.isNotEmpty() && !busy,
+                enabled = pool.isNotEmpty() && !busy,
                 onDraw = {
-                    drawn = pickPlace(places, drawn)?.id
+                    drawn = pickPlace(pool, drawn)?.id
                 },
                 onInvite = {
                     val id = drawnPlace?.id ?: return@DrawStage
@@ -590,6 +610,40 @@ internal fun OutingEntryBall(
             }
         }
     }
+}
+
+@Composable
+private fun CategoryFilters(
+    categories: List<String>,
+    selected: String,
+    onSelect: (String) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        CategoryChip("全部", selected.isBlank()) { onSelect("") }
+        categories.forEach { item ->
+            CategoryChip(item, selected == item) { onSelect(item) }
+        }
+    }
+}
+
+@Composable
+private fun CategoryChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val mood = LocalMood.current
+    Text(
+        label,
+        modifier = Modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(if (selected) mood.soft else mood.blush)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        color = if (selected) Color.White else mood.stone,
+        style = MaterialTheme.typography.bodySmall,
+    )
 }
 
 private fun pickPlace(places: List<OutingPlace>, excludeId: String?): OutingPlace? {

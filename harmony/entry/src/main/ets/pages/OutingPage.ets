@@ -26,7 +26,9 @@ export class OutingPageParams {
 struct OutingPage {
   @State mode: string = 'play'
   @State places: OutingPlace[] = []
+  @State categories: string[] = []
   @State drawnId: string = ''
+  @State category: string = ''
   @State invite: OutingInvite | null = null
   @State cityNote: string = ''
   @State busy: boolean = false
@@ -65,6 +67,7 @@ struct OutingPage {
   private async reload(): Promise<void> {
     try {
       this.places = await this.vm.repository.outingPlaces()
+      this.categories = await this.vm.repository.outingPlaceCategories()
       await this.vm.repository.refreshOutingState(true)
       this.invite = this.vm.data.currentOuting
     } catch (e) {
@@ -100,14 +103,39 @@ struct OutingPage {
     return null
   }
 
-  private pickNext(): void {
-    const pool: OutingPlace[] = []
+  private filteredPlaces(): OutingPlace[] {
+    if (this.category.length === 0) {
+      return this.places
+    }
+    const matched: OutingPlace[] = []
     for (const place of this.places) {
+      if (place.category === this.category) {
+        matched.push(place)
+      }
+    }
+    return matched
+  }
+
+  private selectCategory(value: string): void {
+    this.category = value
+    const pool = this.filteredPlaces()
+    for (const place of pool) {
+      if (place.id === this.drawnId) {
+        return
+      }
+    }
+    this.drawnId = ''
+  }
+
+  private pickNext(): void {
+    const places = this.filteredPlaces()
+    const pool: OutingPlace[] = []
+    for (const place of places) {
       if (place.id !== this.drawnId) {
         pool.push(place)
       }
     }
-    const source = pool.length > 0 ? pool : this.places
+    const source = pool.length > 0 ? pool : places
     if (source.length === 0) {
       return
     }
@@ -215,6 +243,36 @@ struct OutingPage {
         .alignItems(VerticalAlign.Center)
         if (this.cityNote.length > 0) {
           Text(this.cityNote).fontSize(FontSizes.bodySmall).fontColor(this.mood.stone)
+        }
+        if (this.invite === null && this.categories.length > 0) {
+          Scroll() {
+            Row({ space: 8 }) {
+              Text('全部')
+                .fontSize(FontSizes.bodySmall)
+                .fontColor(this.category.length === 0 ? Color.White : this.mood.stone)
+                .backgroundColor(this.category.length === 0 ? this.mood.soft : this.mood.blush)
+                .borderRadius(18)
+                .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+                .onClick(() => { this.selectCategory('') })
+              ForEach(this.categories, (item: string) => {
+                Text(item)
+                  .fontSize(FontSizes.bodySmall)
+                  .fontColor(this.category === item ? Color.White : this.mood.stone)
+                  .backgroundColor(this.category === item ? this.mood.soft : this.mood.blush)
+                  .borderRadius(18)
+                  .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+                  .onClick(() => { this.selectCategory(item) })
+              }, (item: string) => item)
+            }
+          }
+          .scrollable(ScrollDirection.Horizontal)
+          .scrollBar(BarState.Off)
+          .width('100%')
+          if (this.category.length > 0 && this.filteredPlaces().length === 0) {
+            Text('这一类还没有地点')
+              .fontSize(FontSizes.bodySmall)
+              .fontColor(this.mood.stone)
+          }
         }
         this.placeCard(this.cardPlace(), this.cardIdle())
         if (this.invite === null) {

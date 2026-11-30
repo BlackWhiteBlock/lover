@@ -451,6 +451,18 @@ data class OutingPlace(
 )
 
 @Serializable
+data class OutingPlaceCategory(
+    val id: String,
+    val name: String,
+    val sortOrder: Int = 0,
+)
+
+@Serializable
+data class OutingPlaceCategoriesResponse(
+    val items: List<OutingPlaceCategory> = emptyList(),
+)
+
+@Serializable
 data class OutingPlacesResponse(
     val city: String = "南京",
     val places: List<OutingPlace> = emptyList(),

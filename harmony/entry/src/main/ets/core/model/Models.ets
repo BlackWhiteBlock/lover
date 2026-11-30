@@ -763,6 +763,21 @@ export class PendingOutingMemory {
   }
 }
 
+export class OutingPlaceCategory {
+  name: string = ''
+
+  static fromJson(json: JsonMap): OutingPlaceCategory {
+    const obj = json as JsonObject
+    const item = new OutingPlaceCategory()
+    item.name = (obj.name as string) ?? ''
+    return item
+  }
+}
+
+export interface OutingPlaceCategoryList {
+  items: JsonMap[]
+}
+
 export interface OutingPlacesResponse {
   city: string
   places: JsonMap[]

@@ -180,6 +180,9 @@ interface ApiService {
     @POST("api/activity/read")
     suspend fun markActivityRead(@Body request: MarkActivityReadRequest): MarkActivityReadResponse
 
+    @GET("api/outing-place-categories")
+    suspend fun outingPlaceCategories(): OutingPlaceCategoriesResponse
+
     @GET("api/outing-places")
     suspend fun outingPlaces(): OutingPlacesResponse
 
