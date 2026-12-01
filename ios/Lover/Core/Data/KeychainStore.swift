@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 enum KeychainStore {
-    private static let service = "com.lover.app"
+    private static let service = "com.loverlyy.app"
 
     static func read(account: String) -> String? {
         let query: [String: Any] = [
