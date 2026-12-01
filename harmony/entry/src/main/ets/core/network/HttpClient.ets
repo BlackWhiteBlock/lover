@@ -9,8 +9,8 @@ import type { TokenResponse, JsonObject } from '../model/Models'
 
 export type TokenProvider = () => string | null
 export type TokenRefresher = (refreshToken: string) => Promise<TokenResponse>
-export type TokenSaver = (accessToken: string, refreshToken: string) => void
-export type SessionClearer = () => void
+export type TokenSaver = (accessToken: string, refreshToken: string) => Promise<void>
+export type SessionClearer = () => Promise<void>
 
 const MAX_AUTH_RETRY = 1
 
@@ -95,14 +95,14 @@ export class HttpClient {
       const respData = response.result as string
       if (response.responseCode === 401) {
         if (authRetry >= MAX_AUTH_RETRY) {
-          this.sessionClearer?.()
+          await this.sessionClearer?.()
           throw new BackendException('UNAUTHORIZED', '会话已失效，请重新登录')
         }
         const newToken = await this.tryRefresh()
         if (newToken) {
           return this.doRequest(url, method, body, extraHeaders, authRetry + 1, withJsonContentType)
         }
-        this.sessionClearer?.()
+        await this.sessionClearer?.()
         throw new BackendException('UNAUTHORIZED', '会话已失效，请重新登录')
       }
       if (response.responseCode < 200 || response.responseCode >= 300) {
@@ -183,7 +183,7 @@ export class HttpClient {
         this.refreshQueue = []
         return null
       }
-      this.tokenSaver(accessToken, newRefreshToken)
+      await this.tokenSaver(accessToken, newRefreshToken)
       this.refreshQueue.forEach((cb) => cb(accessToken))
       this.refreshQueue = []
       return accessToken
