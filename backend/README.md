@@ -38,7 +38,8 @@ npm run dev
 
 - `GET /health`、`GET /ready`（均执行 PostgreSQL 探测，失败返回 503）
 - `POST /api/auth/sms/send|login`、`POST /api/auth/refresh|logout`
-- `GET|PATCH /api/couple-space`，邀请创建/接受/取消
+- `GET /api/users/lookup`、`POST|GET /api/couple-binds|pending`、`POST /api/couple-binds/:id/accept|reject|cancel`
+- `GET|PATCH /api/couple-space`
 - `GET /api/bootstrap`：相爱天数（含在一起当天）与最近 6 条媒体
 - `/api/media-assets/token|complete|:assetId/sign`：私有资产三阶段流程
 - `/api/media`：媒体 CRUD
@@ -71,7 +72,7 @@ Authorization: Bearer <accessToken>
 
 ## 限流
 
-API 基于来源 IP 限流，并返回统一 `RATE_LIMITED` 错误：短信发送 5 次/10 分钟、登录 10 次/10 分钟、邀请创建 10 次/小时、接受邀请 20 次/小时、上传 token 30 次/分钟。当 `SMS_PROVIDER=dev` 时，短信发送接口跳过 IP 限流与同号冷却，便于联调。生产部署在可信反向代理后时设置 `TRUST_PROXY=true`。默认计数器在单进程内存中；多副本部署应按 `@fastify/rate-limit` 文档接入共享 Redis store。
+API 基于来源 IP 限流，并返回统一 `RATE_LIMITED` 错误：短信发送 5 次/10 分钟、登录 10 次/10 分钟、手机号绑定请求 20 次/小时、账号查找 30 次/分钟、上传 token 30 次/分钟。当 `SMS_PROVIDER=dev` 时，短信发送接口跳过 IP 限流与同号冷却，便于联调。生产部署在可信反向代理后时设置 `TRUST_PROXY=true`。默认计数器在单进程内存中；多副本部署应按 `@fastify/rate-limit` 文档接入共享 Redis store。
 
 ## 数据一致性与隐私
 
