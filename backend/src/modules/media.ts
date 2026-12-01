@@ -2,8 +2,9 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { AppContext, AuthHandler } from '../types.js';
 import { badRequest, forbidden, notFound } from '../errors.js';
+import { notifyUser } from '../push.js';
 import { emitPartnerActivity } from './activity.js';
-import { getActiveCoupleLink, readableSpaceIds, writeSpaceId } from './spaces.js';
+import { getActiveCoupleLink, partnerIdFromLink, readableSpaceIds, writeSpaceId } from './spaces.js';
 
 const MAX_MEDIA_ASSETS = 20;
 /** 未完成的邀约时光不进瀑布、掠影和未读。 */
@@ -316,6 +317,7 @@ export function registerMedia(app: FastifyInstance, context: AppContext, auth: A
         payload: { caption: input.caption, mediaDate: input.mediaDate },
         link,
       });
+      await notifyUser(context, partnerIdFromLink(link, request.user.id), '新消息', '对方存下了一段时光');
     }
     return reply.code(201).send(hydrated[0]);
   });
