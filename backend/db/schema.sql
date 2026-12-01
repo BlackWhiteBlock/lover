@@ -30,3 +30,4 @@
 \ir migrations/022_outing_invite_meet_at.sql
 \ir migrations/023_remove_legacy_couple_invites.sql
 \ir migrations/024_relationship_concurrency_guards.sql
+\ir migrations/025_push_devices.sql
