@@ -1,5 +1,6 @@
 package com.lover.app.feature.main
 
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -7,7 +8,9 @@ import com.lover.app.core.data.AppRepository
 import com.lover.app.core.model.*
 import com.lover.app.core.network.isUnauthorized
 import com.lover.app.core.notice.NoticeStore
+import com.lover.app.core.push.LoverPush
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import java.time.LocalDate
 import javax.inject.Inject
 import kotlinx.coroutines.Job
@@ -53,6 +56,7 @@ data class PendingMediaUpload(
 
 @HiltViewModel
 class MainViewModel @Inject constructor(
+    @ApplicationContext private val appContext: Context,
     private val repository: AppRepository,
     private val noticeStore: NoticeStore,
 ) : ViewModel() {
@@ -146,6 +150,10 @@ class MainViewModel @Inject constructor(
         runCatching { repository.refreshAll() }
         refreshMediaUnreadBadge()
         refreshLetterUnreadBadge()
+        runCatching {
+            val registrationId = LoverPush.registrationId(appContext)
+            repository.registerPushDevice(registrationId)
+        }
     }
 
     val mediaUnreadCount = repository.mediaUnreadCount
@@ -425,6 +433,7 @@ class MainViewModel @Inject constructor(
 
     fun logout() = viewModelScope.launch {
         noticeStore.clear()
+        runCatching { repository.unregisterPushDevice(LoverPush.savedId(appContext)) }
         runCatching { repository.logout() }
             .onFailure { error ->
                 if (!error.isUnauthorized() && repository.state.value.accessToken != null) {

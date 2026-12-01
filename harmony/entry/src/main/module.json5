@@ -11,6 +11,14 @@
     "deliveryWithInstall": true,
     "installationFree": false,
     "pages": "$profile:main_pages",
+    "srcEntry": "./ets/entryability/LoverAbilityStage.ets",
+    "metadata": [
+      {
+        // 鸿蒙应用 com.ohosloverlyy.app 的应用级 Client ID。不要填安卓应用的。
+        "name": "client_id",
+        "value": "6917623295371368465"
+      }
+    ],
     "abilities": [
       {
         "name": "EntryAbility",
@@ -22,6 +30,19 @@
           {
             "entities": ["entity.system.home"],
             "actions": ["action.system.home"]
+          }
+        ]
+      },
+      {
+        "name": "PushMessageAbility",
+        "srcEntry": "./ets/entryability/PushMessageAbility.ets",
+        "exported": true,
+        "launchType": "singleton",
+        "startWindowIcon": "$media:startIcon",
+        "startWindowBackground": "$color:start_window_background",
+        "skills": [
+          {
+            "actions": ["action.ohos.push.listener"]
           }
         ]
       }

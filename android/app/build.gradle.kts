@@ -11,9 +11,21 @@ import java.io.File
 import java.io.FileInputStream
 import java.util.Properties
 
+if (file("agconnect-services.json").exists()) {
+    apply(plugin = "com.huawei.agconnect")
+}
+
 val loverApiBaseUrl = providers.gradleProperty("LOVER_API_BASE_URL")
     .orElse(providers.environmentVariable("LOVER_API_BASE_URL"))
     .orElse("http://10.0.2.2:4000/")
+
+val jpushAppKey = providers.gradleProperty("JPUSH_APP_KEY")
+    .orElse(providers.environmentVariable("JPUSH_APP_KEY"))
+    .orElse("b2ba9fa5488134855a6481bb")
+
+val honorAppId = providers.gradleProperty("HONOR_APP_ID")
+    .orElse(providers.environmentVariable("HONOR_APP_ID"))
+    .orElse("")
 
 // Release signing: android/keystore.properties（勿提交）+ lover-release.jks
 val keystorePropertiesFile = rootProject.file("keystore.properties")
@@ -54,10 +66,18 @@ android {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-dev"
             manifestPlaceholders["usesCleartextTraffic"] = "true"
+            manifestPlaceholders["JPUSH_PKGNAME"] = "com.loverlyy.app.debug"
+            manifestPlaceholders["JPUSH_APPKEY"] = jpushAppKey.get()
+            manifestPlaceholders["JPUSH_CHANNEL"] = "developer-default"
+            manifestPlaceholders["HONOR_APPID"] = honorAppId.get()
         }
         release {
             isMinifyEnabled = false
             manifestPlaceholders["usesCleartextTraffic"] = "false"
+            manifestPlaceholders["JPUSH_PKGNAME"] = "com.loverlyy.app"
+            manifestPlaceholders["JPUSH_APPKEY"] = jpushAppKey.get()
+            manifestPlaceholders["JPUSH_CHANNEL"] = "developer-default"
+            manifestPlaceholders["HONOR_APPID"] = honorAppId.get()
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("release")
         }
@@ -141,6 +161,10 @@ dependencies {
     // 阿里云号码认证：将控制台下载的 3 个 aar 放入 app/libs（见 libs/README.md）
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar"))))
     implementation("androidx.appcompat:appcompat:1.7.0")
+
+    implementation("cn.jiguang.sdk:jpush:6.3.1")
+    implementation("cn.jiguang.sdk.plugin:huawei:6.3.1")
+    implementation("cn.jiguang.sdk.plugin:honor:6.3.1")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.1")

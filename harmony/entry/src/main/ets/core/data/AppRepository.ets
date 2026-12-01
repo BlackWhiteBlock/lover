@@ -2,7 +2,9 @@
  * AppRepository — central data layer wrapping all API calls.
  * Mirror of Android's AppRepository.kt
  */
+import { JPushInterface } from '@jg/push'
 import { ApiService } from '../network/ApiService'
+import { PushBridge } from '../push/PushBridge'
 import { AssetUploader } from '../network/AssetUploader'
 import { TokenStore } from './TokenStore'
 import { BackendException, toUserFacing } from '../network/NetworkErrors'
@@ -1249,7 +1251,48 @@ export class AppRepository {
     await this.refreshAll()
   }
 
+  async syncPushDevice(): Promise<void> {
+    if (!this.tokenStore.snapshot.accessToken) return
+    let registrationId = PushBridge.registrationId
+    let attempt = 0
+    while (registrationId.length === 0 && attempt < 8) {
+      try {
+        registrationId = await JPushInterface.getRegistrationId()
+      } catch (_e) {
+        registrationId = ''
+      }
+      if (registrationId.length > 0) break
+      attempt += 1
+      await this.pause(400)
+    }
+    if (registrationId.length === 0) return
+    PushBridge.registrationId = registrationId
+    try {
+      await this.api.registerPushDevice({ registrationId, platform: 'harmony' })
+    } catch (_e) { /* 推送登记失败不影响使用 */ }
+  }
+
+  private pause(ms: number): Promise<void> {
+    return new Promise<void>((resolve: () => void) => {
+      setTimeout(resolve, ms)
+    })
+  }
+
   async logout(): Promise<void> {
+    let registrationId = PushBridge.registrationId
+    if (registrationId.length === 0) {
+      try {
+        registrationId = await JPushInterface.getRegistrationId()
+      } catch (_e) {
+        registrationId = ''
+      }
+    }
+    if (registrationId.length > 0) {
+      try {
+        await this.api.unregisterPushDevice({ registrationId })
+      } catch (_e) { /* ignore */ }
+    }
+    PushBridge.registrationId = ''
     try { await this.api.logout() } catch (_e) { /* ignore */ }
     this.mediaCursor = null
     this.mediaYearFilter = null

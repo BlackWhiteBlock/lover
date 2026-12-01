@@ -23,6 +23,7 @@ import type {
   MediaYearsResponse, MediaUnreadSummary, MediaUnreadPage, MarkMediaReadRequest,
   OutingPlaceCategoryList, OutingPlacesResponse, CurrentOutingResponse, PendingOutingList, OutingInvite, CreateOutingRequest, HereAddress,
   VisitedPlacesResponse, OutingHistoryResponse,
+  RegisterPushRequest, UnregisterPushRequest,
 } from '../model/Models'
 
 export class ApiService {
@@ -56,6 +57,14 @@ export class ApiService {
 
   async logout(): Promise<OkResponse> {
     return this.http.post<OkResponse>('api/auth/logout')
+  }
+
+  async registerPushDevice(request: RegisterPushRequest): Promise<OkResponse> {
+    return this.http.put<OkResponse>('api/push/device', request as Object)
+  }
+
+  async unregisterPushDevice(request: UnregisterPushRequest): Promise<OkResponse> {
+    return this.http.post<OkResponse>('api/push/device/unregister', request as Object)
   }
 
   // ─── Me ─────────────────────────────────────────────

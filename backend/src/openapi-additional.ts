@@ -4,7 +4,7 @@ const json = {
   description: '成功',
   content: { 'application/json': { schema: objectSchema } },
 } as const;
-const ok = (summary: string, method: 'get' | 'post' | 'delete' = 'get') => ({
+const ok = (summary: string, method: 'get' | 'post' | 'put' | 'delete' = 'get') => ({
   [method]: { summary, security: bearer, responses: { '200': json } },
 });
 const id = {
@@ -66,6 +66,8 @@ export const additionalOpenApiPaths = {
   '/api/outings/history': ok('邀约记录'),
   '/api/outings/pending-memories': ok('待补全出行时光'),
   '/api/outings/here': ok('位置反向地理编码', 'post'),
+  '/api/push/device': ok('登记推送设备', 'put'),
+  '/api/push/device/unregister': ok('取消推送设备', 'post'),
   '/api/outings': {
     post: {
       tags: ['Outings'],

@@ -271,6 +271,10 @@ export class AppViewModel {
     this.bumpUi()
   }
 
+  uploadPushDevice(): void {
+    void this.repository.syncPushDevice()
+  }
+
   async refreshSessionQuietly(): Promise<void> {
     if (!this.tokenStore.snapshot.accessToken) return
     try {
@@ -278,6 +282,7 @@ export class AppViewModel {
       await this.refreshMediaUnreadBadge()
       await this.refreshLetterUnreadBadge()
       this.bumpUi()
+      await this.repository.syncPushDevice()
     } catch (_e) { /* quiet */ }
   }
 

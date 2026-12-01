@@ -7,6 +7,7 @@ import { readOutingPlaceImage, signOutingPlaceImage } from '../outing-place-imag
 import { reverseGeocodePoint } from '../outing-geocode.js';
 import { userCalendarDate } from '../domain.js';
 import { getActiveCoupleLink, partnerIdFromLink } from './spaces.js';
+import { notifyUser } from '../push.js';
 
 const idSchema = z.object({ id: z.string().uuid() }).strict();
 const hereSchema = z.object({
@@ -284,7 +285,10 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
          join outing_places p on p.id = i.place_id`,
         [link.id, request.user.id, recipientId, input.placeId, input.recordMemory, meetAt],
       );
-      return reply.code(201).send(await presentInvite(context, created.rows[0]!, request.user.id));
+      const invite = created.rows[0]!;
+      const placeName = place.rows[0]?.name ?? '一个地方';
+      await notifyUser(context, recipientId, '新消息', `对方邀请你去${placeName}玩`);
+      return reply.code(201).send(await presentInvite(context, invite, request.user.id));
     } catch (error) {
       if (isUniqueViolation(error)) {
         throw conflict('OUTING_PENDING', '已经有一条邀约在等回应');
@@ -303,6 +307,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
       [id, link.id, request.user.id],
     );
     if (!result.rowCount) throw conflict('OUTING_CLOSED', '邀约已处理');
+    await notifyUser(context, partnerIdFromLink(link, request.user.id), '新消息', '对方取消了这次邀请');
     return { ok: true };
   });
 
@@ -316,6 +321,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
       [id, link.id, request.user.id],
     );
     if (!result.rowCount) throw conflict('OUTING_CLOSED', '邀约已处理');
+    await notifyUser(context, partnerIdFromLink(link, request.user.id), '新消息', '对方下次再说');
     return { ok: true };
   });
 
@@ -375,6 +381,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
           mediaDate: today,
         };
       });
+      await notifyUser(context, partnerIdFromLink(link, request.user.id), '新消息', '对方已经答应了');
       return invite;
     } catch (error) {
       if (isUniqueViolation(error)) throw conflict('OUTING_CLOSED', '邀约已处理');

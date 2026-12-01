@@ -243,6 +243,10 @@ data class AppState(
     val expiresIn: String,
 )
 @Serializable data class OkResponse(val ok: Boolean)
+
+@Serializable data class RegisterPushRequest(val registrationId: String, val platform: String)
+
+@Serializable data class UnregisterPushRequest(val registrationId: String)
 @Serializable data class MeResponse(
     val user: User,
     val personalSpaceId: String? = null,

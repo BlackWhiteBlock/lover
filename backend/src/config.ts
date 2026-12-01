@@ -52,6 +52,9 @@ const envSchema = z.object({
   ADMIN_DISPLAY_NAME: z.string().default('管理员'),
   // 高德 Web 服务钥匙。只用来把景点地址换成坐标，不接收用户的实时位置。空着则跳过定位。
   AMAP_WEB_KEY: z.string().default(''),
+  // 极光。Master Secret 只留在服务器。空着则不发推送。
+  JPUSH_APP_KEY: z.string().default(''),
+  JPUSH_MASTER_SECRET: z.string().default(''),
 });
 
 export type Config = ReturnType<typeof loadConfig>;
@@ -174,6 +177,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     },
     amap: {
       webKey: value.AMAP_WEB_KEY.trim(),
+    },
+    jpush: {
+      appKey: value.JPUSH_APP_KEY.trim(),
+      masterSecret: value.JPUSH_MASTER_SECRET.trim(),
     },
   } as const;
 }

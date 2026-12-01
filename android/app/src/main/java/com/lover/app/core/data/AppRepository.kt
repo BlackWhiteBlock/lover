@@ -880,6 +880,16 @@ class AppRepository @Inject constructor(
         refreshAll()
     }
 
+    suspend fun registerPushDevice(registrationId: String) {
+        if (tokenStore.snapshot.accessToken == null || registrationId.isBlank()) return
+        call { api.registerPushDevice(RegisterPushRequest(registrationId, "android")) }
+    }
+
+    suspend fun unregisterPushDevice(registrationId: String) {
+        if (tokenStore.snapshot.accessToken == null || registrationId.isBlank()) return
+        runCatching { call { api.unregisterPushDevice(UnregisterPushRequest(registrationId)) } }
+    }
+
     suspend fun logout() {
         runCatching { call { api.logout() } }
         letterHistoryFilter = "all"

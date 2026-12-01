@@ -978,6 +978,15 @@ export interface OkResponse {
   ok: boolean
 }
 
+export interface RegisterPushRequest {
+  registrationId: string
+  platform: string
+}
+
+export interface UnregisterPushRequest {
+  registrationId: string
+}
+
 export interface MeResponse {
   user: JsonObject
   personalSpaceId: string | null

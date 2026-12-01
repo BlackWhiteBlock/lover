@@ -7,6 +7,7 @@ import retrofit2.http.GET
 import retrofit2.http.PATCH
 import retrofit2.http.Path
 import retrofit2.http.POST
+import retrofit2.http.PUT
 import retrofit2.http.Query
 
 /**
@@ -31,6 +32,12 @@ interface ApiService {
 
     @POST("api/auth/logout")
     suspend fun logout(): OkResponse
+
+    @PUT("api/push/device")
+    suspend fun registerPushDevice(@Body request: RegisterPushRequest): OkResponse
+
+    @POST("api/push/device/unregister")
+    suspend fun unregisterPushDevice(@Body request: UnregisterPushRequest): OkResponse
 
     @GET("api/me")
     suspend fun me(): MeResponse

@@ -7,6 +7,7 @@
   "license": "Apache-2.0",
   "dependencies": {
     // 将控制台下载的 har 重命名为 numberauth_standard.har 后放入 libs/
-    "numberauth_standard": "file:./libs/numberauth_standard.har"
+    "numberauth_standard": "file:./libs/numberauth_standard.har",
+    "@jg/push": "1.5.0"
   }
 }

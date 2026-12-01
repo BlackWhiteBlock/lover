@@ -796,6 +796,8 @@ internal fun OutingEntryBall(
         val maxX = (maxWidth - ball - edge).coerceAtLeast(minX)
         val minY = statusTop + 8.dp
         val maxY = (maxHeight - ball - navBottom - 108.dp).coerceAtLeast(minY)
+        val layoutWidth = maxWidth
+        val layoutHeight = maxHeight
         var anchorRight by rememberSaveable { mutableStateOf(true) }
         var yFraction by rememberSaveable { mutableFloatStateOf(1f) }
         val restX = remember { Animatable(0f) }
@@ -858,7 +860,7 @@ internal fun OutingEntryBall(
                     .pointerInput(Unit) {
                         detectTapGestures(onTap = { openPage() })
                     }
-                    .pointerInput(maxWidth, maxHeight) {
+                    .pointerInput(layoutWidth, layoutHeight) {
                         detectDragGestures(
                             onDragStart = {
                                 dragging = true
