@@ -24,6 +24,13 @@ import kotlinx.coroutines.launch
 
 enum class MainTab { HOME, TIMELINE, ANNIVERSARY, LETTERS, PROFILE }
 
+enum class LetterHistoryFilter(val apiValue: String, val label: String) {
+    ALL("all", "全部"),
+    RECEIVED("received", "收到"),
+    SENT("sent", "寄出"),
+    CAPSULE("capsule", "时间胶囊"),
+}
+
 /** 时光页展示中的本地上传任务（未入库前） */
 data class PendingMediaUpload(
     val id: String,
@@ -58,6 +65,8 @@ class MainViewModel @Inject constructor(
     val promptTogetherDate = _promptTogetherDate.asStateFlow()
     private val _pendingMediaUploads = MutableStateFlow<List<PendingMediaUpload>>(emptyList())
     val pendingMediaUploads = _pendingMediaUploads.asStateFlow()
+    private val _letterHistoryFilter = MutableStateFlow(LetterHistoryFilter.ALL)
+    val letterHistoryFilter = _letterHistoryFilter.asStateFlow()
     private val _coupleRevealEvent = MutableSharedFlow<String>(extraBufferCapacity = 1)
     val coupleRevealEvent = _coupleRevealEvent.asSharedFlow()
 
@@ -69,6 +78,7 @@ class MainViewModel @Inject constructor(
             repository.state.collect { state ->
                 if (state.accessToken == null) {
                     _selectedTab.value = MainTab.HOME
+                    _letterHistoryFilter.value = LetterHistoryFilter.ALL
                 }
             }
         }
@@ -169,6 +179,17 @@ class MainViewModel @Inject constructor(
 
     fun refreshMediaYears() = viewModelScope.launch {
         runCatching { repository.refreshMediaYears() }
+    }
+
+    fun setLetterHistoryFilter(filter: LetterHistoryFilter) = viewModelScope.launch {
+        if (_letterHistoryFilter.value == filter) return@launch
+        runCatching { repository.refreshLetters(filter.apiValue) }
+            .onSuccess { _letterHistoryFilter.value = filter }
+            .onFailure { error ->
+                if (!error.isUnauthorized()) {
+                    noticeStore.error(error.message ?: "筛选失败")
+                }
+            }
     }
 
     suspend fun loadUnreadMediaPage(cursor: String?): MediaUnreadPage? =

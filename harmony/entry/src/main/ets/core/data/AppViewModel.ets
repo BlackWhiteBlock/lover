@@ -58,6 +58,7 @@ export class AppViewModel {
   restoreComplete: boolean = false
   promptTogetherDate: boolean = false
   pendingMediaUploads: PendingMediaUpload[] = []
+  letterHistoryFilter: string = 'all'
   errorMessage: string | null = null
   successMessage: string | null = null
   /** Partner activity / info notices (not errors). */
@@ -389,11 +390,13 @@ export class AppViewModel {
 
   async login(phone: string, code: string): Promise<void> {
     await this.repository.login(phone, code)
+    this.letterHistoryFilter = 'all'
     this.bumpUi()
   }
 
   async loginWithPnvsToken(loginToken: string): Promise<void> {
     await this.repository.loginWithPnvsToken(loginToken)
+    this.letterHistoryFilter = 'all'
     this.bumpUi()
   }
 
@@ -401,6 +404,7 @@ export class AppViewModel {
     this.clearMessages()
     try {
       await this.repository.logout()
+      this.letterHistoryFilter = 'all'
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error))
       if (!isUnauthorized(err) && this.tokenStore.snapshot.accessToken) {
@@ -748,6 +752,23 @@ export class AppViewModel {
 
   async deleteLetter(id: string): Promise<void> {
     await this.launchAction('已删除', () => this.repository.deleteLetter(id))
+  }
+
+  async setLetterHistoryFilter(filter: string): Promise<boolean> {
+    try {
+      await this.repository.refreshLetters(filter)
+      this.letterHistoryFilter = filter
+      this.bumpUi()
+      return true
+    } catch (error) {
+      const err = error instanceof Error ? error : new Error(String(error))
+      if (!isUnauthorized(err)) {
+        this.errorMessage = err.message ?? '筛选失败'
+        this.armNoticeAutoDismiss()
+        this.bumpUi()
+      }
+      return false
+    }
   }
 
   // ─── Couple ─────────────────────────────────────────

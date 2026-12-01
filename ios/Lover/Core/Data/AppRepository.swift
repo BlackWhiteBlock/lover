@@ -45,6 +45,7 @@ final class AppRepository {
     var loadingMore = false
     var mediaYear: Int?
     var mediaHasMore = false
+    var letterHistoryFilter = "all"
 
     init() {
         api = APIClient(sessionStore: session)
@@ -73,6 +74,7 @@ final class AppRepository {
     }
 
     private func finishLogin(_ auth: AuthResponse) async throws {
+        letterHistoryFilter = "all"
         session.saveTokens(access: auth.accessToken, refresh: auth.refreshToken)
         do {
             let me = try await api.me()

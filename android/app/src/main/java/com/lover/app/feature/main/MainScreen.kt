@@ -30,6 +30,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -151,6 +152,7 @@ fun MainScreen(
     val mediaHasMore by viewModel.mediaHasMore.collectAsState()
     val mediaYears by viewModel.mediaYears.collectAsState()
     val mediaYearFilter by viewModel.mediaYearFilter.collectAsState()
+    val letterHistoryFilter by viewModel.letterHistoryFilter.collectAsState()
     val scope = rememberCoroutineScope()
     var editor by remember { mutableStateOf<Editor?>(null) }
     var mediaDetail by remember { mutableStateOf<MediaItem?>(null) }
@@ -278,6 +280,8 @@ fun MainScreen(
                         MainTab.LETTERS -> LettersPage(
                             letters = state.letters,
                             currentUserId = state.user?.id,
+                            selectedFilter = letterHistoryFilter,
+                            onFilterSelected = viewModel::setLetterHistoryFilter,
                             onLetter = { letter ->
                                 val sealed = letter.isSealedFor(state.user?.id)
                                 if (sealed) {
@@ -1558,6 +1562,8 @@ private fun AnniversaryPage(
 private fun LettersPage(
     letters: List<Letter>,
     currentUserId: String?,
+    selectedFilter: LetterHistoryFilter,
+    onFilterSelected: (LetterHistoryFilter) -> Unit,
     onLetter: (Letter) -> Unit,
     onAdd: () -> Unit,
 ) {
@@ -1568,11 +1574,43 @@ private fun LettersPage(
             if (mood.solo) "为爱信封" else "爱的信封",
             if (mood.solo) "Letters to Love" else "Secret Letters",
         )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            LetterHistoryFilter.entries.forEach { option ->
+                FilterChip(
+                    selected = selectedFilter == option,
+                    onClick = { onFilterSelected(option) },
+                    label = { Text(option.label) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = mood.blush,
+                        selectedLabelColor = mood.accent,
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = selectedFilter == option,
+                        borderColor = mood.softOutline,
+                        selectedBorderColor = mood.soft,
+                    ),
+                )
+            }
+        }
         LazyColumn(
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            if (letters.isEmpty()) item { EmptyHint("给 TA 写第一封信吧", Icons.Rounded.MarkEmailUnread) }
+            if (letters.isEmpty()) {
+                item {
+                    EmptyHint(
+                        if (selectedFilter == LetterHistoryFilter.ALL) "给 TA 写第一封信吧" else "这里还没有符合条件的信件",
+                        if (selectedFilter == LetterHistoryFilter.ALL) Icons.Rounded.MarkEmailUnread else Icons.Rounded.FilterAltOff,
+                    )
+                }
+            }
             items(letters, key = { it.id }) { letter ->
                 val unlocked = letter.isUnlocked
                 val sealed = letter.isSealedFor(currentUserId)

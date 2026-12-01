@@ -60,6 +60,7 @@ class AppRepository @Inject constructor(
     }
 
     private suspend fun applyAuthSession(auth: AuthResponse) {
+        letterHistoryFilter = "all"
         tokenStore.saveTokens(auth.accessToken, auth.refreshToken)
         try {
             applyMe(call { api.me() }, clearContent = true)
@@ -386,7 +387,7 @@ class AppRepository @Inject constructor(
             runCatching { call { api.anniversaries().items } }.getOrNull()
         }
         val lettersJob = async {
-            runCatching { call { api.letters().items } }.getOrNull()
+            runCatching { call { api.letters(letterHistoryFilter).items } }.getOrNull()
         }
         mediaJob.await()
         yearsJob.await()
@@ -452,6 +453,13 @@ class AppRepository @Inject constructor(
 
     private val _letterUnreadCount = MutableStateFlow(0)
     val letterUnreadCount = _letterUnreadCount.asStateFlow()
+    private var letterHistoryFilter = "all"
+
+    suspend fun refreshLetters(filter: String) {
+        val items = call { api.letters(filter).items }
+        letterHistoryFilter = filter
+        tokenStore.update { it.copy(letters = items) }
+    }
 
     suspend fun refreshLetterUnreadSummary() {
         if (!tokenStore.snapshot.linked) {
@@ -874,6 +882,7 @@ class AppRepository @Inject constructor(
 
     suspend fun logout() {
         runCatching { call { api.logout() } }
+        letterHistoryFilter = "all"
         tokenStore.clearSession()
     }
 

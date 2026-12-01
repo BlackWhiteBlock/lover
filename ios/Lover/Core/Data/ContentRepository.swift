@@ -11,7 +11,7 @@ extension AppRepository {
         if let page = try? await api.anniversaries() {
             session.anniversaries = page.items
         }
-        if let page = try? await api.letters() {
+        if let page = try? await api.letters(filter: letterHistoryFilter) {
             session.letters = page.items
         }
         await refreshOutingState()
@@ -190,8 +190,14 @@ extension AppRepository {
             unlockAt: unlockAt,
             unlockOnPartnerBind: type == "capsule" && unlockOnBind
         ))
-        session.letters = (try? await api.letters())?.items ?? session.letters
+        session.letters = (try? await api.letters(filter: letterHistoryFilter))?.items ?? session.letters
         await refreshLetterUnread()
+    }
+
+    func refreshLetters(filter: String) async throws {
+        let page = try await api.letters(filter: filter)
+        letterHistoryFilter = filter
+        session.letters = page.items
     }
 
     func openLetter(id: String) async throws -> Letter {
@@ -214,6 +220,7 @@ extension AppRepository {
         mediaCursor = nil
         mediaHasMore = false
         mediaYear = nil
+        letterHistoryFilter = "all"
         session.clearSession()
     }
 
