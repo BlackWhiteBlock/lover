@@ -381,8 +381,9 @@ struct MainPage {
 
       if (this.currentIndex === (MainTab.HOME as number) && this.vm.data.linked) {
         Stack({ alignContent: Alignment.Center }) {
-          Text('去')
-            .fontSize(16)
+          Text('玩')
+            .fontSize(22)
+            .fontWeight(FontWeight.Medium)
             .fontColor(Color.White)
           if (this.incomingOuting()) {
             Row()

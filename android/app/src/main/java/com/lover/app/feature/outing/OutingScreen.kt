@@ -51,6 +51,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Place
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -84,6 +85,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -129,11 +131,12 @@ fun OutingScreen(
     val categories by viewModel.categories.collectAsStateWithLifecycle()
     val visited by viewModel.visited.collectAsStateWithLifecycle()
     val busy by viewModel.busy.collectAsStateWithLifecycle()
-    val cityNote by viewModel.cityNote.collectAsStateWithLifecycle()
     val invite = state.currentOuting?.takeIf { it.status == "pending" }
     var drawn by remember { mutableStateOf<String?>(null) }
+    var seen by remember { mutableStateOf(setOf<String>()) }
     var category by remember { mutableStateOf("") }
     var skipVisited by remember { mutableStateOf(false) }
+    var showSkipHint by remember { mutableStateOf(false) }
     var radiusKm by remember { mutableStateOf<Int?>(null) }
     var here by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var recordMemory by remember { mutableStateOf(true) }
@@ -172,24 +175,19 @@ fun OutingScreen(
             val location = withContext(Dispatchers.IO) { preciseLocation(context) }
             if (location == null) {
                 hereDetail = ""
-                viewModel.noteCity(null)
                 return@launch
             }
             val described = runCatching {
                 viewModel.describeHere(location.latitude, location.longitude)
             }.getOrNull()
             hereDetail = described?.detail.orEmpty()
-            viewModel.noteCity(described?.city)
         }
     }
     val permission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { granted ->
         val fine = granted[Manifest.permission.ACCESS_FINE_LOCATION] == true
-        if (fine) checkCity() else {
-            hereDetail = ""
-            viewModel.noteCity(null)
-        }
+        if (fine) checkCity() else hereDetail = ""
     }
     fun readHere() {
         scope.launch {
@@ -286,14 +284,6 @@ fun OutingScreen(
                 color = mood.soft,
             )
         }
-        if (!cityNote.isNullOrBlank()) {
-            Text(
-                cityNote.orEmpty(),
-                modifier = Modifier.padding(start = 12.dp, top = 2.dp),
-                color = mood.stone,
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
         Spacer(modifier = Modifier.height(12.dp))
         if (invite == null) {
             Row(
@@ -321,27 +311,7 @@ fun OutingScreen(
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.padding(start = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Checkbox(
-                    checked = skipVisited,
-                    onCheckedChange = { skipVisited = it },
-                    modifier = Modifier.scale(0.8f),
-                    colors = CheckboxDefaults.colors(
-                        checkedColor = mood.soft,
-                        uncheckedColor = mood.stone.copy(alpha = 0.45f),
-                        checkmarkColor = Color.White,
-                    ),
-                )
-                Text(
-                    "不去已经去过的",
-                    color = mood.stone,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
+            Spacer(modifier = Modifier.height(20.dp))
         }
         if (showCategory) {
             ChoiceSheet(
@@ -353,6 +323,20 @@ fun OutingScreen(
                     showCategory = false
                 },
                 onDismiss = { showCategory = false },
+            )
+        }
+        if (showSkipHint) {
+            AlertDialog(
+                onDismissRequest = { showSkipHint = false },
+                shape = RoundedCornerShape(28.dp),
+                containerColor = mood.background,
+                title = { Text("去个陌生的地方约会") },
+                text = { Text("选中后，会排除已接收过邀请的地方") },
+                confirmButton = {
+                    TextButton(onClick = { showSkipHint = false }) {
+                        Text("知道了", color = mood.soft)
+                    }
+                },
             )
         }
         if (showDistance) {
@@ -387,8 +371,15 @@ fun OutingScreen(
                 meetTime = meetTime,
                 onMeetDate = { meetDate = it },
                 onMeetTime = { meetTime = it },
+                skipVisited = skipVisited,
+                onSkipVisited = { checked ->
+                    skipVisited = checked
+                    if (checked) showSkipHint = true
+                },
                 onDraw = {
-                    drawn = pickPlace(pool, drawn)?.id
+                    val pick = pickPlace(pool, seen)
+                    drawn = pick?.place?.id
+                    seen = pick?.seen ?: seen
                 },
                 onInvite = {
                     val id = drawnPlace?.id ?: return@DrawStage
@@ -518,6 +509,8 @@ private fun DrawStage(
     meetTime: String,
     onMeetDate: (String) -> Unit,
     onMeetTime: (String) -> Unit,
+    skipVisited: Boolean,
+    onSkipVisited: (Boolean) -> Unit,
     onDraw: () -> Unit,
     onInvite: () -> Unit,
 ) {
@@ -526,6 +519,7 @@ private fun DrawStage(
     Spacer(modifier = Modifier.height(18.dp))
     if (place == null) {
         RoseButton("去哪玩", enabled = enabled, onClick = onDraw)
+        StrangePlaceCheck(checked = skipVisited, onCheckedChange = onSkipVisited)
     } else {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -567,6 +561,35 @@ private fun DrawStage(
         TextButton(onClick = onDraw, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
             Text("换一个", color = mood.stone)
         }
+        StrangePlaceCheck(checked = skipVisited, onCheckedChange = onSkipVisited)
+    }
+}
+
+@Composable
+private fun StrangePlaceCheck(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    val mood = LocalMood.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.scale(0.8f),
+            colors = CheckboxDefaults.colors(
+                checkedColor = mood.soft,
+                uncheckedColor = mood.stone.copy(alpha = 0.45f),
+                checkmarkColor = Color.White,
+            ),
+        )
+        Text(
+            "去个陌生的地方约会",
+            color = mood.stone,
+            style = MaterialTheme.typography.bodySmall,
+        )
     }
 }
 
@@ -830,7 +853,13 @@ internal fun OutingEntryBall(
                 },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Rounded.Place, contentDescription = "去哪玩", tint = Color.White)
+            Text(
+                "玩",
+                color = Color.White,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Medium,
+                fontFamily = FontFamily.Serif,
+            )
             if (showDot) {
                 Box(
                     Modifier
@@ -1014,9 +1043,16 @@ private fun readFinePoint(context: Context): Pair<Double, Double>? {
     return location.latitude to location.longitude
 }
 
-private fun pickPlace(places: List<OutingPlace>, excludeId: String?): OutingPlace? {
-    val pool = places.filter { it.id != excludeId }.ifEmpty { places }
-    return pool.randomOrNull()
+private data class PlacePick(val place: OutingPlace, val seen: Set<String>)
+
+/** 这一轮里已经出现过的不再抽。符合条件的都出现过后，下一次才重新开始，允许重复。 */
+private fun pickPlace(places: List<OutingPlace>, seen: Set<String>): PlacePick? {
+    if (places.isEmpty()) return null
+    val fresh = places.filter { it.id !in seen }
+    val source = fresh.ifEmpty { places }
+    val place = source.random()
+    val nextSeen = if (fresh.isEmpty()) setOf(place.id) else seen + place.id
+    return PlacePick(place, nextSeen)
 }
 
 @android.annotation.SuppressLint("MissingPermission")

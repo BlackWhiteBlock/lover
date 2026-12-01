@@ -144,4 +144,18 @@ export class AppDialog {
       // ignore
     }
   }
+
+  static notice(title: string, message: string, buttonText: string = '知道了'): void {
+    AppDialog.showNotice(title, message, buttonText)
+  }
+
+  private static async showNotice(title: string, message: string, buttonText: string): Promise<void> {
+    try {
+      const button = new DialogButtonOption(buttonText, Colors.deepRose)
+      const options = new ShowDialogOptions(title, message, [button])
+      await promptAction.showDialog(options)
+    } catch (_e) {
+      // ignore
+    }
+  }
 }

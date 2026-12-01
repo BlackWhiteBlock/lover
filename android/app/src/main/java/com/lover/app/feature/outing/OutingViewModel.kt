@@ -32,9 +32,6 @@ class OutingViewModel @Inject constructor(
     private val _busy = MutableStateFlow(false)
     val busy = _busy.asStateFlow()
 
-    private val _cityNote = MutableStateFlow<String?>(null)
-    val cityNote = _cityNote.asStateFlow()
-
     fun loadMedia(id: String, onLoaded: (MediaItem) -> Unit) {
         viewModelScope.launch {
             runCatching { repository.loadMedia(id) }
@@ -55,11 +52,6 @@ class OutingViewModel @Inject constructor(
 
     suspend fun describeHere(latitude: Double, longitude: Double) =
         repository.describeHere(latitude, longitude)
-
-    fun noteCity(city: String?) {
-        val inNanjing = city?.contains("南京") == true
-        _cityNote.value = if (inNanjing) null else "现在先从南京抽"
-    }
 
     fun invite(placeId: String, recordMemory: Boolean = true, meetAt: String, onDone: () -> Unit = {}) {
         act("已邀请，等 TA 回应") {

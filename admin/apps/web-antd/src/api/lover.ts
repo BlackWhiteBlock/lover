@@ -21,6 +21,7 @@ export interface AdminUser {
   disabledAt: string | null;
   gender: string | null;
   id: string;
+  lastSeenAt: string | null;
   linked: boolean;
   nickname: string;
   partnerNickname: string | null;
@@ -28,37 +29,106 @@ export interface AdminUser {
   profileCompleted: boolean;
 }
 
+export interface AdminBindRecord {
+  createdAt: string;
+  expiresAt: string;
+  id: string;
+  outgoing: boolean;
+  requesterNickname: string;
+  requesterPhone: string;
+  resolvedAt: string | null;
+  status: string;
+  targetNickname: string;
+  targetPhone: string;
+}
+
 export interface AdminUserDetail {
-  counts: { anniversaries: number; letters: number; media: number };
+  activity: {
+    activeSessions: number;
+    lastSeenAt: string | null;
+    sessionCount: number;
+  };
+  anniversaries: Array<{
+    anniversaryDate: string;
+    ownership: string;
+    title: string;
+    type: string;
+  }>;
+  audits: Array<{
+    action: string;
+    adminName: string;
+    createdAt: string;
+    summary: string;
+  }>;
+  binds: AdminBindRecord[];
+  content: {
+    anniversaries: number;
+    capsules: number;
+    letters: number;
+    media: number;
+    outingMedia: number;
+  };
   couple: {
     createdAt: string;
     id: string;
     lovingDays: number | null;
+    partnerDisabled: boolean;
     partnerId: string;
     partnerNickname: string;
     partnerPhone: string;
     togetherDate: string | null;
   } | null;
-  pendingBinds: Array<{
+  outings: {
+    accepted: number;
+    cancelled: number;
+    declined: number;
+    pending: number;
+    recent: Array<{
+      createdAt: string;
+      id: string;
+      meetAt: string | null;
+      placeName: string;
+      resolvedAt: string | null;
+      role: 'initiator' | 'recipient';
+      status: string;
+    }>;
+  };
+  unbindings: Array<{
     createdAt: string;
-    expiresAt: string;
     id: string;
-    requesterNickname: string;
-    requesterPhone: string;
+    requestedByUser: boolean;
+    resolvedAt: string | null;
     status: string;
-    targetNickname: string;
-    targetPhone: string;
   }>;
   user: {
     birthday: string | null;
     createdAt: string;
     disabledAt: string | null;
     gender: string | null;
+    hasAvatar: boolean;
+    hasCoupleCover: boolean;
     id: string;
     nickname: string;
     phone: string;
     profileCompleted: boolean;
+    updatedAt: string;
   };
+}
+
+export function formatAdminTime(value: string | null | undefined) {
+  if (!value) return '—';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat('zh-CN', {
+    day: '2-digit',
+    hour: '2-digit',
+    hour12: false,
+    minute: '2-digit',
+    month: '2-digit',
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+  }).format(date);
 }
 
 export interface CoupleLink {
@@ -139,7 +209,13 @@ export function getDashboard() {
   return requestClient.get<DashboardStats>('/admin/dashboard');
 }
 
-export function listUsers(params: { limit: number; offset: number; q?: string }) {
+export function listUsers(params: {
+  limit: number;
+  linked?: 'all' | 'no' | 'yes';
+  offset: number;
+  q?: string;
+  status?: 'active' | 'all' | 'disabled';
+}) {
   return requestClient.get<PageResult<AdminUser>>('/admin/users', { params });
 }
 

@@ -152,14 +152,15 @@ struct OutingPlayView: View {
     @State private var invite: OutingInviteDTO?
     @State private var category = ""
     @State private var skipVisited = false
+    @State private var showSkipHint = false
     @State private var radiusKm: Int?
     @State private var here: CLLocationCoordinate2D?
     @State private var drawnId: String?
+    @State private var seenIds: Set<String> = []
     @State private var recordMemory = true
     @State private var meetDate = OutingClock.nextHour()
     @State private var clockSheet: ClockSheet?
     @State private var openSheet: FilterKind?
-    @State private var cityNote = ""
     @State private var hereDetail = ""
     @State private var busy = false
     @State private var notice = ""
@@ -187,23 +188,9 @@ struct OutingPlayView: View {
                             .font(.system(size: 13))
                             .foregroundStyle(mood.stone)
                     }
-                    Button {
-                        skipVisited.toggle()
-                        keepDrawn(in: drawPool)
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: skipVisited ? "checkmark.square.fill" : "square")
-                                .font(.system(size: 14))
-                                .foregroundStyle(skipVisited ? mood.soft : mood.stone.opacity(0.45))
-                            Text("不去已经去过的")
-                                .font(.system(size: 13))
-                                .foregroundStyle(mood.stone)
-                            Spacer(minLength: 0)
-                        }
-                    }
-                    .buttonStyle(.plain)
                 }
                 placeCard(drawn ?? invite?.place, idle: invite == nil && drawn == nil ? "今天去哪儿" : "")
+                    .padding(.top, invite == nil ? 8 : 0)
                 if let whenText = OutingClock.label(invite?.meetAt) {
                     Text(whenText)
                         .font(.system(size: 22, weight: .medium, design: .serif))
@@ -227,6 +214,11 @@ struct OutingPlayView: View {
                 .presentationDetents([.medium])
                 .presentationDragIndicator(.visible)
                 .presentationBackground(mood.background)
+        }
+        .alert("去个陌生的地方约会", isPresented: $showSkipHint) {
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text("选中后，会排除已接收过邀请的地方")
         }
         .task { await reload() }
         .onChange(of: pool.map(\.id)) { _, ids in
@@ -272,11 +264,6 @@ struct OutingPlayView: View {
                 Button("使用当前位置") { Task { await useCity() } }
                     .font(.system(size: 15))
                     .foregroundStyle(mood.soft)
-            }
-            if !cityNote.isEmpty {
-                Text(cityNote)
-                    .font(.system(size: 13))
-                    .foregroundStyle(mood.stone)
             }
         }
     }
@@ -426,6 +413,7 @@ struct OutingPlayView: View {
         if invite == nil {
             if drawn == nil {
                 roseButton("去哪玩", enabled: enabled) { pickNext() }
+                strangePlaceToggle
             } else {
                 HStack(spacing: 10) {
                     Button { clockSheet = .date } label: {
@@ -459,6 +447,7 @@ struct OutingPlayView: View {
                     .font(.system(size: 15))
                     .foregroundStyle(mood.stone)
                     .frame(maxWidth: .infinity)
+                strangePlaceToggle
             }
         } else if invite?.role == "recipient" {
             Text("你的另一半随机了一个地方，我们一起去 \(invite?.place.name ?? "") 玩呀")
@@ -496,6 +485,25 @@ struct OutingPlayView: View {
                 .foregroundStyle(mood.stone)
                 .frame(maxWidth: .infinity)
         }
+    }
+
+    private var strangePlaceToggle: some View {
+        Button {
+            skipVisited.toggle()
+            if skipVisited { showSkipHint = true }
+            keepDrawn(in: drawPool)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: skipVisited ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 14))
+                    .foregroundStyle(skipVisited ? mood.soft : mood.stone.opacity(0.45))
+                Text("去个陌生的地方约会")
+                    .font(.system(size: 13))
+                    .foregroundStyle(mood.stone)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.plain)
     }
 
     private func roseButton(_ title: String, enabled: Bool, action: @escaping () -> Void) -> some View {
@@ -602,9 +610,12 @@ struct OutingPlayView: View {
 
     private func pickNext() {
         let pool = drawPool
-        let others = pool.filter { $0.id != drawnId }
-        let source = others.isEmpty ? pool : others
-        drawnId = source.randomElement()?.id
+        guard !pool.isEmpty else { return }
+        let fresh = pool.filter { !seenIds.contains($0.id) }
+        let source = fresh.isEmpty ? pool : fresh
+        guard let picked = source.randomElement()?.id else { return }
+        drawnId = picked
+        seenIds = fresh.isEmpty ? [picked] : seenIds.union([picked])
     }
 
     private func distanceText(_ place: OutingPlaceDTO) -> String? {
@@ -654,7 +665,6 @@ struct OutingPlayView: View {
               location.horizontalAccuracy > 0,
               location.horizontalAccuracy <= 50 else {
             hereDetail = ""
-            cityNote = "现在先从南京抽"
             return
         }
         here = location.coordinate
@@ -663,8 +673,6 @@ struct OutingPlayView: View {
             longitude: location.coordinate.longitude
         )
         hereDetail = described?.detail ?? ""
-        let city = described?.city ?? ""
-        cityNote = city.contains("南京") ? "" : "现在先从南京抽"
     }
 
     private func run(_ success: String, _ work: () async throws -> Void) async {

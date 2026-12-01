@@ -25,6 +25,11 @@ const pageSchema = z.object({
   offset: z.coerce.number().int().min(0).default(0),
 });
 
+const userListSchema = pageSchema.extend({
+  status: z.enum(['all', 'active', 'disabled']).default('all'),
+  linked: z.enum(['all', 'yes', 'no']).default('all'),
+});
+
 const linkQuerySchema = pageSchema.extend({
   status: z.enum(['active', 'ended']).default('active'),
 });
@@ -139,6 +144,36 @@ function likeTerm(value: string | undefined) {
   if (!trimmed) return null;
   return `%${trimmed}%`;
 }
+
+function safeLovingDays(togetherDate: string | null, today: string) {
+  if (!togetherDate || !/^\d{4}-\d{2}-\d{2}$/.test(togetherDate)) return null;
+  try {
+    return lovingDays(togetherDate, today);
+  } catch {
+    return null;
+  }
+}
+
+const userFilterSql = `
+  ($1::text is null or u.phone ilike $1 or u.nickname ilike $1)
+  and (
+    $2::text = 'all'
+    or ($2 = 'active' and u.disabled_at is null)
+    or ($2 = 'disabled' and u.disabled_at is not null)
+  )
+  and (
+    $3::text = 'all'
+    or ($3 = 'yes' and exists (
+      select 1 from couple_links active_link
+      where active_link.status = 'active'
+        and (active_link.user_a_id = u.id or active_link.user_b_id = u.id)
+    ))
+    or ($3 = 'no' and not exists (
+      select 1 from couple_links active_link
+      where active_link.status = 'active'
+        and (active_link.user_a_id = u.id or active_link.user_b_id = u.id)
+    ))
+  )`;
 
 async function writeAudit(
   client: AppContext['db'] | PoolClient,
@@ -278,36 +313,41 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
   });
 
   app.get('/api/admin/users', auth, async (request) => {
-    const query = pageSchema.parse(request.query);
+    const query = userListSchema.parse(request.query);
     const term = likeTerm(query.q);
+    const filter = [term, query.status, query.linked];
     const rows = await db.query(
       `select u.id, u.phone, u.nickname, u.gender,
               u.birthday::text as birthday,
               u.profile_completed as "profileCompleted",
               u.created_at as "createdAt",
               u.disabled_at as "disabledAt",
+              (select max(coalesce(s.last_used_at, s.created_at))
+                 from auth_sessions s where s.user_id = u.id) as "lastSeenAt",
               (l.id is not null) as linked,
-              case when l.user_a_id = u.id then pb.nickname else pa.nickname end as "partnerNickname"
+              case when l.id is null then null
+                   when l.user_a_id = u.id then pb.nickname
+                   else pa.nickname end as "partnerNickname"
        from users u
        left join couple_links l
          on l.status = 'active' and (l.user_a_id = u.id or l.user_b_id = u.id)
        left join users pa on pa.id = l.user_a_id
        left join users pb on pb.id = l.user_b_id
-       where ($1::text is null or u.phone ilike $1 or u.nickname ilike $1)
+       where ${userFilterSql}
        order by u.created_at desc
-       limit $2 offset $3`,
-      [term, query.limit, query.offset],
+       limit $4 offset $5`,
+      [...filter, query.limit, query.offset],
     );
     const total = await db.query<{ count: number }>(
-      `select count(*)::int as count from users u
-       where ($1::text is null or u.phone ilike $1 or u.nickname ilike $1)`,
-      [term],
+      `select count(*)::int as count from users u where ${userFilterSql}`,
+      filter,
     );
     return {
       items: rows.rows.map((row) => ({
         ...row,
         createdAt: iso(row.createdAt),
         disabledAt: iso(row.disabledAt),
+        lastSeenAt: iso(row.lastSeenAt),
       })),
       total: total.rows[0]?.count ?? 0,
     };
@@ -322,14 +362,18 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
       gender: string | null;
       birthday: string | null;
       profileCompleted: boolean;
-      personalSpaceId: string | null;
+      hasAvatar: boolean;
+      hasCoupleCover: boolean;
       createdAt: Date;
+      updatedAt: Date;
       disabledAt: Date | null;
     }>(
       `select id, phone, nickname, gender, birthday::text as birthday,
               profile_completed as "profileCompleted",
-              personal_space_id as "personalSpaceId",
-              created_at as "createdAt", disabled_at as "disabledAt"
+              (avatar_asset_id is not null) as "hasAvatar",
+              (couple_cover_asset_id is not null) as "hasCoupleCover",
+              created_at as "createdAt", updated_at as "updatedAt",
+              disabled_at as "disabledAt"
        from users where id = $1`,
       [id],
     );
@@ -341,10 +385,12 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
       partnerId: string;
       partnerPhone: string;
       partnerNickname: string;
+      partnerDisabledAt: Date | null;
       createdAt: Date;
     }>(
       `select l.id, l.together_date::text as "togetherDate", l.created_at as "createdAt",
-              p.id as "partnerId", p.phone as "partnerPhone", p.nickname as "partnerNickname"
+              p.id as "partnerId", p.phone as "partnerPhone", p.nickname as "partnerNickname",
+              p.disabled_at as "partnerDisabledAt"
        from couple_links l
        join users p on p.id = case when l.user_a_id = $1 then l.user_b_id else l.user_a_id end
        where l.status = 'active' and (l.user_a_id = $1 or l.user_b_id = $1)`,
@@ -352,27 +398,129 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
     );
     const couple = link.rows[0] ?? null;
     const binds = await db.query(
-      `select r.id, r.status, r.created_at as "createdAt", r.expires_at as "expiresAt",
+      `select r.id, r.status, r.created_at as "createdAt",
+              r.expires_at as "expiresAt", r.resolved_at as "resolvedAt",
+              r.requester_id = $1 as "outgoing",
               ru.phone as "requesterPhone", ru.nickname as "requesterNickname",
               tu.phone as "targetPhone", tu.nickname as "targetNickname"
        from couple_bind_requests r
        join users ru on ru.id = r.requester_id
        join users tu on tu.id = r.target_user_id
-       where r.status = 'pending' and (r.requester_id = $1 or r.target_user_id = $1)
-       order by r.created_at desc`,
+       where r.requester_id = $1 or r.target_user_id = $1
+       order by r.created_at desc
+       limit 20`,
       [id],
     );
-    const counts = await db.query<{ media: number; letters: number; anniversaries: number }>(
+    const unbindings = await db.query(
+      `select ur.id, ur.status, ur.created_at as "createdAt", ur.resolved_at as "resolvedAt",
+              (ur.requested_by = $1) as "requestedByUser"
+       from unbinding_requests ur
+       join users u on u.id = $1
+       left join couple_links l
+         on l.status = 'active' and (l.user_a_id = u.id or l.user_b_id = u.id)
+       where ur.space_id = u.personal_space_id or ur.space_id = l.lover_space_id
+       order by ur.created_at desc
+       limit 20`,
+      [id],
+    );
+    const counts = await db.query<{
+      media: number;
+      outingMedia: number;
+      letters: number;
+      capsules: number;
+      anniversaries: number;
+    }>(
       `select
          (select count(*)::int from media_items m
-           where m.space_id = $2::uuid or m.space_id = $3::uuid) as media,
-         (select count(*)::int from letters l
-           where l.space_id = $2::uuid or l.space_id = $3::uuid) as letters,
+           where m.uploader_id = u.id
+              or m.space_id = u.personal_space_id
+              or m.space_id = l.lover_space_id) as media,
+         (select count(*)::int from media_items m
+           where m.origin = 'outing'
+             and (m.uploader_id = u.id or m.space_id = l.lover_space_id)) as "outingMedia",
+         (select count(*)::int from letters lt
+           where lt.sender_id = u.id
+              or lt.space_id = u.personal_space_id
+              or lt.space_id = l.lover_space_id) as letters,
+         (select count(*)::int from letters lt
+           where lt.type = 'capsule'
+             and (lt.sender_id = u.id
+               or lt.space_id = u.personal_space_id
+               or lt.space_id = l.lover_space_id)) as capsules,
          (select count(*)::int from anniversaries a
-           where a.space_id = $2::uuid or a.space_id = $3::uuid) as anniversaries`,
-      [id, profile.personalSpaceId, couple ? await loverSpaceId(db, couple.id) : null],
+           where a.created_by = u.id
+              or a.space_id = u.personal_space_id
+              or a.space_id = l.lover_space_id) as anniversaries
+       from users u
+       left join couple_links l
+         on l.status = 'active' and (l.user_a_id = u.id or l.user_b_id = u.id)
+       where u.id = $1`,
+      [id],
+    );
+    const anniversaries = await db.query(
+      `select a.title, a.date::text as "anniversaryDate", a.type, a.ownership
+       from anniversaries a
+       join users u on u.id = $1
+       left join couple_links l
+         on l.status = 'active' and (l.user_a_id = u.id or l.user_b_id = u.id)
+       where a.created_by = u.id
+          or a.space_id = u.personal_space_id
+          or a.space_id = l.lover_space_id
+       order by a.date desc
+       limit 30`,
+      [id],
+    );
+    const outingSummary = await db.query<{
+      pending: number;
+      accepted: number;
+      declined: number;
+      cancelled: number;
+    }>(
+      `select
+         count(*) filter (where status = 'pending')::int as pending,
+         count(*) filter (where status = 'accepted')::int as accepted,
+         count(*) filter (where status = 'declined')::int as declined,
+         count(*) filter (where status = 'cancelled')::int as cancelled
+       from outing_invites
+       where initiator_id = $1 or recipient_id = $1`,
+      [id],
+    );
+    const outings = await db.query(
+      `select i.id, i.status, i.created_at as "createdAt", i.resolved_at as "resolvedAt",
+              i.meet_at as "meetAt", p.name as "placeName",
+              case when i.initiator_id = $1 then 'initiator' else 'recipient' end as role
+       from outing_invites i
+       join outing_places p on p.id = i.place_id
+       where i.initiator_id = $1 or i.recipient_id = $1
+       order by i.created_at desc
+       limit 20`,
+      [id],
+    );
+    const sessions = await db.query<{ total: number; active: number; lastSeenAt: Date | null }>(
+      `select count(*)::int as total,
+              count(*) filter (where revoked_at is null and expires_at > now())::int as active,
+              max(coalesce(last_used_at, created_at)) as "lastSeenAt"
+       from auth_sessions
+       where user_id = $1`,
+      [id],
+    );
+    const audits = await db.query(
+      `select l.action, l.summary, l.created_at as "createdAt", a.display_name as "adminName"
+       from admin_audit_logs l
+       join admin_users a on a.id = l.admin_user_id
+       where l.target_type = 'user' and l.target_id = $1
+       order by l.created_at desc
+       limit 20`,
+      [id],
     );
     const today = userCalendarDate();
+    const count = counts.rows[0] ?? {
+      media: 0, outingMedia: 0, letters: 0, capsules: 0, anniversaries: 0,
+    };
+    const session = sessions.rows[0] ?? { total: 0, active: 0, lastSeenAt: null };
+    const outingCount = outingSummary.rows[0] ?? {
+      pending: 0, accepted: 0, declined: 0, cancelled: 0,
+    };
     return {
       user: {
         id: profile.id,
@@ -381,26 +529,61 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
         gender: profile.gender,
         birthday: profile.birthday,
         profileCompleted: profile.profileCompleted,
+        hasAvatar: profile.hasAvatar,
+        hasCoupleCover: profile.hasCoupleCover,
         createdAt: iso(profile.createdAt),
+        updatedAt: iso(profile.updatedAt),
         disabledAt: iso(profile.disabledAt),
+      },
+      activity: {
+        lastSeenAt: iso(session.lastSeenAt),
+        activeSessions: session.active ?? 0,
+        sessionCount: session.total ?? 0,
       },
       couple: couple
         ? {
           id: couple.id,
           togetherDate: couple.togetherDate,
-          lovingDays: couple.togetherDate ? lovingDays(couple.togetherDate, today) : null,
+          lovingDays: safeLovingDays(couple.togetherDate, today),
           partnerId: couple.partnerId,
           partnerPhone: couple.partnerPhone,
           partnerNickname: couple.partnerNickname,
+          partnerDisabled: couple.partnerDisabledAt != null,
           createdAt: iso(couple.createdAt),
         }
         : null,
-      pendingBinds: binds.rows.map((row) => ({
+      binds: binds.rows.map((row) => ({
         ...row,
         createdAt: iso(row.createdAt),
         expiresAt: iso(row.expiresAt),
+        resolvedAt: iso(row.resolvedAt),
       })),
-      counts: counts.rows[0] ?? { media: 0, letters: 0, anniversaries: 0 },
+      unbindings: unbindings.rows.map((row) => ({
+        ...row,
+        createdAt: iso(row.createdAt),
+        resolvedAt: iso(row.resolvedAt),
+      })),
+      content: {
+        media: count.media ?? 0,
+        outingMedia: count.outingMedia ?? 0,
+        letters: count.letters ?? 0,
+        capsules: count.capsules ?? 0,
+        anniversaries: count.anniversaries ?? 0,
+      },
+      anniversaries: anniversaries.rows,
+      outings: {
+        ...outingCount,
+        recent: outings.rows.map((row) => ({
+          ...row,
+          createdAt: iso(row.createdAt),
+          resolvedAt: iso(row.resolvedAt),
+          meetAt: iso(row.meetAt),
+        })),
+      },
+      audits: audits.rows.map((row) => ({
+        ...row,
+        createdAt: iso(row.createdAt),
+      })),
     };
   });
 
@@ -779,14 +962,6 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
     await writeAudit(db, admin.id, 'quote.delete', 'quote', String(id), '删除每日一句');
     return { ok: true };
   });
-}
-
-async function loverSpaceId(db: AppContext['db'], linkId: string) {
-  const result = await db.query<{ loverSpaceId: string }>(
-    `select lover_space_id as "loverSpaceId" from couple_links where id = $1`,
-    [linkId],
-  );
-  return result.rows[0]?.loverSpaceId ?? null;
 }
 
 async function setUserDisabled(

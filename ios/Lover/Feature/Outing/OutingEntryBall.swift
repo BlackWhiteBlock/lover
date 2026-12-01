@@ -32,7 +32,7 @@ struct OutingEntryBall: UIViewRepresentable {
 
 final class BallCanvas: UIView {
     let ball = UIView()
-    private let icon = UIImageView()
+    private let mark = UILabel()
     private let dot = UIView()
     var onOpen: () -> Void = {}
     var showDot = false { didSet { dot.isHidden = !showDot } }
@@ -48,11 +48,12 @@ final class BallCanvas: UIView {
         ball.layer.shadowOpacity = 0.16
         ball.layer.shadowRadius = 6
         ball.layer.shadowOffset = CGSize(width: 0, height: 4)
-        let image = UIImage(systemName: "mappin.and.ellipse", withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .semibold))
-        icon.image = image
-        icon.tintColor = .white
-        icon.frame = CGRect(x: 16, y: 16, width: 24, height: 24)
-        ball.addSubview(icon)
+        mark.text = "玩"
+        mark.textColor = .white
+        mark.font = .systemFont(ofSize: 22, weight: .medium)
+        mark.textAlignment = .center
+        mark.frame = CGRect(x: 0, y: 0, width: 56, height: 56)
+        ball.addSubview(mark)
         dot.frame = CGRect(x: 42, y: 6, width: 8, height: 8)
         dot.layer.cornerRadius = 4
         dot.backgroundColor = UIColor(red: 0xE5 / 255, green: 0x39 / 255, blue: 0x35 / 255, alpha: 1)

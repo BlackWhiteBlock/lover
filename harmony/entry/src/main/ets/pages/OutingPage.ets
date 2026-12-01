@@ -1,7 +1,7 @@
 /**
  * 去哪玩 — 对齐安卓 OutingScreen / OutingMemoryScreen。
  */
-import { AppNav } from '../core/nav/AppNav'
+import { AppDialog, AppNav } from '../core/nav/AppNav'
 import { AppViewModel } from '../core/data/AppViewModel'
 import { Colors, CoupleMood, FontSizes, Radii } from '../core/design/Theme'
 import { SoftTextField, LoverDateField } from '../core/design/SoftInputs'
@@ -39,6 +39,7 @@ struct OutingPage {
   @State places: OutingPlace[] = []
   @State categories: string[] = []
   @State drawnId: string = ''
+  @State seenIds: string[] = []
   @State category: string = ''
   @State visitedIds: string[] = []
   @State skipVisited: boolean = false
@@ -60,7 +61,6 @@ struct OutingPage {
   @State pickMinute: number = 0
   private readonly radiusChoices: number[] = [0, 1, 3, 5, 10]
   @State invite: OutingInvite | null = null
-  @State cityNote: string = ''
   @State hereDetail: string = ''
   @State busy: boolean = false
   @State message: string = ''
@@ -275,18 +275,29 @@ struct OutingPage {
 
   private pickNext(): void {
     const places = this.drawPool()
-    const pool: OutingPlace[] = []
-    for (const place of places) {
-      if (place.id !== this.drawnId) {
-        pool.push(place)
-      }
-    }
-    const source = pool.length > 0 ? pool : places
-    if (source.length === 0) {
+    if (places.length === 0) {
       return
     }
-    const index = Math.floor(Math.random() * source.length)
-    this.drawnId = source[index].id
+    const fresh: OutingPlace[] = []
+    for (const place of places) {
+      if (this.seenIds.indexOf(place.id) < 0) {
+        fresh.push(place)
+      }
+    }
+    const restart = fresh.length === 0
+    const source = restart ? places : fresh
+    const picked = source[Math.floor(Math.random() * source.length)].id
+    this.drawnId = picked
+    if (restart) {
+      this.seenIds = [picked]
+      return
+    }
+    const next: string[] = []
+    for (const id of this.seenIds) {
+      next.push(id)
+    }
+    next.push(picked)
+    this.seenIds = next
   }
 
   private async chooseRadius(km: number): Promise<void> {
@@ -354,16 +365,12 @@ struct OutingPage {
       const location = await geoLocationManager.getCurrentLocation(request)
       if (!(location.accuracy > 0 && location.accuracy <= 50)) {
         this.hereDetail = ''
-        this.cityNote = '现在先从南京抽'
         return
       }
       const described = await this.vm.repository.describeHere(location.latitude, location.longitude)
-      const city = described.city ?? ''
       this.hereDetail = described.detail ?? ''
-      this.cityNote = city.indexOf('南京') >= 0 ? '' : '现在先从南京抽'
     } catch (_e) {
       this.hereDetail = ''
-      this.cityNote = '现在先从南京抽'
     }
   }
 
@@ -455,9 +462,6 @@ struct OutingPage {
         .width('100%')
         .justifyContent(FlexAlign.SpaceBetween)
         .alignItems(VerticalAlign.Bottom)
-        if (this.cityNote.length > 0) {
-          Text(this.cityNote).fontSize(FontSizes.bodySmall).fontColor(this.mood.stone)
-        }
         if (this.invite === null) {
           Row({ space: 10 }) {
             Column() {
@@ -516,23 +520,6 @@ struct OutingPage {
               .fontColor(this.mood.stone)
           }
         }
-        if (this.invite === null) {
-          Row() {
-            Checkbox()
-              .select(this.skipVisited)
-              .selectedColor(this.mood.soft)
-              .shape(CheckBoxShape.ROUNDED_SQUARE)
-              .width(18)
-              .height(18)
-              .onChange((value: boolean) => { this.skipVisited = value })
-            Text('不去已经去过的')
-              .fontSize(FontSizes.bodySmall)
-              .fontColor(this.mood.stone)
-              .margin({ left: 4 })
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-        }
         this.placeCard(this.cardPlace(), this.cardIdle(), this.distanceText(this.cardPlace()))
         if (this.currentMeetText().length > 0) {
           Text(this.currentMeetText())
@@ -544,6 +531,7 @@ struct OutingPage {
         if (this.invite === null) {
           if (this.drawnPlace() === null) {
             this.roseButton('去哪玩', () => { this.pickNext() })
+            this.StrangePlaceCheck()
           } else {
             Row({ space: 10 }) {
               Column() {
@@ -620,6 +608,7 @@ struct OutingPage {
               .width('100%')
               .textAlign(TextAlign.Center)
               .onClick(() => { this.pickNext() })
+            this.StrangePlaceCheck()
           }
         } else if (this.inviteRole() === 'recipient') {
           Text(`你的另一半随机了一个地方，我们一起去 ${this.currentPlaceName()} 玩呀`)
@@ -774,6 +763,7 @@ struct OutingPage {
     .height(280)
     .borderRadius(Radii.large)
     .clip(true)
+    .margin({ top: this.invite === null ? 8 : 0 })
   }
 
   @Builder
@@ -937,6 +927,34 @@ struct OutingPage {
     }
     .width('100%')
     .padding({ left: 22, right: 22, bottom: 28 })
+  }
+
+  @Builder
+  StrangePlaceCheck() {
+    Row() {
+      Checkbox()
+        .select(this.skipVisited)
+        .selectedColor(this.mood.soft)
+        .shape(CheckBoxShape.ROUNDED_SQUARE)
+        .width(18)
+        .height(18)
+        .onChange((value: boolean) => { this.onSkipVisited(value) })
+      Text('去个陌生的地方约会')
+        .fontSize(FontSizes.bodySmall)
+        .fontColor(this.mood.stone)
+        .margin({ left: 4 })
+    }
+    .width('100%')
+    .justifyContent(FlexAlign.Center)
+    .alignItems(VerticalAlign.Center)
+    .margin({ top: 2 })
+  }
+
+  private onSkipVisited(value: boolean): void {
+    this.skipVisited = value
+    if (value) {
+      AppDialog.notice('去个陌生的地方约会', '选中后，会排除已接收过邀请的地方')
+    }
   }
 
   @Builder
