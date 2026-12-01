@@ -16,6 +16,7 @@ import {
   IncomingBindRequest, OutgoingBindRequest,
   PartnerActivityEvent, JsonMap, DailyQuote,
   MediaUnreadPage, MediaUnreadSummary,
+  PendingBindsResponse,
   OutingPlace, OutingPlaceCategory, OutingInvite, PendingOutingMemory, MediaFileInput, MediaEditStep, HereAddress,
 } from '../model/Models'
 import type {
@@ -388,12 +389,14 @@ export class AppRepository {
     let meResult: MeResponse | null = null
     let bootstrapResult: BootstrapResponse | null = null
     let coupleBase: CoupleSpace | null = null
+    let pendingResult: PendingBindsResponse | null = null
 
     if (fetchMe) {
       const results = await Promise.allSettled([
         this.api.me(),
         this.api.bootstrap(),
         this.api.coupleSpace(),
+        this.api.pendingBinds(),
       ])
       if (results[0].status === 'fulfilled') {
         meResult = results[0].value as MeResponse
@@ -404,10 +407,14 @@ export class AppRepository {
       if (results[2].status === 'fulfilled') {
         coupleBase = CoupleSpace.fromJson(results[2].value as JsonMap)
       }
+      if (results[3].status === 'fulfilled') {
+        pendingResult = results[3].value as PendingBindsResponse
+      }
     } else {
       const results = await Promise.allSettled([
         this.api.bootstrap(),
         this.api.coupleSpace(),
+        this.api.pendingBinds(),
       ])
       if (results[0].status === 'fulfilled') {
         bootstrapResult = results[0].value as BootstrapResponse
@@ -415,9 +422,12 @@ export class AppRepository {
       if (results[1].status === 'fulfilled') {
         coupleBase = CoupleSpace.fromJson(results[1].value as JsonMap)
       }
+      if (results[2].status === 'fulfilled') {
+        pendingResult = results[2].value as PendingBindsResponse
+      }
     }
 
-    if (!meResult && !bootstrapResult && !coupleBase) {
+    if (!meResult && !bootstrapResult && !coupleBase && !pendingResult) {
       throw new BackendException('REFRESH_FAILED', '刷新失败，请检查网络后重试')
     }
 
@@ -425,7 +435,6 @@ export class AppRepository {
     let needsTogetherDate = previous.needsTogetherDate
     let dailyQuote = previous.dailyQuote
     let coupleLinkId = previous.coupleLinkId
-    let linked = previous.linked
     let mediaItems: MediaItem[] = previous.media
 
     if (bootstrapResult) {
@@ -436,7 +445,6 @@ export class AppRepository {
         dailyQuote = DailyQuote.fromJson(bootstrapResult.dailyQuote)
       }
       coupleLinkId = bootstrapResult.coupleLinkId ?? coupleLinkId
-      linked = bootstrapResult.linked || linked
       const recent = bootstrapResult.recentMedia ?? []
       if (recent.length > 0) {
         const raw = recent.map((m) => MediaItem.fromJson(m as JsonMap))
@@ -446,19 +454,40 @@ export class AppRepository {
       }
     }
 
+    const incoming = pendingResult
+      ? pendingResult.incoming
+      : (coupleBase ? coupleBase.pendingIncomingBinds : previous.pendingIncomingBinds)
+    const outgoing = pendingResult
+      ? (pendingResult.outgoing.length > 0 ? pendingResult.outgoing[0] : null)
+      : (coupleBase ? coupleBase.pendingOutgoingBind : previous.pendingOutgoingBind)
+    let couple = coupleBase ?? (pendingResult ? new CoupleSpace() : previous.couple)
+    if (couple) {
+      couple.pendingIncomingBinds = incoming
+      couple.pendingOutgoingBind = outgoing
+    }
+
+    // 服务端任一首页快照确认已绑定才为 true；不能与旧本地值做粘性 OR，
+    // 否则解绑后的 false 永远无法落地。
+    const linked = meResult?.linked === true ||
+      bootstrapResult?.linked === true ||
+      coupleBase?.linked === true
+
     this.tokenStore.update((s) => {
       if (meResult) {
         s.user = User.fromJson(meResult.user)
-        s.activeSpaceId = meResult.activeSpaceId ?? s.activeSpaceId
-        s.personalSpaceId = meResult.personalSpaceId ?? s.personalSpaceId
-        s.loverSpaceId = meResult.loverSpaceId ?? s.loverSpaceId
-        s.linked = meResult.linked || linked
+        s.profileCompleted = meResult.profileCompleted || s.user.profileCompleted
       }
-      if (coupleBase) {
-        s.couple = coupleBase
-      }
-      s.coupleLinkId = coupleLinkId
+      s.activeSpaceId = meResult?.activeSpaceId ??
+        (bootstrapResult?.space.id as string | null | undefined) ??
+        couple?.id ??
+        s.activeSpaceId
+      s.personalSpaceId = meResult?.personalSpaceId ?? couple?.personalSpaceId ?? s.personalSpaceId
+      s.loverSpaceId = meResult?.loverSpaceId ?? couple?.loverSpaceId ?? s.loverSpaceId
+      s.coupleLinkId = bootstrapResult?.coupleLinkId ?? couple?.coupleLinkId ?? coupleLinkId
       s.linked = linked
+      s.couple = couple
+      s.pendingIncomingBinds = incoming
+      s.pendingOutgoingBind = outgoing
       s.lovingDays = lovingDays
       s.needsTogetherDate = needsTogetherDate
       s.dailyQuote = dailyQuote
@@ -551,6 +580,7 @@ export class AppRepository {
     await this.call(() => this.api.completeOuting(id))
     await this.refreshOutingState(true)
     try { await this.refreshMedia() } catch (_e) { /* gallery refresh is best-effort */ }
+    try { await this.refreshHomeEssentials(false) } catch (_e) { /* home refresh is best-effort */ }
   }
 
   async abandonOuting(id: string): Promise<void> {
