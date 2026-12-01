@@ -167,18 +167,35 @@ extension AppRepository {
     }
 
     func addAnniversary(title: String, date: String, type: String) async throws {
-        _ = try await api.createAnniversary(AnniversaryBody(title: title.trimmingCharacters(in: .whitespacesAndNewlines), date: date, type: type))
-        session.anniversaries = (try? await api.anniversaries())?.items ?? session.anniversaries
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw BackendError(code: "EMPTY", message: "请填写纪念日名称") }
+        let created = try await api.createAnniversary(AnniversaryBody(title: trimmed, date: date, type: type))
+        if let page = try? await api.anniversaries() {
+            session.anniversaries = page.items
+        } else {
+            session.anniversaries.insert(created, at: 0)
+        }
     }
 
     func updateAnniversary(id: String, title: String, date: String, type: String) async throws {
-        _ = try await api.updateAnniversary(id: id, body: AnniversaryBody(title: title.trimmingCharacters(in: .whitespacesAndNewlines), date: date, type: type))
-        session.anniversaries = (try? await api.anniversaries())?.items ?? session.anniversaries
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw BackendError(code: "EMPTY", message: "请填写纪念日名称") }
+        let updated = try await api.updateAnniversary(id: id, body: AnniversaryBody(title: trimmed, date: date, type: type))
+        if let page = try? await api.anniversaries() {
+            session.anniversaries = page.items
+        } else if let index = session.anniversaries.firstIndex(where: { $0.id == id }) {
+            session.anniversaries[index] = updated
+        }
     }
 
     func deleteAnniversary(id: String) async throws {
         try await api.deleteAnniversary(id: id)
         session.anniversaries.removeAll { $0.id == id }
+    }
+
+    func anniversaryCoverURL(assetId: String) async -> String? {
+        guard !assetId.isEmpty else { return nil }
+        return try? await api.signAsset(id: assetId, variant: "original").url
     }
 
     func addLetter(title: String, content: String, type: String, unlockDate: String?, unlockOnBind: Bool) async throws {

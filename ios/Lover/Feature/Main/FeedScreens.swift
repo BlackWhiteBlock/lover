@@ -257,27 +257,24 @@ struct AnniversaryPage: View {
                     Text("把重要的日子珍藏在这里").foregroundStyle(mood.stone).frame(maxWidth: .infinity).padding(.top, 20)
                 }
                 ForEach(repository.session.anniversaries) { item in
-                    Button { editing = item } label: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(item.title).font(.system(size: 18, weight: .semibold, design: .serif))
-                            Text(item.date).foregroundStyle(mood.stone)
-                            if let countdown = item.countdown {
-                                Text(countdown.reached ? "就是今天" : "还有 \(countdown.days) 天").foregroundStyle(mood.soft)
-                            }
-                            Text(item.type == "milestone" ? "里程碑" : "年度纪念").font(.system(size: 12)).foregroundStyle(mood.stone)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(20)
-                        .background(.white.opacity(0.92), in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal, 18)
+                    AnniversaryCard(item: item) { editing = item }
                 }
                 Button { editing = Anniversary.empty } label: {
-                    Text("添加新的纪念日").foregroundStyle(mood.soft).frame(maxWidth: .infinity).padding(.vertical, 18)
+                    Label("添加新的纪念日", systemImage: "plus")
+                        .font(.system(size: 13))
+                        .foregroundStyle(mood.soft)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 56)
+                        .background(mood.softSurface.opacity(0.35), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                .stroke(mood.soft.opacity(0.35), style: StrokeStyle(lineWidth: 1.5, dash: [10, 8]))
+                        }
                 }
+                .buttonStyle(.plain)
                 .padding(.horizontal, 18)
             }
+            .padding(.bottom, 24)
         }
         .onChange(of: openCreate.wrappedValue) { _, open in
             if open {
@@ -303,6 +300,78 @@ private enum LetterHistoryFilter: String, CaseIterable {
         case .received: return "received"
         case .sent: return "sent"
         case .capsule: return "capsule"
+        }
+    }
+}
+
+private struct AnniversaryCard: View {
+    @Environment(\.mood) private var mood
+    @Environment(AppRepository.self) private var repository
+    var item: Anniversary
+    var onOpen: () -> Void
+    @State private var coverURL: String?
+
+    var body: some View {
+        Button(action: onOpen) {
+            ZStack(alignment: .leading) {
+                LinearGradient(
+                    colors: [mood.blush, mood.peach.opacity(0.6)],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                if let coverURL, let url = URL(string: coverURL) {
+                    AsyncImage(url: url) { phase in
+                        if let image = phase.image {
+                            image.resizable().scaledToFill()
+                        } else {
+                            Color.clear
+                        }
+                    }
+                }
+                LinearGradient(
+                    colors: [.black.opacity(0.45), .clear],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                VStack(alignment: .leading) {
+                    Text(item.type == "milestone" ? "里程碑" : "年度纪念")
+                        .font(.system(size: 10))
+                        .tracking(1.2)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(.white.opacity(0.2), in: Capsule())
+                    Spacer()
+                    Text(item.title)
+                        .font(.system(size: 22, weight: .semibold, design: .serif))
+                        .foregroundStyle(.white)
+                    Text(item.date)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.white.opacity(0.7))
+                    HStack(alignment: .lastTextBaseline, spacing: 4) {
+                        Text("还有").font(.system(size: 13)).foregroundStyle(.white.opacity(0.7))
+                        Text(item.countdown?.reached == true ? "✓" : item.countdown.map { "\($0.days)" } ?? "—")
+                            .font(.system(size: 28, design: .serif))
+                            .foregroundStyle(.white)
+                        Text(item.countdown?.reached == true ? "已达成" : "天")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.white.opacity(0.7))
+                    }
+                    .padding(.top, 4)
+                }
+                .padding(24)
+            }
+            .frame(height: 192)
+            .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 18)
+        .task(id: item.coverAssetId) {
+            if let assetId = item.coverAssetId {
+                coverURL = await repository.anniversaryCoverURL(assetId: assetId)
+            } else {
+                coverURL = nil
+            }
         }
     }
 }
@@ -726,6 +795,7 @@ struct MemoryComposeSheet: View {
 
 struct AnniversaryEditor: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.mood) private var mood
     @Environment(AppRepository.self) private var repository
     @Environment(NoticeCenter.self) private var notices
     var item: Anniversary?
@@ -733,50 +803,112 @@ struct AnniversaryEditor: View {
     @State private var date = Date()
     @State private var yearly = true
     @State private var confirmDelete = false
+    @State private var busy = false
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 16) {
-                Text(item == nil ? "新的纪念日" : "编辑纪念日").font(.system(size: 24, design: .serif))
-                Text("年度会循环倒数，里程碑指向那天").font(.system(size: 13)).foregroundStyle(.secondary)
-                HStack {
-                    Button("年度纪念") { yearly = true }.buttonStyle(.bordered).tint(yearly ? .pink : .gray)
-                    Button("里程碑") { yearly = false }.buttonStyle(.bordered).tint(yearly ? .gray : .pink)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    Text(item == nil
+                         ? (mood.solo ? "把重要的日子好好放进日历" : "把重要的日子好好放进我们的日历")
+                         : "修改这个重要的日子")
+                        .font(.system(size: 13))
+                        .foregroundStyle(mood.stone)
+                    HStack(spacing: 14) {
+                        Image(systemName: "heart.fill")
+                            .font(.system(size: 22))
+                            .foregroundStyle(mood.soft)
+                            .frame(width: 52, height: 52)
+                            .background(.white.opacity(0.7), in: Circle())
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("纪念类型").font(.system(size: 16, weight: .semibold)).foregroundStyle(mood.accent)
+                            Text("年度会循环倒数，里程碑指向那天").font(.system(size: 13)).foregroundStyle(mood.stone)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(20)
+                    .background(mood.blush.opacity(0.65), in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+                    HStack(spacing: 10) {
+                        anniversaryTypeButton("年度纪念", selected: yearly) { yearly = true }
+                        anniversaryTypeButton("里程碑", selected: !yearly) { yearly = false }
+                    }
+                    SoftField(label: "纪念日名称", text: $title, placeholder: "例如：正式在一起", limit: 30)
+                    DatePicker("纪念日期", selection: $date, displayedComponents: .date)
+                        .tint(mood.soft)
+                        .padding(.horizontal, 14)
+                        .frame(height: 52)
+                        .background(.white, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(mood.softOutline)
+                        }
+                    Button(busy ? "保存中…" : "保存") { Task { await save() } }
+                        .buttonStyle(LoverPrimaryButtonStyle())
+                        .disabled(!canSave)
+                    if item != nil {
+                        Button("删除此纪念日") { confirmDelete = true }
+                            .foregroundStyle(mood.error)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 48)
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                    .stroke(mood.error.opacity(0.5))
+                            }
+                            .disabled(busy)
+                            .padding(.top, 12)
+                    }
                 }
-                SoftField(label: "纪念日名称", text: $title, placeholder: "例如：正式在一起", limit: 30)
-                DatePicker("纪念日期", selection: $date, displayedComponents: .date)
-                Button("保存") { Task { await save() } }
-                    .buttonStyle(LoverPrimaryButtonStyle())
-                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                if item != nil {
-                    Button("删除") { confirmDelete = true }.foregroundStyle(.red)
-                }
-                Spacer()
+                .padding(20)
             }
-            .padding(20)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
+            .background(mood.background)
+            .navigationTitle(item == nil ? "新建纪念日" : "编辑纪念日")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("返回") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") { Task { await save() } }.disabled(!canSave)
+                }
+            }
         }
         .onAppear {
             title = item?.title ?? ""
             yearly = item?.type != "milestone"
-            if let raw = item?.date, let parsed = dateFromDay(raw) { date = parsed }
+            if let raw = item?.date, let parsed = dateFromDay(raw) {
+                date = parsed
+            } else {
+                date = Calendar.current.date(byAdding: .month, value: 1, to: Date()) ?? Date()
+            }
         }
         .alert("确认删除", isPresented: $confirmDelete) {
             Button("取消", role: .cancel) {}
             Button("删除", role: .destructive) {
-                Task {
-                    if let id = item?.id {
-                        try? await repository.deleteAnniversary(id: id)
-                        dismiss()
-                    }
-                }
+                Task { await remove() }
             }
         } message: {
             Text("删除后无法恢复，确定要删除「\(item?.title ?? "")」吗？")
         }
     }
 
+    private var canSave: Bool {
+        !busy && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func anniversaryTypeButton(_ label: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(label, action: action)
+            .font(.system(size: 14))
+            .foregroundStyle(selected ? mood.soft : mood.stone)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(selected ? mood.blush : Color.white, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(selected ? mood.soft.opacity(0.35) : mood.softOutline)
+            }
+    }
+
     private func save() async {
+        guard canSave else { return }
+        busy = true
+        defer { busy = false }
         let type = yearly ? "yearly" : "milestone"
         do {
             if let item {
@@ -787,6 +919,18 @@ struct AnniversaryEditor: View {
             dismiss()
         } catch {
             notices.error((error as? BackendError)?.message ?? "保存失败")
+        }
+    }
+
+    private func remove() async {
+        guard let id = item?.id, !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            try await repository.deleteAnniversary(id: id)
+            dismiss()
+        } catch {
+            notices.error((error as? BackendError)?.message ?? "删除失败")
         }
     }
 }

@@ -1138,11 +1138,35 @@ struct AnniversaryTabContent {
   @Prop mood: MoodPalette
   @Prop @Watch('onEpoch') uiEpoch: number
   @State anniversaries: Anniversary[] = []
+  @State coverUrls: string[] = []
   private vm: AppViewModel = AppViewModel.getInstance()
 
   aboutToAppear(): void { this.reload() }
   onEpoch(): void { this.reload() }
-  reload(): void { this.anniversaries = [...this.vm.data.anniversaries] }
+  reload(): void {
+    this.anniversaries = [...this.vm.data.anniversaries]
+    this.coverUrls = this.anniversaries.map(() => '')
+    this.loadCovers([...this.anniversaries])
+  }
+
+  async loadCovers(items: Anniversary[]): Promise<void> {
+    for (let i = 0; i < items.length; i++) {
+      const assetId = items[i].coverAssetId ?? ''
+      if (assetId.length === 0) {
+        continue
+      }
+      try {
+        const signed = await this.vm.signAssetUrl(assetId)
+        if (this.anniversaries[i]?.id === items[i].id) {
+          const next = [...this.coverUrls]
+          next[i] = signed
+          this.coverUrls = next
+        }
+      } catch (_e) {
+        // 渐变背景是与 Android 一致的封面签名失败降级。
+      }
+    }
+  }
 
   build() {
     Column() {
@@ -1163,29 +1187,52 @@ struct AnniversaryTabContent {
               .padding({ top: 28, bottom: 8 })
           }
         }
-        ForEach(this.anniversaries, (item: Anniversary) => {
+        ForEach(this.anniversaries, (item: Anniversary, index: number) => {
           ListItem() {
-            Column() {
-              Text(item.type === AnniversaryType.YEARLY ? '年度纪念' : '里程碑')
-                .fontSize(FontSizes.labelSmall)
-                .fontFamily(Fonts.LATO_LIGHT)
-                .fontColor(Colors.white)
-                .backgroundColor(this.mood.accent)
-                .borderRadius(Radii.extraSmall)
-                .padding({ left: 10, right: 10, top: 4, bottom: 4 })
-                .alignSelf(ItemAlign.Start)
-              Text(item.title)
-                .fontSize(FontSizes.titleLarge)
-                .fontFamily(Fonts.GARAMOND)
-                .fontColor(Colors.white)
-                .margin({ top: 10 })
-              Text(item.date)
-                .fontSize(FontSizes.bodySmall)
-                .fontFamily(Fonts.LATO)
-                .fontColor(Colors.white)
-                .opacity(0.9)
-                .margin({ top: 4 })
-              if (item.countdown) {
+            Stack({ alignContent: Alignment.Start }) {
+              if ((item.coverAssetId ?? '').length > 0 &&
+                (this.coverUrls[index] ?? '').length > 0) {
+                Image(this.coverUrls[index] ?? '')
+                  .width('100%')
+                  .height('100%')
+                  .objectFit(ImageFit.Cover)
+              } else {
+                Column()
+                  .width('100%')
+                  .height('100%')
+                  .linearGradient({
+                    angle: 90,
+                    colors: [[this.mood.blush, 0], [this.mood.peach, 1]],
+                  })
+              }
+              Column()
+                .width('100%')
+                .height('100%')
+                .linearGradient({
+                  angle: 90,
+                  colors: [['rgba(0,0,0,0.45)', 0], ['rgba(0,0,0,0)', 1]],
+                })
+              Column() {
+                Text(item.type === AnniversaryType.MILESTONE ? '里程碑' : '年度纪念')
+                  .fontSize(FontSizes.labelSmall)
+                  .fontFamily(Fonts.LATO_LIGHT)
+                  .fontColor(Colors.white)
+                  .letterSpacing(1.2)
+                  .backgroundColor('rgba(255,255,255,0.2)')
+                  .borderRadius(20)
+                  .padding({ left: 12, right: 12, top: 5, bottom: 5 })
+                  .alignSelf(ItemAlign.Start)
+                Blank()
+                Text(item.title)
+                  .fontSize(FontSizes.titleLarge)
+                  .fontFamily(Fonts.GARAMOND)
+                  .fontColor(Colors.white)
+                Text(item.date)
+                  .fontSize(FontSizes.bodySmall)
+                  .fontFamily(Fonts.LATO)
+                  .fontColor(Colors.white)
+                  .opacity(0.7)
+                  .margin({ top: 4 })
                 Row({ space: 4 }) {
                   Text('还有')
                     .fontSize(FontSizes.bodySmall)
@@ -1193,11 +1240,12 @@ struct AnniversaryTabContent {
                     .fontColor(Colors.white)
                     .opacity(0.7)
                     .margin({ bottom: 4 })
-                  Text(item.countdown.reached ? '✓' : `${item.countdown.days}`)
+                  Text(item.countdown?.reached ? '✓' :
+                    (item.countdown ? `${item.countdown.days}` : '—'))
                     .fontSize(FontSizes.headlineMedium)
                     .fontFamily(Fonts.GARAMOND)
                     .fontColor(Colors.white)
-                  Text(item.countdown.reached ? '已达成' : '天')
+                  Text(item.countdown?.reached ? '已达成' : '天')
                     .fontSize(FontSizes.bodySmall)
                     .fontFamily(Fonts.LATO)
                     .fontColor(Colors.white)
@@ -1207,37 +1255,41 @@ struct AnniversaryTabContent {
                 .alignItems(VerticalAlign.Bottom)
                 .margin({ top: 8 })
               }
+              .width('100%')
+              .height('100%')
+              .padding(24)
+              .alignItems(HorizontalAlign.Start)
             }
             .width('100%')
-            .height(168)
-            .padding(20)
-            .justifyContent(FlexAlign.End)
-            .alignItems(HorizontalAlign.Start)
+            .height(192)
             .borderRadius(Radii.medium)
-            .linearGradient({
-              angle: 135,
-              colors: [[this.mood.accent, 0], [this.mood.soft, 1]],
-            })
+            .clip(true)
             .onClick(() => AppNav.pushAnniversaryCompose(item.id))
           }
         }, (item: Anniversary) => `${item.id}_${this.uiEpoch}`)
 
         ListItem() {
-          Text('+  添加新的纪念日')
-            .fontSize(FontSizes.bodyMedium)
-            .fontFamily(Fonts.LATO)
-            .fontColor(this.mood.accent)
+          Row({ space: 6 }) {
+            Text('+')
+              .fontSize(18)
+              .fontColor(this.mood.soft)
+            Text('添加新的纪念日')
+              .fontSize(FontSizes.bodySmall)
+              .fontFamily(Fonts.LATO)
+              .fontColor(this.mood.soft)
+          }
             .width('100%')
             .height(56)
-            .textAlign(TextAlign.Center)
+            .justifyContent(FlexAlign.Center)
+            .alignItems(VerticalAlign.Center)
             .borderRadius(Radii.small)
-            .border({ width: 1, color: this.mood.softOutline, style: BorderStyle.Dashed })
-            .backgroundColor(this.mood.softSurface)
+            .border({ width: 1.5, color: this.mood.soft, style: BorderStyle.Dashed })
+            .opacity(0.65)
             .onClick(() => AppNav.pushAnniversaryCompose())
         }
       }
       .width('100%')
-      .padding({ left: 16, right: 16, bottom: 24 })
+      .padding({ left: 18, right: 18, bottom: 24 })
       .layoutWeight(1)
       .scrollBar(BarState.Off)
     }
