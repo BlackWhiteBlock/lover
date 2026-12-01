@@ -42,9 +42,19 @@ final class SessionStore {
     func loadFromDisk() {
         accessToken = KeychainStore.read(account: "accessToken")
         refreshToken = KeychainStore.read(account: "refreshToken")
-        if let data = UserDefaults.standard.data(forKey: Self.diskKey),
-           let disk = try? decoder.decode(SessionDisk.self, from: data) {
-            apply(disk)
+        if let data = UserDefaults.standard.data(forKey: Self.diskKey) {
+            if let disk = try? decoder.decode(SessionDisk.self, from: data) {
+                apply(disk)
+                // 读取旧版本缓存后立即按最小字段集覆写，清除曾落盘的敏感资料。
+                persist()
+            } else {
+                UserDefaults.standard.removeObject(forKey: Self.diskKey)
+            }
+        }
+        // Keychain 中没有完整 token 对时，本地缓存不能被当作有效会话。
+        if accessToken?.isEmpty != false || refreshToken?.isEmpty != false {
+            accessToken = nil
+            refreshToken = nil
         }
         sessionLoaded = true
     }
@@ -181,7 +191,7 @@ final class SessionStore {
     }
 
     private func apply(_ disk: SessionDisk) {
-        user = disk.user
+        user = disk.user?.user
         activeSpaceId = disk.activeSpaceId
         personalSpaceId = disk.personalSpaceId
         loverSpaceId = disk.loverSpaceId
@@ -196,7 +206,7 @@ final class SessionStore {
 
     private func persist() {
         let disk = SessionDisk(
-            user: user,
+            user: user.map(SessionUserCache.init),
             activeSpaceId: activeSpaceId,
             personalSpaceId: personalSpaceId,
             loverSpaceId: loverSpaceId,

@@ -1,5 +1,12 @@
 import SwiftUI
 
+private enum RootContentState {
+    case loading
+    case auth
+    case onboarding
+    case main
+}
+
 struct RootView: View {
     @Environment(AppRepository.self) private var repository
     @Environment(NoticeCenter.self) private var notices
@@ -13,21 +20,23 @@ struct RootView: View {
 
     var body: some View {
         let session = repository.session
+        let contentState = rootContentState(session)
         let solo = session.accessToken != nil && !revealVisible && !session.linked
         ZStack {
             LoverTheme(solo: solo) {
                 ZStack {
                     Group {
-                        if !session.sessionLoaded || (session.accessToken != nil && !session.sessionReady) {
+                        switch contentState {
+                        case .loading:
                             ProgressView()
                                 .controlSize(.large)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 .background(solo ? MoodPalette.soleil.background : MoodPalette.couple.background)
-                        } else if session.accessToken == nil {
+                        case .auth:
                             AuthView()
-                        } else if !session.profileCompleted {
+                        case .onboarding:
                             OnboardingView()
-                        } else {
+                        case .main:
                             MainShellView()
                         }
                     }
@@ -64,6 +73,13 @@ struct RootView: View {
             guard phase == .active else { return }
             Task { await repository.refreshSessionQuietly() }
         }
+    }
+
+    private func rootContentState(_ session: SessionStore) -> RootContentState {
+        guard session.sessionLoaded else { return .loading }
+        guard session.accessToken != nil else { return .auth }
+        guard session.sessionReady else { return .loading }
+        return session.profileCompleted ? .main : .onboarding
     }
 
     private var linkSignature: String {

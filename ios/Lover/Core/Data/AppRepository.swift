@@ -41,6 +41,7 @@ final class AppRepository {
     let api: APIClient
     private var restoring = false
     private var bootstrapped = false
+    private var bootstrapStarted = false
     var mediaCursor: String?
     var loadingMore = false
     var mediaYear: Int?
@@ -51,6 +52,8 @@ final class AppRepository {
     }
 
     func bootstrap() async {
+        guard !bootstrapStarted else { return }
+        bootstrapStarted = true
         session.loadFromDisk()
         await restoreSession()
         bootstrapped = true
