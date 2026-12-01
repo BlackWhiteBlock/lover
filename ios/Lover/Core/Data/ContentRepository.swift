@@ -223,6 +223,10 @@ extension AppRepository {
         try await refreshHomeEssentials(fetchMe: true)
     }
 
+    func lookupUser(phone: String) async throws -> UserLookupResponse {
+        try await api.lookupUser(phone: phone.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
     func acceptBind(id: String) async throws {
         let result = try await api.acceptBind(id: id)
         session.linked = true

@@ -23,7 +23,6 @@ TRUNCATE TABLE
   anniversaries,
   letters,
   unbinding_requests,
-  couple_invites,
   couple_bind_requests,
   couple_links,
   couple_members,

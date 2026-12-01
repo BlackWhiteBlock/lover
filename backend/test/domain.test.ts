@@ -3,7 +3,6 @@ import test from 'node:test';
 import {
   anniversaryCountdown,
   assertSpaceAccess,
-  canAcceptInvite,
   lovingDays,
 } from '../src/domain.js';
 
@@ -37,22 +36,6 @@ test('milestone countdown marks past targets reached', () => {
     nextDate: null,
     reached: true,
   });
-});
-
-test('invite decision enforces pending, capacity, expiry, and one active space', () => {
-  const base = {
-    inviteStatus: 'pending',
-    expiresAt: new Date('2026-07-20T00:00:00Z'),
-    memberCount: 1,
-    inviteeActiveSpaceId: null,
-    inviteSpaceId: 'space-a',
-    now: new Date('2026-07-14T00:00:00Z'),
-  };
-  assert.deepEqual(canAcceptInvite(base), { ok: true });
-  assert.equal(canAcceptInvite({ ...base, memberCount: 2 }).ok, false);
-  assert.equal(canAcceptInvite({ ...base, inviteeActiveSpaceId: 'space-a' }).ok, false);
-  assert.equal(canAcceptInvite({ ...base, inviteeActiveSpaceId: 'space-b' }).ok, false);
-  assert.equal(canAcceptInvite({ ...base, expiresAt: base.now }).ok, false);
 });
 
 test('space access rejects cross-space resources', () => {

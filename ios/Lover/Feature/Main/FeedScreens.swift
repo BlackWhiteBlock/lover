@@ -335,7 +335,6 @@ struct ProfilePage: View {
     @Environment(AppRepository.self) private var repository
     @Environment(NoticeCenter.self) private var notices
     @State private var showBind = false
-    @State private var phone = ""
     @State private var spaceName = ""
     @State private var together = Date()
     @State private var confirm: String?
@@ -422,19 +421,7 @@ struct ProfilePage: View {
             if let raw = session.togetherDate, let date = dateFromDay(raw) { together = date }
         }
         .sheet(isPresented: $showBind) {
-            NavigationStack {
-                VStack(spacing: 16) {
-                    SoftField(label: "对方手机号", text: $phone, placeholder: "请输入手机号", keyboard: .phonePad, limit: 11)
-                    Button("发送绑定邀请") {
-                        Task { await run { try await repository.requestBind(phone: phone); showBind = false } }
-                    }
-                    .buttonStyle(LoverPrimaryButtonStyle())
-                    Spacer()
-                }
-                .padding(24)
-                .navigationTitle("绑定另一半")
-                .navigationBarTitleDisplayMode(.inline)
-            }
+            PhoneBindSheet()
         }
         .alert(confirmTitle, isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } })) {
             Button("取消", role: .cancel) { confirm = nil }
@@ -497,6 +484,116 @@ struct ProfilePage: View {
 
     private func run(_ work: () async throws -> Void) async {
         do { try await work() } catch {
+            notices.error((error as? BackendError)?.message ?? "操作失败")
+        }
+    }
+}
+
+private struct PhoneBindSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.mood) private var mood
+    @Environment(AppRepository.self) private var repository
+    @Environment(NoticeCenter.self) private var notices
+    @State private var phone = ""
+    @State private var lookup: UserLookupResponse?
+    @State private var lookingUp = false
+    @State private var lookupFailed = false
+    @State private var sending = false
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("绑定另一半")
+                    .font(.system(size: 28, weight: .semibold, design: .serif))
+                Text("输入对方已注册的手机号，等待对方同意后完成绑定")
+                    .foregroundStyle(mood.stone)
+                SoftField(
+                    label: "对方手机号",
+                    text: $phone,
+                    placeholder: "11 位手机号",
+                    keyboard: .phonePad,
+                    limit: 11
+                )
+                lookupStatus
+                Button(sending ? "发送中…" : "发送绑定请求") {
+                    Task { await submit() }
+                }
+                .buttonStyle(LoverPrimaryButtonStyle())
+                .disabled(!canSend)
+                Spacer()
+            }
+            .padding(24)
+            .navigationTitle("绑定另一半")
+            .navigationBarTitleDisplayMode(.inline)
+            .onChange(of: phone) { _, value in
+                let digits = String(value.filter(\.isNumber).prefix(11))
+                if digits != value { phone = digits }
+            }
+            .task(id: phone) {
+                lookup = nil
+                lookupFailed = false
+                guard phone.count == 11 else {
+                    lookingUp = false
+                    return
+                }
+                lookingUp = true
+                do {
+                    try await Task.sleep(for: .milliseconds(350))
+                    try Task.checkCancellation()
+                    lookup = try await repository.lookupUser(phone: phone)
+                } catch is CancellationError {
+                    return
+                } catch {
+                    lookupFailed = true
+                }
+                lookingUp = false
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var lookupStatus: some View {
+        if phone.count == 11 {
+            if lookingUp {
+                Text("正在查找账号…").font(.footnote).foregroundStyle(mood.stone)
+            } else if lookupFailed {
+                Text("查找失败，请稍后重试").font(.footnote).foregroundStyle(mood.stone)
+            } else if lookup?.found == false {
+                Text("没有对应账号").foregroundStyle(mood.error)
+            } else if lookup?.selfUser == true {
+                Text("不能绑定自己的手机号").foregroundStyle(mood.error)
+            } else if let lookup, lookup.found {
+                HStack(spacing: 12) {
+                    RemoteImage(urlString: lookup.avatarUrl)
+                        .frame(width: 48, height: 48)
+                        .clipShape(Circle())
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(lookup.nickname?.nilIfEmpty ?? "Lover 用户")
+                            .fontWeight(.semibold)
+                            .foregroundStyle(mood.accent)
+                        Text("已找到对方账号").font(.footnote).foregroundStyle(mood.stone)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .background(mood.softSurface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            }
+        }
+    }
+
+    private var canSend: Bool {
+        phone.count == 11 && lookup?.found == true && lookup?.selfUser != true && !lookingUp && !sending
+    }
+
+    private func submit() async {
+        guard canSend else { return }
+        sending = true
+        defer { sending = false }
+        do {
+            try await repository.requestBind(phone: phone)
+            notices.info("已发送绑定请求")
+            dismiss()
+        } catch {
             notices.error((error as? BackendError)?.message ?? "操作失败")
         }
     }

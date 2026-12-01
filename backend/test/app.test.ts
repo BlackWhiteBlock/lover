@@ -4,12 +4,24 @@ import jwt from 'jsonwebtoken';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import type { Database } from '../src/db.js';
+import { openApiDocument } from '../src/openapi.js';
 
 function fakeDatabase(rows: unknown[] = []) {
   return {
     query: async () => ({ rows, rowCount: rows.length }),
   } as unknown as Database;
 }
+
+test('OpenAPI exposes only phone confirmation binding', () => {
+  const paths = openApiDocument.paths as Record<string, unknown>;
+  assert.ok(paths['/api/users/lookup']);
+  assert.ok(paths['/api/couple-binds']);
+  assert.ok(paths['/api/couple-binds/pending']);
+  assert.ok(paths['/api/couple-binds/{id}/accept']);
+  assert.equal(paths['/api/couple-invites'], undefined);
+  assert.equal(paths['/api/couple-invites/accept'], undefined);
+  assert.equal(paths['/invite/{code}'], undefined);
+});
 
 test('Fastify application boots and serves health', async () => {
   const config = loadConfig({

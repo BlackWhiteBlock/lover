@@ -57,28 +57,6 @@ export function assertSpaceAccess(resourceSpaceId: string, activeSpaceId: string
   if (resourceSpaceId !== activeSpaceId) throw forbidden();
 }
 
-export function canAcceptInvite(input: {
-  inviteStatus: string;
-  expiresAt: Date;
-  memberCount: number;
-  inviteeActiveSpaceId: string | null;
-  inviteSpaceId: string;
-  now?: Date;
-}) {
-  if (input.inviteStatus !== 'pending') return { ok: false, reason: '邀请已失效' };
-  if (input.expiresAt <= (input.now ?? new Date())) return { ok: false, reason: '邀请已过期' };
-  if (input.memberCount >= 2) return { ok: false, reason: '情侣空间已有两名成员' };
-  if (input.inviteeActiveSpaceId) {
-    return {
-      ok: false,
-      reason: input.inviteeActiveSpaceId === input.inviteSpaceId
-        ? '用户已是该情侣空间成员'
-        : '用户已加入其他情侣空间',
-    };
-  }
-  return { ok: true } as const;
-}
-
 export function isLetterUnlocked(
   type: 'instant' | 'capsule',
   unlockAt: Date | null,

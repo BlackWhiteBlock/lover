@@ -98,6 +98,14 @@ struct MainShellView: View {
         .onChange(of: repository.session.accessToken) { _, token in
             if token == nil { tab = .home }
         }
+        .task(id: repository.session.outgoingBind?.id) {
+            guard repository.session.outgoingBind?.id.isEmpty == false, !repository.session.linked else { return }
+            while !Task.isCancelled && !repository.session.linked {
+                try? await Task.sleep(for: .seconds(4))
+                guard !Task.isCancelled else { return }
+                await repository.refreshSessionQuietly()
+            }
+        }
         .sheet(item: $mediaDetail) { item in MediaDetailSheet(item: item) }
         .fullScreenCover(item: $letterRoute) { route in
             LetterDetailSheet(letter: route.letter, playOpenAnimation: route.animate)

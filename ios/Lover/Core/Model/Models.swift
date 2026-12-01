@@ -171,6 +171,18 @@ struct PendingBindsResponse: Decodable {
     var outgoing: [OutgoingBind]?
 }
 
+struct UserLookupResponse: Decodable {
+    var found: Bool
+    var selfUser: Bool
+    var nickname: String?
+    var avatarUrl: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case found, nickname, avatarUrl
+        case selfUser = "self"
+    }
+}
+
 struct DiscardJSON: Decodable {}
 
 struct ApiErrorEnvelope: Decodable {
