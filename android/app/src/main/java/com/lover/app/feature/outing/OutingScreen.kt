@@ -2,10 +2,7 @@ package com.lover.app.feature.outing
 
 import android.Manifest
 import android.content.Context
-import android.location.Location
-import android.location.LocationListener
 import android.location.LocationManager
-import android.os.Looper
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,7 +23,6 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -121,12 +117,9 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
-import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 fun OutingScreen(
@@ -176,26 +169,6 @@ fun OutingScreen(
     val drawnPlace = pool.firstOrNull { it.id == drawn }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var hereDetail by remember { mutableStateOf("") }
-    fun checkCity() {
-        scope.launch {
-            val location = withContext(Dispatchers.IO) { preciseLocation(context) }
-            if (location == null) {
-                hereDetail = ""
-                return@launch
-            }
-            val described = runCatching {
-                viewModel.describeHere(location.latitude, location.longitude)
-            }.getOrNull()
-            hereDetail = described?.detail.orEmpty()
-        }
-    }
-    val permission = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions(),
-    ) { granted ->
-        val fine = granted[Manifest.permission.ACCESS_FINE_LOCATION] == true
-        if (fine) checkCity() else hereDetail = ""
-    }
     fun readHere() {
         scope.launch {
             here = withContext(Dispatchers.IO) { readFinePoint(context) }
@@ -260,43 +233,6 @@ fun OutingScreen(
                 modifier = Modifier.alignByBaseline(),
                 style = MaterialTheme.typography.titleLarge,
                 color = mood.accent,
-            )
-            if (hereDetail.isNotBlank()) {
-                Text(
-                    hereDetail,
-                    modifier = Modifier
-                        .alignByBaseline()
-                        .padding(start = 6.dp)
-                        .weight(1f)
-                        .basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 600),
-                    color = mood.stone,
-                    fontSize = 10.sp,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            } else {
-                Spacer(modifier = Modifier.weight(1f))
-            }
-            Text(
-                "使用当前位置",
-                modifier = Modifier
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable {
-                        val granted = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.ACCESS_FINE_LOCATION,
-                        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-                        if (granted) checkCity()
-                        else permission.launch(
-                            arrayOf(
-                                Manifest.permission.ACCESS_FINE_LOCATION,
-                                Manifest.permission.ACCESS_COARSE_LOCATION,
-                            ),
-                        )
-                    }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                style = MaterialTheme.typography.bodyMedium,
-                color = mood.soft,
             )
         }
         Spacer(modifier = Modifier.height(12.dp))
@@ -1091,59 +1027,6 @@ private fun pickPlace(places: List<OutingPlace>, seen: Set<String>): PlacePick? 
     val nextSeen = if (fresh.isEmpty()) setOf(place.id) else seen + place.id
     return PlacePick(place, nextSeen)
 }
-
-@android.annotation.SuppressLint("MissingPermission")
-private suspend fun preciseLocation(context: Context): Location? {
-    val manager = context.getSystemService(LocationManager::class.java) ?: return null
-    val gpsKnown = knownLocation(manager, LocationManager.GPS_PROVIDER)
-    if (gpsKnown != null && System.currentTimeMillis() - gpsKnown.time < 30_000 && gpsKnown.accuracy in 1f..50f) {
-        return gpsKnown
-    }
-    if (!providerEnabled(manager, LocationManager.GPS_PROVIDER)) {
-        return gpsKnown?.takeIf { it.accuracy in 1f..50f }
-    }
-    val holder = LocationHold(gpsKnown)
-    try {
-        withTimeoutOrNull(15_000) {
-            suspendCancellableCoroutine { cont ->
-                val listener = object : LocationListener {
-                    override fun onLocationChanged(location: Location) {
-                        if (location.accuracy <= 0f) return
-                        val current = holder.best
-                        if (current == null || location.accuracy < current.accuracy) holder.best = location
-                        if (location.accuracy in 1f..50f && cont.isActive) cont.resume(Unit)
-                    }
-                }
-                holder.listener = listener
-                cont.invokeOnCancellation { manager.removeUpdates(listener) }
-                runCatching {
-                    manager.requestLocationUpdates(
-                        LocationManager.GPS_PROVIDER,
-                        500L,
-                        0f,
-                        listener,
-                        Looper.getMainLooper(),
-                    )
-                }.onFailure {
-                    if (cont.isActive) cont.resume(Unit)
-                }
-            }
-        }
-    } finally {
-        holder.listener?.let { manager.removeUpdates(it) }
-    }
-    val best = holder.best
-    return best?.takeIf { it.accuracy in 1f..50f }
-}
-
-private class LocationHold(var best: Location?, var listener: LocationListener? = null)
-
-private fun providerEnabled(manager: LocationManager, provider: String): Boolean =
-    runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false)
-
-@android.annotation.SuppressLint("MissingPermission")
-private fun knownLocation(manager: LocationManager, provider: String): Location? =
-    runCatching { if (providerEnabled(manager, provider)) manager.getLastKnownLocation(provider) else null }.getOrNull()
 
 @Composable
 private fun OutingHistoryScreen(

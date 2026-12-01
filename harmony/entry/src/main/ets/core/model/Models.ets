@@ -844,18 +844,8 @@ export interface PendingOutingList {
   items: JsonMap[]
 }
 
-export interface HereAddress {
-  city?: string
-  detail?: string
-}
-
 export interface VisitedPlacesResponse {
   placeIds?: string[]
-}
-
-export class HereQuery {
-  latitude: number = 0
-  longitude: number = 0
 }
 
 export interface CreateOutingRequest {

@@ -74,7 +74,6 @@ export async function confirmPlaceImport(
   db: Database,
   zip: Buffer,
   storeImage: (objectKey: string, body: Buffer, mime: string) => Promise<void>,
-  geocode?: (city: string, address: string) => Promise<{ latitude: number; longitude: number } | null>,
 ): Promise<PlaceImportReport> {
   const parsed = await parsePlaceImportZip(zip);
   const existing = await loadExistingKeys(db, parsed.rows);
@@ -117,24 +116,9 @@ export async function confirmPlaceImport(
           imageFailed = true;
         }
       }
-      let unlocated = false;
-      if (geocode && row.address.trim()) {
-        const point = await geocode(row.city, row.address).catch(() => null);
-        if (point) {
-          await db.query(
-            `update outing_places set latitude = $2, longitude = $3 where id = $1`,
-            [id, point.latitude, point.longitude],
-          );
-        } else {
-          unlocated = true;
-        }
-      }
       if (imageFailed) {
         row.status = 'image_failed';
-        row.message = unlocated ? '地点已导入，图片失败，没能定位' : '地点已导入，图片失败';
-      } else if (unlocated) {
-        row.status = 'created';
-        row.message = '地点已导入，没能定位';
+        row.message = '地点已导入，图片失败';
       } else {
         row.status = 'created';
         row.message = draft?.image?.warning ? `已导入。${draft.image.warning}` : '已导入';

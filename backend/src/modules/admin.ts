@@ -7,7 +7,6 @@ import { lovingDays, userCalendarDate } from '../domain.js';
 import { badRequest, conflict, notFound, unauthorized } from '../errors.js';
 import { hasOutingCityArea, listOutingCities } from '../outing-cities.js';
 import { putStoredObject, saveOutingPlaceImage, signOutingPlaceImage } from '../outing-place-image.js';
-import { geocodeOutingAddress } from '../outing-geocode.js';
 import { buildPlaceImportTemplate, confirmPlaceImport, previewPlaceImport } from '../outing-place-import.js';
 import { createStorageProvider } from '../storage/provider.js';
 import type { AppContext } from '../types.js';
@@ -90,16 +89,14 @@ async function parsePlace(db: AppContext['db'], body: unknown) {
   return input;
 }
 
-async function resolvePlacePoint(
-  context: AppContext,
-  input: { city: string; address: string; latitude?: number | null; longitude?: number | null },
+function resolvePlacePoint(
+  input: { latitude?: number | null; longitude?: number | null },
 ) {
   const hasLatitude = input.latitude != null;
   const hasLongitude = input.longitude != null;
   if (hasLatitude !== hasLongitude) throw badRequest('COORDINATES', '纬度和经度要一起填');
   if (hasLatitude && hasLongitude) return { latitude: input.latitude!, longitude: input.longitude! };
-  return await geocodeOutingAddress(context.config, input.city, input.address)
-    ?? { latitude: null, longitude: null };
+  return { latitude: null, longitude: null };
 }
 
 const quoteSchema = z.object({
@@ -807,7 +804,6 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
       db,
       await readImportZip(request),
       (objectKey, body, mime) => putStoredObject(context.config, objectKey, body, mime),
-      (city, address) => geocodeOutingAddress(context.config, city, address),
     );
     await writeAudit(
       db,
@@ -823,7 +819,7 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
   app.post('/api/admin/outing-places', auth, async (request, reply) => {
     const admin = requireAdmin(request);
     const input = await parsePlace(db, request.body);
-    const point = await resolvePlacePoint(context, input);
+    const point = resolvePlacePoint(input);
     const created = await db.query<{ id: string }>(
       `insert into outing_places(city, name, blurb, area, address, category, sort_order, active, latitude, longitude)
        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
@@ -839,7 +835,7 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
     const admin = requireAdmin(request);
     const { id } = uuidParams.parse(request.params);
     const input = await parsePlace(db, request.body);
-    const point = await resolvePlacePoint(context, input);
+    const point = resolvePlacePoint(input);
     const updated = await db.query(
       `update outing_places
        set city = $2, name = $3, blurb = $4, area = $5, address = $6, category = $7,

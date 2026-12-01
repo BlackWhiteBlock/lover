@@ -361,10 +361,10 @@ onMounted(load);
           <Input v-model:value="form.address" placeholder="例如：玄武巷 1 号" />
         </FormItem>
         <FormItem label="纬度">
-          <InputNumber v-model:value="form.latitude" :step="0.000001" placeholder="留空则按地址定位" style="width: 100%" />
+          <InputNumber v-model:value="form.latitude" :step="0.000001" placeholder="与经度一起填，用手机同一套坐标" style="width: 100%" />
         </FormItem>
         <FormItem label="经度">
-          <InputNumber v-model:value="form.longitude" :step="0.000001" placeholder="留空则按地址定位" style="width: 100%" />
+          <InputNumber v-model:value="form.longitude" :step="0.000001" placeholder="与纬度一起填，用手机同一套坐标" style="width: 100%" />
         </FormItem>
         <FormItem label="一句话"><Input v-model:value="form.blurb" /></FormItem>
         <FormItem label="排序"><InputNumber v-model:value="form.sortOrder" :min="0" /></FormItem>

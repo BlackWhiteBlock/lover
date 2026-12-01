@@ -50,9 +50,6 @@ class OutingViewModel @Inject constructor(
         }
     }
 
-    suspend fun describeHere(latitude: Double, longitude: Double) =
-        repository.describeHere(latitude, longitude)
-
     suspend fun history() = repository.outingHistory()
 
     fun invite(placeId: String, recordMemory: Boolean = true, meetAt: String, onDone: () -> Unit = {}) {
