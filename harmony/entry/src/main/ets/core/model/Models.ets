@@ -205,6 +205,26 @@ export interface JsonObject {
   value?: string | null
   mediaId?: string | null
   letterId?: string | null
+
+  // Error code (HTTP / asset)
+  code?: string | number | null
+
+  // Outing place / invite / pending memory
+  city?: string | null
+  blurb?: string | null
+  area?: string | null
+  address?: string | null
+  category?: string | null
+  latitude?: number | null
+  longitude?: number | null
+  imageUrl?: string | null
+  role?: string | null
+  mediaItemId?: string | null
+  meetAt?: string | null
+  place?: JsonObject | null
+  placeName?: string | null
+  assetCount?: number | null
+  placeIds?: string[] | null
 }
 
 // Alias for JsonObject — used in fromJson signatures and API response types
@@ -798,6 +818,15 @@ export interface PendingOutingList {
 export interface HereAddress {
   city?: string
   detail?: string
+}
+
+export interface VisitedPlacesResponse {
+  placeIds?: string[]
+}
+
+export class HereQuery {
+  latitude: number = 0
+  longitude: number = 0
 }
 
 export interface CreateOutingRequest {
