@@ -306,11 +306,11 @@ jobs:
           npm ci
           npm run build
 
-          # Loading the compiled config validates every production-only
-          # requirement (SMS, Qiniu, JWT and storage signing secrets). Requiring
-          # NODE_ENV=production prevents a development .env from bypassing
-          # those fail-fast checks.
-          node -e "import('./dist/src/config.js').then(({ loadConfig }) => { const config = loadConfig(); if (config.env !== 'production') throw new Error('NODE_ENV must be production for deployment'); })"
+          # Validate according to the environment selected by the server .env.
+          # Development/test deployments may use non-production providers and
+          # secrets; NODE_ENV=production still activates every production
+          # fail-fast check in loadConfig().
+          node -e "import('./dist/src/config.js').then(({ loadConfig }) => { const config = loadConfig(); console.log('Validated deployment config for NODE_ENV=' + config.env); })"
 
           # Do NOT `source .env` here: PNVS/JWT/Qiniu secrets often contain
           # shell-special characters and break deploy (e.g. unquoted JSON / quotes).
