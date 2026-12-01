@@ -1,3 +1,4 @@
+import AVFoundation
 import PhotosUI
 import SwiftUI
 
@@ -193,34 +194,56 @@ struct TimelinePage: View {
                     .buttonStyle(.plain)
                     .padding(.horizontal, 18)
                 }
-                if repository.session.media.isEmpty && repository.session.pendingOutingMemories.isEmpty {
-                    Text(repository.mediaYear != nil ? "这一年还没有时光记录" : (solo ? "选择照片或视频，记录这一刻" : "选择照片或视频，记录共同的故事"))
-                        .foregroundStyle(mood.stone)
+                if !repository.pendingMediaUploads.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 12) {
+                            ForEach(repository.pendingMediaUploads) { upload in
+                                PendingMediaUploadCard(upload: upload)
+                            }
+                        }
+                        .padding(.horizontal, 18)
+                    }
+                }
+                if repository.session.media.isEmpty &&
+                    repository.session.pendingOutingMemories.isEmpty &&
+                    repository.pendingMediaUploads.isEmpty {
+                    if repository.mediaLoading {
+                        ProgressView()
+                            .tint(mood.soft)
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 38)
+                    } else if let error = repository.mediaLoadError {
+                        VStack(spacing: 12) {
+                            Image(systemName: "exclamationmark.circle")
+                                .font(.system(size: 36, weight: .light))
+                                .foregroundStyle(mood.soft)
+                            Text(error).foregroundStyle(mood.stone)
+                            Button("重新加载") {
+                                Task { await repository.refreshMedia(year: repository.mediaYear) }
+                            }
+                            .foregroundStyle(mood.accent)
+                        }
                         .frame(maxWidth: .infinity)
                         .padding(.top, 28)
+                    } else {
+                        VStack(spacing: 12) {
+                            Image(systemName: "photo.on.rectangle.angled")
+                                .font(.system(size: 42, weight: .light))
+                                .foregroundStyle(mood.soft.opacity(0.55))
+                            Text(repository.mediaYear != nil ? "这一年还没有时光记录" : (solo ? "选择照片或视频，记录这一刻" : "选择照片或视频，记录共同的故事"))
+                                .foregroundStyle(mood.stone)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 28)
+                    }
                 }
-                ForEach(repository.session.media) { item in
-                    Button { onMedia(item) } label: {
-                        HStack(spacing: 12) {
-                            RemoteImage(urlString: item.cover?.previewURL)
-                                .frame(width: 72, height: 72)
-                                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(item.caption.isEmpty ? "未写说明" : item.caption).lineLimit(2)
-                                Text(item.mediaDate).font(.system(size: 12)).foregroundStyle(mood.stone)
-                            }
-                            Spacer()
-                        }
-                        .padding(12)
-                        .background(.white.opacity(0.9), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal, 18)
-                    .onAppear {
-                        if item.id == repository.session.media.last?.id {
-                            Task { await repository.loadMoreMedia() }
-                        }
-                    }
+                if !repository.session.media.isEmpty {
+                    TimelineGalleryView(
+                        media: repository.session.media,
+                        hasMore: repository.mediaHasMore,
+                        onMedia: onMedia,
+                        onLoadMore: { await repository.loadMoreMedia() }
+                    )
                 }
             }
             .padding(.bottom, 24)
@@ -239,6 +262,45 @@ struct TimelinePage: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(on ? mood.blush : mood.softSurface, in: Capsule())
+    }
+}
+
+private struct PendingMediaUploadCard: View {
+    @Environment(\.mood) private var mood
+    let upload: PendingMediaUpload
+
+    var body: some View {
+        ZStack {
+            if let image = UIImage(data: upload.previewData) {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                mood.blush
+            }
+            Color.black.opacity(0.52)
+            VStack(spacing: 10) {
+                ZStack {
+                    Circle().stroke(.white.opacity(0.25), lineWidth: 3)
+                    Circle()
+                        .trim(from: 0, to: max(upload.progress, 0.04))
+                        .stroke(.white, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                    Text("\(min(Int(upload.progress * 100), 99))%")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.white)
+                }
+                .frame(width: 54, height: 54)
+                Text(upload.phase)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                Text(upload.total > 1 ? "\(upload.completed)/\(upload.total) · 后台上传中" : "后台上传中，可继续浏览")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+            .padding(12)
+        }
+        .frame(width: 148, height: 185)
+        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
     }
 }
 
@@ -788,83 +850,10 @@ private struct PhoneBindSheet: View {
 }
 
 struct MediaDetailSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.mood) private var mood
-    @Environment(AppRepository.self) private var repository
-    @Environment(NoticeCenter.self) private var notices
     @State var item: MediaItem
-    @State private var full: MediaItem?
-    @State private var editing = false
-    @State private var confirmDelete = false
-    @State private var previewAsset: MediaAssetPart?
 
     var body: some View {
-        let shown = full ?? item
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    TabView {
-                        ForEach(shown.assets) { part in
-                            Button { previewAsset = part } label: {
-                                ZStack {
-                                    RemoteImage(urlString: part.previewURL)
-                                        .frame(height: 320)
-                                        .clipped()
-                                    if part.type == "video" {
-                                        Circle()
-                                            .fill(.white.opacity(0.3))
-                                            .frame(width: 56, height: 56)
-                                            .overlay {
-                                                Circle().stroke(.white.opacity(0.4), lineWidth: 1)
-                                            }
-                                            .overlay {
-                                                Image(systemName: "play.fill")
-                                                    .foregroundStyle(.white)
-                                            }
-                                    }
-                                }
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .frame(height: 320)
-                    .tabViewStyle(.page)
-                    Text(shown.caption.isEmpty ? "未写说明" : shown.caption).font(.system(size: 20, design: .serif))
-                    Text(shown.mediaDate).foregroundStyle(mood.stone)
-                    Button("删除") { confirmDelete = true }.foregroundStyle(mood.error)
-                }
-                .padding(20)
-            }
-            .navigationTitle("时光")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("编辑") { editing = true } }
-            }
-        }
-        .task {
-            full = await repository.ensureOriginals(item)
-            await repository.markMediaRead(id: item.id)
-        }
-        .sheet(isPresented: $editing) {
-            MediaComposeSheet(existing: shown)
-        }
-        .fullScreenCover(item: $previewAsset) { asset in
-            MediaPlaybackView(asset: asset)
-        }
-        .alert("删除这条时光？", isPresented: $confirmDelete) {
-            Button("取消", role: .cancel) {}
-            Button("删除", role: .destructive) {
-                Task {
-                    do {
-                        try await repository.deleteMedia(id: item.id)
-                        dismiss()
-                    } catch {
-                        notices.error((error as? BackendError)?.message ?? "删除失败")
-                    }
-                }
-            }
-        }
+        MemoryDetailView(item: item)
     }
 }
 
@@ -874,11 +863,18 @@ struct MediaComposeSheet: View {
     @Environment(AppRepository.self) private var repository
     @Environment(NoticeCenter.self) private var notices
     var existing: MediaItem?
+    var onDeleted: () -> Void = {}
     @State private var caption = ""
     @State private var date = Date()
     @State private var cells: [MediaDraftCell] = []
     @State private var seeded = false
     @State private var busy = false
+    @State private var confirmDelete = false
+
+    private var isOwner: Bool {
+        guard let existing else { return true }
+        return existing.uploaderId == repository.session.user?.id
+    }
 
     var body: some View {
         NavigationStack {
@@ -887,16 +883,31 @@ struct MediaComposeSheet: View {
                     Text(existing == nil ? (repository.session.linked ? "存下这些属于我们的时光" : "存下这一刻的时光") : "编辑时光")
                         .font(.system(size: 24, weight: .semibold, design: .serif))
                     if existing != nil {
-                        Text("可修改描述与媒体 · 长按拖动排序")
+                        Text(isOwner ? "可修改描述与媒体 · 长按拖动排序" : "仅可修改文字描述")
                             .font(.system(size: 13))
                             .foregroundStyle(mood.stone)
                     }
-                    MediaDraftGrid(cells: $cells)
+                    MediaDraftGrid(cells: $cells, canEdit: isOwner)
                     SoftField(label: "说明", text: $caption, placeholder: "写一句想留下的话", limit: 200)
-                    DatePicker("日期", selection: $date, displayedComponents: .date)
+                    if isOwner {
+                        DatePicker("日期", selection: $date, displayedComponents: .date)
+                    } else {
+                        HStack {
+                            Text("记录日期")
+                            Spacer()
+                            Text(existing?.mediaDate ?? "").foregroundStyle(mood.accent)
+                        }
+                        .padding()
+                        .background(mood.softSurface, in: RoundedRectangle(cornerRadius: 16))
+                    }
                     Button(busy ? "保存中…" : "保存") { Task { await save() } }
                         .buttonStyle(LoverPrimaryButtonStyle())
                         .disabled(busy || cells.isEmpty)
+                    if existing != nil && isOwner {
+                        Button("删除这段时光", role: .destructive) { confirmDelete = true }
+                            .frame(maxWidth: .infinity)
+                            .buttonStyle(.bordered)
+                    }
                 }
                 .padding(20)
             }
@@ -911,16 +922,51 @@ struct MediaComposeSheet: View {
             if let raw = existing?.mediaDate, let parsed = dateFromDay(raw) { date = parsed }
             cells = (existing?.assets ?? []).sorted { $0.sortOrder < $1.sortOrder }.map { .remote($0) }
         }
+        .alert("删除这段时光？", isPresented: $confirmDelete) {
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) { Task { await deleteExisting() } }
+        } message: {
+            Text("将删除整条时光及其中的全部照片/视频，确认删除吗？")
+        }
     }
 
     private func save() async {
+        if existing == nil {
+            let picks = cells.compactMap { cell -> PickedMedia? in
+                if case .local(let pick) = cell { return pick }
+                return nil
+            }
+            repository.enqueueMedia(picks: picks, caption: caption, date: dayString(date))
+            dismiss()
+            return
+        }
         busy = true
         defer { busy = false }
         do {
-            try await repository.saveMedia(id: existing?.id, caption: caption, date: dayString(date), cells: cells)
+            try await repository.saveMedia(
+                id: existing?.id,
+                caption: caption,
+                date: isOwner ? dayString(date) : (existing?.mediaDate ?? dayString(date)),
+                cells: cells,
+                canEditAssets: isOwner
+            )
+            notices.info("已保存")
             dismiss()
         } catch {
             notices.error((error as? BackendError)?.message ?? "保存失败")
+        }
+    }
+
+    private func deleteExisting() async {
+        guard let id = existing?.id, isOwner else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            try await repository.deleteMedia(id: id)
+            onDeleted()
+            dismiss()
+        } catch {
+            notices.error((error as? BackendError)?.message ?? "删除失败")
         }
     }
 }
@@ -1314,22 +1360,49 @@ struct UnreadMediaSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AppRepository.self) private var repository
     @State private var items: [MediaItem] = []
+    @State private var nextCursor: String?
+    @State private var loading = true
+    @State private var loadingMore = false
+    @State private var totalCount = 0
     var onMedia: (MediaItem) -> Void
 
     var body: some View {
         NavigationStack {
-            List(items) { item in
-                Button {
-                    onMedia(item)
-                    dismiss()
-                } label: {
-                    VStack(alignment: .leading) {
-                        Text(item.caption.isEmpty ? "未写说明" : item.caption)
-                        Text(item.mediaDate).font(.caption).foregroundStyle(.secondary)
+            Group {
+                if loading {
+                    ProgressView()
+                } else if items.isEmpty {
+                    ContentUnavailableView(
+                        "暂无未读时光",
+                        systemImage: "bell.slash",
+                        description: Text("对方的新时光会出现在这里")
+                    )
+                } else {
+                    List {
+                        ForEach(items) { item in
+                            Button {
+                                onMedia(item)
+                                dismiss()
+                            } label: {
+                                VStack(alignment: .leading) {
+                                    Text(item.caption.isEmpty ? "未读时光" : item.caption)
+                                    Text(item.mediaDate).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        HStack {
+                            Spacer()
+                            if let nextCursor {
+                                ProgressView()
+                                    .task(id: nextCursor) { await loadMore(cursor: nextCursor) }
+                            } else {
+                                Text("没有更多未读").font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }
                     }
                 }
             }
-            .overlay { if items.isEmpty { Text("对方的新时光会出现在这里").foregroundStyle(.secondary) } }
             .navigationTitle("未读时光")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
@@ -1343,7 +1416,45 @@ struct UnreadMediaSheet: View {
                 }
             }
         }
-        .task { items = await repository.fetchUnreadMedia() }
+        .task { await loadFirstPage() }
+    }
+
+    private func loadFirstPage() async {
+        loading = true
+        defer { loading = false }
+        guard let page = await repository.fetchUnreadMediaPage(cursor: nil) else { return }
+        var snapshot = page.items ?? []
+        var cursor = page.nextCursor
+        var completeSnapshot = true
+        while let current = cursor {
+            guard let next = await repository.fetchUnreadMediaPage(cursor: current) else {
+                completeSnapshot = false
+                break
+            }
+            let existing = Set(snapshot.map(\.id))
+            snapshot.append(contentsOf: (next.items ?? []).filter { !existing.contains($0.id) })
+            cursor = next.nextCursor
+        }
+        items = snapshot
+        nextCursor = nil
+        totalCount = page.count ?? 0
+        if !items.isEmpty && completeSnapshot {
+            await repository.markAllMediaRead()
+        }
+    }
+
+    private func loadMore(cursor: String) async {
+        guard !loadingMore else { return }
+        loadingMore = true
+        defer { loadingMore = false }
+        guard let page = await repository.fetchUnreadMediaPage(cursor: cursor) else {
+            nextCursor = nil
+            return
+        }
+        let existing = Set(items.map(\.id))
+        items.append(contentsOf: (page.items ?? []).filter { !existing.contains($0.id) })
+        nextCursor = page.nextCursor
+        totalCount = page.count ?? totalCount
     }
 }
 
@@ -1370,10 +1481,24 @@ struct GalleryFile: Transferable {
                 filename: video ? "clip.mp4" : "photo.jpg",
                 mime: video ? "video/mp4" : "image/jpeg",
                 isVideo: video,
-                thumbnailJPEG: nil
+                thumbnailJPEG: video ? videoThumbnailJPEG(file.data) : nil
             ))
         }
         return result
+    }
+
+    private static func videoThumbnailJPEG(_ data: Data) -> Data? {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lover-picker-\(UUID().uuidString).mp4")
+        guard (try? data.write(to: url, options: .atomic)) != nil else { return nil }
+        defer { try? FileManager.default.removeItem(at: url) }
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.appliesPreferredTrackTransform = true
+        guard let cgImage = try? generator.copyCGImage(
+            at: CMTime(seconds: 0.2, preferredTimescale: 600),
+            actualTime: nil
+        ) else { return nil }
+        return UIImage(cgImage: cgImage).jpegData(compressionQuality: 0.72)
     }
 }
 

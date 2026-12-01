@@ -1091,10 +1091,9 @@ struct UnreadMediaRow {
           .alignItems(HorizontalAlign.Center)
         }
         if (MediaItem.isVideoOf(this.item)) {
-          Image($r('app.media.ic_nav_photo_library'))
+          Image($r('app.media.ic_play_arrow'))
             .width(18)
             .height(18)
-            .fillColor(Colors.white)
             .padding(2)
             .borderRadius(10)
             .backgroundColor('rgba(0,0,0,0.35)')

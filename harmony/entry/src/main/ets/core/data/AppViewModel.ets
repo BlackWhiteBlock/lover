@@ -622,11 +622,21 @@ export class AppViewModel {
       this.bumpUi()
     } catch (_e) { /* ignore */ }
     try {
-      return await this.repository.ensureMediaOriginals(item)
+      const signed = await this.repository.ensureMediaOriginals(item)
+      if (signed.assets.some((part) => !part.url || part.url.length === 0)) {
+        this.errorMessage = '原图加载失败'
+        this.armNoticeAutoDismiss()
+        this.bumpUi()
+      }
+      return signed
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error))
       if (isUnauthorized(err) || !this.tokenStore.snapshot.accessToken) {
         this.clearMessages()
+      } else {
+        this.errorMessage = err.message.length > 0 ? err.message : '原图加载失败'
+        this.armNoticeAutoDismiss()
+        this.bumpUi()
       }
       return item
     }

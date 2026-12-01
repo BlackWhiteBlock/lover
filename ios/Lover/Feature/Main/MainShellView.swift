@@ -129,7 +129,14 @@ struct MainShellView: View {
         } message: {
             Text("有一个来自「\(incomingInviterLabel)」的绑定邀请，请及时到「我」里去处理")
         }
-        .sheet(item: $mediaDetail) { item in MediaDetailSheet(item: item) }
+        .onChange(of: tab) { _, selected in
+            guard selected == .timeline else { return }
+            Task {
+                await repository.refreshMediaYears()
+                await repository.refreshMediaUnread()
+            }
+        }
+        .fullScreenCover(item: $mediaDetail) { item in MediaDetailSheet(item: item) }
         .fullScreenCover(item: $letterRoute) { route in
             LetterDetailSheet(letter: route.letter, playOpenAnimation: route.animate)
         }
