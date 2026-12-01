@@ -75,10 +75,11 @@ struct OutingPage {
   private inviteId: string = ''
   private mediaId: string = ''
   private vm: AppViewModel = AppViewModel.getInstance()
-  private picker: MediaPicker = new MediaPicker()
+  private picker: MediaPicker | null = null
   private mood = CoupleMood
 
   aboutToAppear(): void {
+    this.picker = new MediaPicker(getContext(this) as common.UIAbilityContext)
     const params = AppNav.params<OutingPageParams>()
     if (params && params.mode === 'memory') {
       this.mode = 'memory'
@@ -158,14 +159,23 @@ struct OutingPage {
   }
 
   private async reload(): Promise<void> {
+    // Match Android: establish the active invite before enabling a new draw.
+    try {
+      await this.vm.repository.refreshOutingState(true)
+    } catch (_e) {
+      // Repository keeps the last known invite when refresh fails.
+    }
+    this.invite = this.pendingInvite()
+    try {
+      this.categories = await this.vm.repository.outingPlaceCategories()
+    } catch (_e) { /* keep last known categories */ }
+    try {
+      this.visitedIds = await this.vm.repository.visitedOutingPlaces()
+    } catch (_e) { /* keep last known visited set */ }
     try {
       this.places = await this.vm.repository.outingPlaces()
-      this.categories = await this.vm.repository.outingPlaceCategories()
-      this.visitedIds = await this.vm.repository.visitedOutingPlaces()
-      await this.vm.repository.refreshOutingState(true)
-      this.invite = this.vm.data.currentOuting
     } catch (e) {
-      this.message = e instanceof Error ? e.message : '加载失败'
+      this.message = e instanceof Error ? e.message : '地点加载失败'
     }
   }
 
@@ -366,7 +376,7 @@ struct OutingPage {
     try {
       await action()
       this.message = success
-      this.invite = this.vm.data.currentOuting
+      this.invite = this.pendingInvite()
     } catch (e) {
       this.message = e instanceof Error ? e.message : '操作失败'
     }
@@ -618,10 +628,7 @@ struct OutingPage {
             .textAlign(TextAlign.Center)
           this.roseButton('没问题', () => {
             const id = this.currentInviteId()
-            void this.run(async () => {
-              await this.vm.repository.acceptOuting(id)
-              AppNav.back()
-            }, '要约成功')
+            void this.run(() => this.vm.repository.acceptOuting(id), '要约成功')
           })
           Text('下次再说')
             .fontColor(this.mood.stone)
@@ -953,6 +960,12 @@ struct OutingPage {
     return this.drawnPlace()
   }
 
+  /** Android only treats a pending invite as the active outing flow. */
+  private pendingInvite(): OutingInvite | null {
+    const invite = this.vm.data.currentOuting
+    return invite !== null && invite.status === 'pending' ? invite : null
+  }
+
   private inviteRole(): string {
     const invite = this.invite
     return invite !== null ? invite.role : ''
@@ -985,6 +998,10 @@ struct OutingPage {
   }
 
   private async pickFiles(): Promise<void> {
+    if (this.picker === null) {
+      this.message = '媒体选择器未初始化'
+      return
+    }
     const picked = await this.picker.pickMedia(20, true)
     const inputs = MediaPicker.toMediaInputs(picked)
     this.files = inputs

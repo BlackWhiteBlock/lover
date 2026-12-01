@@ -1,18 +1,24 @@
 /**
- * Token & app state persistent storage.
- * Mirror of Android's TokenStore.kt (DataStore-based).
- * Uses @ohos.data.preferences for persistence.
+ * In-memory app state + encrypted session-token storage.
+ *
+ * AppState contains private profile, couple and outing data, so it must never be
+ * serialized into Preferences. Only the two session tokens survive process
+ * death, protected by Asset Store.
  */
 import { common } from '@kit.AbilityKit'
 import { preferences } from '@kit.ArkData'
-import { AppState, User, CoupleSpace, MediaItem, Anniversary, Letter, DailyQuote, IncomingBindRequest, OutgoingBindRequest, MediaAssetPart, JsonMap, OutingInvite, PendingOutingMemory } from '../model/Models'
+import { asset } from '@kit.AssetStoreKit'
+import { util } from '@kit.ArkTS'
+import { BusinessError } from '@kit.BasicServicesKit'
+import { AppState, JsonMap } from '../model/Models'
 
 const PREF_NAME = 'lover_session'
 const STATE_KEY = 'app_state_v2'
+const SESSION_REVOKED_KEY = 'session_revoked_v1'
+const TOKEN_ALIAS = 'lover_session_tokens_v1'
 
 export class TokenStore {
   private _state: AppState = new AppState()
-  private prefs: preferences.Preferences | null = null
   private context: common.UIAbilityContext | null = null
 
   get state(): AppState {
@@ -25,14 +31,26 @@ export class TokenStore {
 
   init(context: common.UIAbilityContext): void {
     this.context = context
-    this.prefs = preferences.getPreferencesSync(context, { name: PREF_NAME })
-    const raw = this.prefs.getSync(STATE_KEY, '') as string
-    if (raw) {
+    const migrated = this.removeLegacyPlaintextState(context)
+    if (this.isSessionRevoked()) {
       try {
-        const parsed = JSON.parse(raw) as JsonMap
-        this._state = this.deserializeState(parsed)
+        this.removeSecureTokens()
+        this.markSessionRevoked(false)
       } catch (_e) {
-        this._state = new AppState()
+        // Keep the tombstone: encrypted tokens must not restore a logged-out session.
+      }
+      this._state.sessionLoaded = true
+      return
+    }
+    const secure = this.readSecureTokens()
+    this._state.accessToken = secure?.accessToken ?? migrated?.accessToken ?? null
+    this._state.refreshToken = secure?.refreshToken ?? migrated?.refreshToken ?? null
+    // Best-effort migration. The legacy plaintext has already been removed.
+    if (!secure && migrated?.accessToken && migrated.refreshToken) {
+      try {
+        this.writeSecureTokens(migrated.accessToken, migrated.refreshToken)
+      } catch (_e) {
+        // Keep this process signed in; a failed secure write may require login next launch.
       }
     }
     this._state.sessionLoaded = true
@@ -43,10 +61,11 @@ export class TokenStore {
     next.loading = false
     next.sessionLoaded = true
     this._state = next
-    this.persist()
   }
 
   async saveTokens(accessToken: string, refreshToken: string): Promise<void> {
+    this.writeSecureTokens(accessToken, refreshToken)
+    this.markSessionRevoked(false)
     this.update((s) => {
       s.accessToken = accessToken
       s.refreshToken = refreshToken
@@ -56,117 +75,119 @@ export class TokenStore {
   }
 
   async clearSession(): Promise<void> {
-    this._state = new AppState()
-    this._state.sessionLoaded = true
-    this.persist()
+    this.markSessionRevoked(true)
+    try {
+      this.removeSecureTokens()
+      this.markSessionRevoked(false)
+    } catch (_e) {
+      // The persisted tombstone prevents this encrypted token from restoring.
+    } finally {
+      this._state = new AppState()
+      this._state.sessionLoaded = true
+    }
   }
 
-  private persist(): void {
-    if (!this.prefs) return
-    const toSave = this.withoutEphemeralSignedUrls(this._state)
-    const raw = JSON.stringify(this.serializeState(toSave))
-    this.prefs.putSync(STATE_KEY, raw)
-    this.prefs.flush()
+  private bytes(value: string): Uint8Array {
+    return new util.TextEncoder().encodeInto(value)
   }
 
-  private withoutEphemeralSignedUrls(state: AppState): AppState {
-    const cloned = state.clone()
-    cloned.media = cloned.media.map((item) => {
-      const newItem = new MediaItem()
-      newItem.id = item.id
-      newItem.caption = item.caption
-      newItem.mediaDate = item.mediaDate
-      newItem.uploaderId = item.uploaderId
-      newItem.createdAt = item.createdAt
-      newItem.updatedAt = item.updatedAt
-      newItem.assets = item.assets.map((part) => {
-        const np = new MediaAssetPart()
-        np.id = part.id
-        np.type = part.type
-        np.assetId = part.assetId
-        np.thumbnailAssetId = part.thumbnailAssetId
-        np.sortOrder = part.sortOrder
-        np.url = ''
-        np.thumbnailUrl = null
-        return np
-      })
-      return newItem
-    })
-    return cloned
+  private text(value: Uint8Array): string {
+    return util.TextDecoder.create('utf-8', { ignoreBOM: true })
+      .decodeToString(value, { stream: false })
   }
 
-  private serializeState(state: AppState): JsonMap {
-    const userJson: JsonMap | null = state.user ? JSON.parse(JSON.stringify(state.user)) as JsonMap : null
-    const coupleJson: JsonMap | null = state.couple ? JSON.parse(JSON.stringify(state.couple)) as JsonMap : null
-    const incomingBindsJson: JsonMap[] = state.pendingIncomingBinds.map((b) => JSON.parse(JSON.stringify(b)) as JsonMap)
-    const outgoingBindJson: JsonMap | null = state.pendingOutgoingBind ? JSON.parse(JSON.stringify(state.pendingOutgoingBind)) as JsonMap : null
-    const dailyQuoteJson: JsonMap | null = state.dailyQuote ? JSON.parse(JSON.stringify(state.dailyQuote)) as JsonMap : null
-    const mediaJson: JsonMap[] = state.media.map((m) => JSON.parse(JSON.stringify(m)) as JsonMap)
-    const annivJson: JsonMap[] = state.anniversaries.map((a) => JSON.parse(JSON.stringify(a)) as JsonMap)
-    const lettersJson: JsonMap[] = state.letters.map((l) => JSON.parse(JSON.stringify(l)) as JsonMap)
-    const result: JsonMap = {}
-    result.accessToken = state.accessToken
-    result.refreshToken = state.refreshToken
-    result.user = userJson
-    result.activeSpaceId = state.activeSpaceId
-    result.personalSpaceId = state.personalSpaceId
-    result.loverSpaceId = state.loverSpaceId
-    result.profileCompleted = state.profileCompleted
-    result.linked = state.linked
-    result.coupleLinkId = state.coupleLinkId
-    result.couple = coupleJson
-    result.pendingIncomingBinds = incomingBindsJson
-    result.pendingOutgoingBind = outgoingBindJson
-    result.lovingDays = state.lovingDays
-    result.needsTogetherDate = state.needsTogetherDate
-    result.dailyQuote = dailyQuoteJson
-    result.media = mediaJson
-    result.currentOuting = state.currentOuting ? JSON.parse(JSON.stringify(state.currentOuting)) as JsonMap : null
-    result.pendingOutingMemories = state.pendingOutingMemories.map((item) => JSON.parse(JSON.stringify(item)) as JsonMap)
-    result.anniversaries = annivJson
-    result.letters = lettersJson
-    result.coupleThemeRevealShownLinkId = state.coupleThemeRevealShownLinkId
-    return result
+  private tokenQuery(): asset.AssetMap {
+    const query: asset.AssetMap = new Map()
+    query.set(asset.Tag.ALIAS, this.bytes(TOKEN_ALIAS))
+    return query
   }
 
-  private deserializeState(raw: JsonMap): AppState {
-    const s = new AppState()
-    s.accessToken = (raw.accessToken as string | null) ?? null
-    s.refreshToken = (raw.refreshToken as string | null) ?? null
-    if (raw.user) {
-      s.user = User.fromJson(raw.user)
+  private readSecureTokens(): JsonMap | null {
+    const query = this.tokenQuery()
+    query.set(asset.Tag.RETURN_TYPE, asset.ReturnType.ALL)
+    try {
+      const result = asset.querySync(query)
+      if (result.length === 0) return null
+      const secret = result[0].get(asset.Tag.SECRET) as Uint8Array
+      return JSON.parse(this.text(secret)) as JsonMap
+    } catch (_e) {
+      return null
     }
-    s.activeSpaceId = (raw.activeSpaceId as string | null) ?? null
-    s.personalSpaceId = (raw.personalSpaceId as string | null) ?? null
-    s.loverSpaceId = (raw.loverSpaceId as string | null) ?? null
-    s.profileCompleted = (raw.profileCompleted as boolean) ?? false
-    s.linked = (raw.linked as boolean) ?? false
-    s.coupleLinkId = (raw.coupleLinkId as string | null) ?? null
-    if (raw.couple) {
-      s.couple = CoupleSpace.fromJson(raw.couple)
+  }
+
+  private secureAssetExists(): boolean {
+    const query = this.tokenQuery()
+    query.set(asset.Tag.RETURN_TYPE, asset.ReturnType.ATTRIBUTES)
+    try {
+      return asset.querySync(query).length > 0
+    } catch (_e) {
+      return false
     }
-    const incomingArr = (raw.pendingIncomingBinds as JsonMap[]) ?? []
-    s.pendingIncomingBinds = incomingArr.map((r: JsonMap) => IncomingBindRequest.fromJson(r))
-    if (raw.pendingOutgoingBind) {
-      s.pendingOutgoingBind = OutgoingBindRequest.fromJson(raw.pendingOutgoingBind)
+  }
+
+  private writeSecureTokens(accessToken: string, refreshToken: string): void {
+    const value: JsonMap = {}
+    value.accessToken = accessToken
+    value.refreshToken = refreshToken
+    const secret = this.bytes(JSON.stringify(value))
+    if (this.secureAssetExists()) {
+      const updates: asset.AssetMap = new Map()
+      updates.set(asset.Tag.SECRET, secret)
+      asset.updateSync(this.tokenQuery(), updates)
+    } else {
+      const attributes: asset.AssetMap = new Map()
+      attributes.set(asset.Tag.ALIAS, this.bytes(TOKEN_ALIAS))
+      attributes.set(asset.Tag.SECRET, secret)
+      asset.addSync(attributes)
     }
-    s.lovingDays = (raw.lovingDays as number | null) ?? null
-    s.needsTogetherDate = (raw.needsTogetherDate as boolean) ?? false
-    if (raw.dailyQuote) {
-      s.dailyQuote = DailyQuote.fromJson(raw.dailyQuote)
+  }
+
+  private removeSecureTokens(): void {
+    try {
+      asset.removeSync(this.tokenQuery())
+    } catch (error) {
+      const err = error as BusinessError
+      if (err.code !== 24000002) {
+        throw err
+      }
     }
-    const mediaArr = (raw.media as JsonMap[]) ?? []
-    s.media = mediaArr.map((m: JsonMap) => MediaItem.fromJson(m))
-    if (raw.currentOuting) {
-      s.currentOuting = OutingInvite.fromJson(raw.currentOuting as JsonMap)
+  }
+
+  private isSessionRevoked(): boolean {
+    if (this.context === null) return false
+    const prefs = preferences.getPreferencesSync(this.context, { name: PREF_NAME })
+    return prefs.getSync(SESSION_REVOKED_KEY, false) as boolean
+  }
+
+  private markSessionRevoked(revoked: boolean): void {
+    if (this.context === null) return
+    const prefs = preferences.getPreferencesSync(this.context, { name: PREF_NAME })
+    if (revoked) {
+      prefs.putSync(SESSION_REVOKED_KEY, true)
+    } else {
+      prefs.deleteSync(SESSION_REVOKED_KEY)
     }
-    const pendingOutings = (raw.pendingOutingMemories as JsonMap[]) ?? []
-    s.pendingOutingMemories = pendingOutings.map((item: JsonMap) => PendingOutingMemory.fromJson(item))
-    const annivArr = (raw.anniversaries as JsonMap[]) ?? []
-    s.anniversaries = annivArr.map((a: JsonMap) => Anniversary.fromJson(a))
-    const lettersArr = (raw.letters as JsonMap[]) ?? []
-    s.letters = lettersArr.map((l: JsonMap) => Letter.fromJson(l))
-    s.coupleThemeRevealShownLinkId = (raw.coupleThemeRevealShownLinkId as string | null) ?? null
-    return s
+    prefs.flushSync()
+  }
+
+  /**
+   * Removes pre-fix plaintext immediately and returns only the tokens needed for
+   * one-time migration. Profile, couple, media and outing snapshots are dropped.
+   */
+  private removeLegacyPlaintextState(context: common.UIAbilityContext): JsonMap | null {
+    const prefs = preferences.getPreferencesSync(context, { name: PREF_NAME })
+    const raw = prefs.getSync(STATE_KEY, '') as string
+    prefs.deleteSync(STATE_KEY)
+    prefs.flushSync()
+    if (!raw) return null
+    try {
+      const parsed = JSON.parse(raw) as JsonMap
+      const result: JsonMap = {}
+      result.accessToken = (parsed.accessToken as string | null) ?? null
+      result.refreshToken = (parsed.refreshToken as string | null) ?? null
+      return result
+    } catch (_e) {
+      return null
+    }
   }
 }
