@@ -200,10 +200,7 @@ export class AppViewModel {
 
   /** 发起人有未完成出站请求时，每 4 秒刷新，对方同意后立刻进入揭幕。 */
   private syncBindPoll(): void {
-    const token = this.data.accessToken ?? ''
-    const shouldPoll = token.length > 0 &&
-      this.outgoingBindId().length > 0 &&
-      !this.data.linked
+    const shouldPoll = this.shouldPollOutgoingBind()
     if (shouldPoll && this.bindPollTimer < 0) {
       this.bindPollTimer = setInterval(() => {
         this.pollOutgoingBind()
@@ -214,8 +211,16 @@ export class AppViewModel {
     }
   }
 
+  private shouldPollOutgoingBind(): boolean {
+    const token = this.data.accessToken ?? ''
+    return token.length > 0 &&
+      this.outgoingBindId().length > 0 &&
+      !this.data.linked
+  }
+
   private async pollOutgoingBind(): Promise<void> {
-    if (this.bindPollInFlight || !this.data.accessToken) {
+    if (this.bindPollInFlight || !this.shouldPollOutgoingBind()) {
+      this.syncBindPoll()
       return
     }
     this.bindPollInFlight = true
