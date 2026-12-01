@@ -38,17 +38,17 @@ async function main() {
     }
   }
 
-  // 2. 清理不再被引用的 asset（不在 media_item_assets、users.avatar_asset_id、users.couple_cover_asset_id、anniversaries.cover_asset_id 中）
+  // 2. 清理不再被引用的 ready asset（不在 media_item_assets、users.avatar_asset_id、users.couple_cover_asset_id、anniversaries.cover_asset_id 中）
   const orphanResult = await db.query(
     `SELECT ma.id, ma.object_key FROM media_assets ma
-     WHERE ma.status = 'completed'
+     WHERE ma.status = 'ready'
        AND NOT EXISTS (SELECT 1 FROM media_item_assets mia WHERE mia.asset_id = ma.id)
        AND NOT EXISTS (SELECT 1 FROM users u WHERE u.avatar_asset_id = ma.id)
        AND NOT EXISTS (SELECT 1 FROM users u WHERE u.couple_cover_asset_id = ma.id)
        AND NOT EXISTS (SELECT 1 FROM anniversaries a WHERE a.cover_asset_id = ma.id)
        AND ma.created_at < now() - interval '1 hour'`,
   );
-  console.log(`[cleanup] Found ${orphanResult.rowCount} orphaned completed assets`);
+  console.log(`[cleanup] Found ${orphanResult.rowCount} orphaned ready assets`);
   for (const row of orphanResult.rows) {
     console.log(`  - ${row.id} (${row.object_key})`);
     if (!DRY_RUN) {

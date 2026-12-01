@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { AppContext, AuthHandler } from '../types.js';
-import { anniversaryCountdown, formatCalendarDate, parseCalendarDate } from '../domain.js';
+import { anniversaryCountdown, parseCalendarDate, userCalendarDate } from '../domain.js';
 import { badRequest, notFound } from '../errors.js';
 import { emitPartnerActivity } from './activity.js';
 import { getActiveCoupleLink, readableSpaceIds, writeSpaceId } from './spaces.js';
@@ -113,7 +113,7 @@ export function registerAnniversaries(app: FastifyInstance, context: AppContext,
 }
 
 function withCountdown(row: Record<string, unknown>) {
-  const today = formatCalendarDate(new Date());
+  const today = userCalendarDate();
   return {
     ...row,
     countdown: anniversaryCountdown(row.type as 'yearly' | 'milestone', String(row.date), today),

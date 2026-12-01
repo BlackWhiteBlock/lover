@@ -292,3 +292,24 @@ test('login endpoint is API-rate-limited', async () => {
     await app.close();
   }
 });
+
+test('refresh endpoint is API-rate-limited', async () => {
+  const app = await buildApp(
+    loadConfig({ NODE_ENV: 'test', LOG_LEVEL: 'silent' }),
+    fakeDatabase([]),
+  );
+  try {
+    let response;
+    for (let index = 0; index < 31; index += 1) {
+      response = await app.inject({
+        method: 'POST',
+        url: '/api/auth/refresh',
+        payload: { refreshToken: 'invalid' },
+      });
+    }
+    assert.equal(response!.statusCode, 429);
+    assert.equal(response!.json().error.code, 'RATE_LIMITED');
+  } finally {
+    await app.close();
+  }
+});

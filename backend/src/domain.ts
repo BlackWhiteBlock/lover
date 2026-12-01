@@ -2,6 +2,7 @@ import { forbidden } from './errors.js';
 
 const DAY_MS = 86_400_000;
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+export const USER_TIME_ZONE = 'Asia/Shanghai';
 
 export function parseCalendarDate(value: string): Date {
   if (!datePattern.test(value)) throw new Error('Invalid calendar date');
@@ -17,6 +18,15 @@ export function parseCalendarDate(value: string): Date {
 
 export function formatCalendarDate(date: Date): string {
   return date.toISOString().slice(0, 10);
+}
+
+export function userCalendarDate(date = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: USER_TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
 }
 
 export function lovingDays(togetherDate: string, today: string): number {

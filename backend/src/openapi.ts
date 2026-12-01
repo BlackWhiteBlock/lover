@@ -1,8 +1,17 @@
+import { additionalOpenApiPaths } from './openapi-additional.js';
+
 const bearer = [{ bearerAuth: [] }];
-const ok = { description: '成功' };
-const notAuth = { description: '未认证' };
-const notFound = { description: '资源不存在' };
-const rateLimited = { description: '请求过于频繁' };
+const genericObject = { type: 'object', additionalProperties: true };
+const ok = {
+  description: '成功',
+  content: { 'application/json': { schema: genericObject } },
+};
+const errorContent = {
+  'application/json': { schema: { $ref: '#/components/schemas/Error' } },
+};
+const notAuth = { description: '未认证', content: errorContent };
+const notFound = { description: '资源不存在', content: errorContent };
+const rateLimited = { description: '请求过于频繁', content: errorContent };
 const secured = (summary: string, methods: string[] = ['get']) =>
   Object.fromEntries(methods.map((method) => [method, {
     summary, security: bearer,
@@ -13,7 +22,8 @@ const jsonBody = (ref: string) => ({
   content: { 'application/json': { schema: { $ref: `#/components/schemas/${ref}` } } },
 });
 const jsonResp = (ref: string, desc = '成功') => ({
-  [desc]: { content: { 'application/json': { schema: { $ref: `#/components/schemas/${ref}` } } } },
+  description: desc,
+  content: { 'application/json': { schema: { $ref: `#/components/schemas/${ref}` } } },
 });
 
 export const openApiDocument = {
@@ -28,6 +38,7 @@ export const openApiDocument = {
     { name: 'Auth' }, { name: 'Couples' }, { name: 'Media' },
     { name: 'Anniversaries' }, { name: 'Letters' },
     { name: 'Bootstrap' }, { name: 'Activity' }, { name: 'Quotes' },
+    { name: 'Outings' }, { name: 'Admin' }, { name: 'Legal' },
   ],
   components: {
     securitySchemes: {
@@ -79,20 +90,15 @@ export const openApiDocument = {
       },
       MeResponse: {
         type: 'object',
-        allOf: [
-          { $ref: '#/components/schemas/User' },
-          {
-            type: 'object',
-            properties: {
-              activeSpaceId: { type: 'string', format: 'uuid', nullable: true },
-              personalSpaceId: { type: 'string', format: 'uuid', nullable: true },
-              loverSpaceId: { type: 'string', format: 'uuid', nullable: true },
-              linked: { type: 'boolean' },
-              coupleLinkId: { type: 'string', format: 'uuid', nullable: true },
-              profileCompleted: { type: 'boolean' },
-            },
-          },
-        ],
+        required: ['user', 'profileCompleted', 'linked'],
+        properties: {
+          user: { $ref: '#/components/schemas/User' },
+          activeSpaceId: { type: 'string', format: 'uuid', nullable: true },
+          personalSpaceId: { type: 'string', format: 'uuid', nullable: true },
+          loverSpaceId: { type: 'string', format: 'uuid', nullable: true },
+          linked: { type: 'boolean' },
+          profileCompleted: { type: 'boolean' },
+        },
       },
       CoupleMember: {
         type: 'object',
@@ -206,9 +212,9 @@ export const openApiDocument = {
       PatchMeRequest: {
         type: 'object', additionalProperties: false,
         properties: {
-          nickname: { type: 'string', maxLength: 30 },
-          avatarAssetId: { type: 'string', format: 'uuid', nullable: true },
+          avatarAssetId: { type: 'string', format: 'uuid' },
           coupleCoverAssetId: { type: 'string', format: 'uuid', nullable: true },
+          clearCoupleCover: { type: 'boolean' },
         },
       },
       UpdateCoupleSpaceRequest: {
@@ -287,7 +293,7 @@ export const openApiDocument = {
               },
             },
           },
-          removeAssetIds: { type: 'array', items: { type: 'string', format: 'uuid' } },
+          removeAssetPartIds: { type: 'array', items: { type: 'string', format: 'uuid' } },
           assetOrder: { type: 'array', items: { type: 'string', format: 'uuid' } },
         },
       },
@@ -350,7 +356,9 @@ export const openApiDocument = {
           id: { type: 'string', format: 'uuid' },
           type: { type: 'string', enum: ['letter_instant', 'letter_capsule', 'media_created', 'anniversary_created'] },
           payload: { type: 'object' },
-          read: { type: 'boolean' },
+          entityType: { type: 'string' },
+          actorNickname: { type: 'string' },
+          readAt: { type: 'string', format: 'date-time', nullable: true },
           createdAt: { type: 'string', format: 'date-time' },
         },
       },
@@ -392,15 +400,28 @@ export const openApiDocument = {
       },
     },
     '/legal/privacy': {
-      get: { tags: ['Legal'], summary: '隐私政策占位页', responses: { '200': { description: 'HTML' } } },
+      get: { tags: ['Legal'], summary: '隐私政策占位页', responses: { '200': {
+        description: 'HTML',
+        content: { 'text/html': { schema: { type: 'string' } } },
+      } } },
     },
     '/legal/terms': {
-      get: { tags: ['Legal'], summary: '用户协议占位页', responses: { '200': { description: 'HTML' } } },
+      get: { tags: ['Legal'], summary: '用户协议占位页', responses: { '200': {
+        description: 'HTML',
+        content: { 'text/html': { schema: { type: 'string' } } },
+      } } },
     },
     '/api/auth/refresh': {
       post: {
         tags: ['Auth'], summary: '轮换刷新令牌',
-        responses: { '200': jsonResp('TokenResponse') },
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: {
+            type: 'object', additionalProperties: false, required: ['refreshToken'],
+            properties: { refreshToken: { type: 'string' } },
+          } } },
+        },
+        responses: { '200': jsonResp('TokenResponse'), '429': rateLimited },
       },
     },
     '/api/auth/logout': secured('注销当前会话', ['post']),
@@ -416,6 +437,12 @@ export const openApiDocument = {
         requestBody: jsonBody('PatchMeRequest'),
         responses: { '200': jsonResp('MeResponse'), '401': notAuth },
       },
+      post: {
+        tags: ['Auth'], summary: '更新头像/情侣合照（兼容 Harmony）',
+        security: bearer,
+        requestBody: jsonBody('PatchMeRequest'),
+        responses: { '200': jsonResp('MeResponse'), '401': notAuth },
+      },
     },
     '/api/users/lookup': secured('按手机号预览用户（绑定前）'),
     '/api/onboarding': {
@@ -425,25 +452,8 @@ export const openApiDocument = {
         responses: { '201': ok },
       },
     },
-    '/api/couple-invites': {
-      post: {
-        tags: ['Couples'], summary: '创建绑定邀请（返回 code + inviteUrl）',
-        security: bearer,
-        responses: { '201': ok },
-      },
-    },
-    '/api/couple-invites/accept': secured('接受绑定邀请', ['post']),
-    '/api/couple-invites/{id}': secured('取消邀请', ['delete']),
     '/api/couple-binds/{id}/reject': secured('拒绝绑定邀请', ['post']),
     '/api/couple-binds/{id}/cancel': secured('取消绑定邀请', ['post']),
-    '/invite/{code}': {
-      get: {
-        tags: ['Couples'],
-        summary: '邀请 H5 落地页（打开 App / 复制邀请码）',
-        parameters: [{ name: 'code', in: 'path', required: true, schema: { type: 'string' } }],
-        responses: { '200': { description: 'text/html' } },
-      },
-    },
     '/api/couple-space': {
       get: {
         tags: ['Couples'], summary: '情侣空间详情',
@@ -456,10 +466,21 @@ export const openApiDocument = {
         requestBody: jsonBody('UpdateCoupleSpaceRequest'),
         responses: { '200': jsonResp('CoupleSpace'), '401': notAuth },
       },
+      post: {
+        tags: ['Couples'], summary: '更新个人空间名称（兼容 Harmony）',
+        security: bearer,
+        requestBody: jsonBody('UpdateCoupleSpaceRequest'),
+        responses: { '200': jsonResp('CoupleSpace'), '401': notAuth },
+      },
     },
     '/api/couple-link': {
       patch: {
         tags: ['Couples'], summary: '更新情侣链接（名称/在一起日期）',
+        security: bearer,
+        responses: { '200': ok },
+      },
+      post: {
+        tags: ['Couples'], summary: '更新在一起日期（兼容 Harmony）',
         security: bearer,
         responses: { '200': ok },
       },
@@ -526,6 +547,7 @@ export const openApiDocument = {
         parameters: [
           { name: 'cursor', in: 'query', schema: { type: 'string' }, description: '分页游标' },
           { name: 'limit', in: 'query', schema: { type: 'integer', default: 30, maximum: 100 } },
+          { name: 'year', in: 'query', schema: { type: 'integer' } },
         ],
         responses: { '200': ok, '401': notAuth },
       },
@@ -545,6 +567,13 @@ export const openApiDocument = {
       },
       patch: {
         tags: ['Media'], summary: '更新媒体项（标题/日期/资产增删重排）',
+        security: bearer,
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        requestBody: jsonBody('UpdateMediaRequest'),
+        responses: { '200': jsonResp('MediaItem'), '404': notFound },
+      },
+      post: {
+        tags: ['Media'], summary: '更新媒体项（兼容 Harmony）',
         security: bearer,
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
         requestBody: jsonBody('UpdateMediaRequest'),
@@ -579,6 +608,13 @@ export const openApiDocument = {
       },
       patch: {
         tags: ['Anniversaries'], summary: '更新纪念日',
+        security: bearer,
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        requestBody: jsonBody('UpdateAnniversaryRequest'),
+        responses: { '200': jsonResp('Anniversary'), '404': notFound },
+      },
+      post: {
+        tags: ['Anniversaries'], summary: '更新纪念日（兼容 Harmony）',
         security: bearer,
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
         requestBody: jsonBody('UpdateAnniversaryRequest'),
@@ -643,5 +679,6 @@ export const openApiDocument = {
         responses: { '200': ok },
       },
     },
+    ...additionalOpenApiPaths,
   },
 } as const;
