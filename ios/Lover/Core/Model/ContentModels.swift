@@ -148,6 +148,7 @@ struct Anniversary: Decodable, Equatable, Identifiable {
     var title: String
     var date: String
     var type: String
+    var coverAssetId: String?
     var countdown: Countdown?
 
     init(from decoder: Decoder) throws {
@@ -156,10 +157,11 @@ struct Anniversary: Decodable, Equatable, Identifiable {
         title = c.flex(String.self, .title) ?? ""
         date = c.flex(String.self, .date) ?? ""
         type = c.flex(String.self, .type) ?? "yearly"
+        coverAssetId = c.flex(String.self, .coverAssetId)
         countdown = try? c.decode(Countdown.self, forKey: .countdown)
     }
 
-    private enum CodingKeys: String, CodingKey { case id, title, date, type, countdown }
+    private enum CodingKeys: String, CodingKey { case id, title, date, type, coverAssetId, countdown }
 }
 
 struct Letter: Decodable, Equatable, Identifiable {
