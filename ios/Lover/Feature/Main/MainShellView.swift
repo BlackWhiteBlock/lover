@@ -94,7 +94,8 @@ struct MainShellView: View {
             if tab == .home && repository.session.linked {
                 OutingEntryBall(
                     color: mood.soft,
-                    showDot: repository.session.currentOuting?.role == "recipient",
+                    glowing: repository.session.currentOuting?.role == "recipient"
+                        && repository.session.currentOuting?.status == "pending",
                     onOpen: { showOuting = true }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -4,7 +4,7 @@ import UIKit
 /// 对齐 `OutingEntryBall`：只有圆球接收触摸，松手后吸到左右边缘。
 struct OutingEntryBall: UIViewRepresentable {
     var color: Color
-    var showDot: Bool
+    var glowing: Bool
     var onOpen: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(onOpen: onOpen) }
@@ -14,13 +14,13 @@ struct OutingEntryBall: UIViewRepresentable {
         canvas.backgroundColor = .clear
         canvas.ball.backgroundColor = UIColor(color)
         canvas.onOpen = { context.coordinator.onOpen() }
-        canvas.showDot = showDot
+        canvas.glowing = glowing
         return canvas
     }
 
     func updateUIView(_ canvas: BallCanvas, context: Context) {
         canvas.ball.backgroundColor = UIColor(color)
-        canvas.showDot = showDot
+        canvas.glowing = glowing
         canvas.onOpen = { context.coordinator.onOpen() }
     }
 
@@ -33,9 +33,9 @@ struct OutingEntryBall: UIViewRepresentable {
 final class BallCanvas: UIView {
     let ball = UIView()
     private let mark = UILabel()
-    private let dot = UIView()
+    private let glow = UIView()
     var onOpen: () -> Void = {}
-    var showDot = false { didSet { dot.isHidden = !showDot } }
+    var glowing = false { didSet { refreshGlow() } }
     private var dragging = false
     private var anchorRight = UserDefaults.standard.object(forKey: "lover.outing.anchorRight") as? Bool ?? true
     private var yFraction = CGFloat(UserDefaults.standard.object(forKey: "lover.outing.yFraction") as? Double ?? 1)
@@ -54,11 +54,12 @@ final class BallCanvas: UIView {
         mark.textAlignment = .center
         mark.frame = CGRect(x: 0, y: 0, width: 56, height: 56)
         ball.addSubview(mark)
-        dot.frame = CGRect(x: 42, y: 6, width: 8, height: 8)
-        dot.layer.cornerRadius = 4
-        dot.backgroundColor = UIColor(red: 0xE5 / 255, green: 0x39 / 255, blue: 0x35 / 255, alpha: 1)
-        dot.isHidden = true
-        ball.addSubview(dot)
+        glow.bounds = CGRect(x: 0, y: 0, width: 56, height: 56)
+        glow.layer.cornerRadius = 28
+        glow.backgroundColor = UIColor(red: 0xE8 / 255, green: 0x89 / 255, blue: 0x98 / 255, alpha: 0.55)
+        glow.isUserInteractionEnabled = false
+        glow.isHidden = true
+        addSubview(glow)
         addSubview(ball)
         let pan = UIPanGestureRecognizer(target: self, action: #selector(pan(_:)))
         ball.addGestureRecognizer(pan)
@@ -93,6 +94,7 @@ final class BallCanvas: UIView {
         switch gesture.state {
         case .began:
             dragging = true
+            refreshGlow()
             dragOrigin = ball.frame.origin
             UIView.animate(withDuration: 0.15) { self.ball.transform = CGAffineTransform(scaleX: 1.12, y: 1.12) }
         case .changed:
@@ -102,6 +104,7 @@ final class BallCanvas: UIView {
             frame.origin.x = min(limits.maxX, max(limits.minX, dragOrigin.x + translation.x))
             frame.origin.y = min(limits.maxY, max(limits.minY, dragOrigin.y + translation.y))
             ball.frame = frame
+            syncGlowFrame()
             let angle = min(8, max(-8, translation.x / 28)) * .pi / 180
             ball.transform = CGAffineTransform(scaleX: 1.12, y: 1.12).rotated(by: angle)
         case .ended, .cancelled:
@@ -112,6 +115,7 @@ final class BallCanvas: UIView {
             UserDefaults.standard.set(anchorRight, forKey: "lover.outing.anchorRight")
             UserDefaults.standard.set(Double(yFraction), forKey: "lover.outing.yFraction")
             dragging = false
+            refreshGlow()
             UIView.animate(withDuration: 0.42, delay: 0, usingSpringWithDamping: 0.72, initialSpringVelocity: 0.4) {
                 self.ball.transform = .identity
                 self.place(animated: false)
@@ -137,6 +141,36 @@ final class BallCanvas: UIView {
             x: anchorRight ? limits.maxX : limits.minX,
             y: limits.minY + span * min(1, max(0, yFraction))
         )
+        syncGlowFrame()
         _ = animated
+    }
+
+    private func syncGlowFrame() {
+        glow.bounds = CGRect(x: 0, y: 0, width: 56, height: 56)
+        glow.center = ball.center
+        glow.layer.cornerRadius = 28
+    }
+
+    private func refreshGlow() {
+        let active = glowing && !dragging
+        glow.isHidden = !active
+        if active {
+            guard glow.layer.animation(forKey: "invite") == nil else { return }
+            let scale = CABasicAnimation(keyPath: "transform.scale")
+            scale.fromValue = 1.05
+            scale.toValue = 1.48
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0.62
+            fade.toValue = 0.12
+            let group = CAAnimationGroup()
+            group.animations = [scale, fade]
+            group.duration = 1.4
+            group.autoreverses = true
+            group.repeatCount = .infinity
+            group.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            glow.layer.add(group, forKey: "invite")
+        } else {
+            glow.layer.removeAnimation(forKey: "invite")
+        }
     }
 }

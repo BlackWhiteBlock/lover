@@ -83,11 +83,14 @@ struct MainPage {
   @State ballX: number = 0
   @State ballY: number = 0
   @State ballDragging: boolean = false
+  @State glowScale: number = 1
+  @State glowAlpha: number = 0
   @State homeWidth: number = 0
   @State homeHeight: number = 0
   private ballReady: boolean = false
   private ballStartX: number = 0
   private ballStartY: number = 0
+  private glowLooping: boolean = false
   private vm: AppViewModel = AppViewModel.getInstance()
   private syncTimer: number = -1
 
@@ -169,6 +172,7 @@ struct MainPage {
       this.mood = CoupleMood
     }
     this.refreshBindPrompt()
+    this.syncGlow()
     if (!this.togetherDraft) {
       const d = new Date()
       d.setFullYear(d.getFullYear() - 1)
@@ -287,6 +291,40 @@ struct MainPage {
     return outing.role === 'recipient' && outing.status === 'pending'
   }
 
+  private syncGlow(): void {
+    if (!this.incomingOuting()) {
+      this.glowLooping = false
+      this.glowAlpha = 0
+      this.glowScale = 1
+      return
+    }
+    if (this.glowLooping) {
+      return
+    }
+    this.glowLooping = true
+    this.runGlow()
+  }
+
+  private runGlow(): void {
+    if (!this.glowLooping) {
+      this.glowAlpha = 0
+      this.glowScale = 1
+      return
+    }
+    this.glowScale = 1
+    this.glowAlpha = 0.55
+    this.getUIContext().animateTo({
+      duration: 1400,
+      curve: Curve.EaseInOut,
+      onFinish: (): void => {
+        this.runGlow()
+      },
+    }, () => {
+      this.glowScale = 1.48
+      this.glowAlpha = 0.1
+    })
+  }
+
   showFab(): boolean {
     return this.currentIndex === (MainTab.TIMELINE as number) ||
       this.currentIndex === (MainTab.ANNIVERSARY as number) ||
@@ -390,20 +428,21 @@ struct MainPage {
       .height('100%')
       .backgroundColor(this.mood.background)
 
+      if (this.currentIndex === (MainTab.HOME as number) && this.vm.data.linked && this.incomingOuting() && !this.ballDragging) {
+        Circle()
+          .width(56)
+          .height(56)
+          .fill('#E88998')
+          .opacity(this.glowAlpha)
+          .scale({ x: this.glowScale, y: this.glowScale })
+          .position({ x: this.ballX, y: this.ballY })
+      }
       if (this.currentIndex === (MainTab.HOME as number) && this.vm.data.linked) {
         Stack({ alignContent: Alignment.Center }) {
           Text('玩')
             .fontSize(22)
             .fontWeight(FontWeight.Medium)
             .fontColor(Color.White)
-          if (this.incomingOuting()) {
-            Row()
-              .width(8)
-              .height(8)
-              .borderRadius(4)
-              .backgroundColor('#E53935')
-              .position({ x: 42, y: 6 })
-          }
         }
         .width(56)
         .height(56)

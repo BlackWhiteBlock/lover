@@ -48,6 +48,21 @@ struct CurrentOutingPage: Decodable {
     var invite: OutingInviteDTO?
 }
 
+struct OutingHistoryItem: Decodable, Identifiable {
+    var id: String
+    var status: String = ""
+    var role: String = ""
+    var placeName: String = ""
+    var area: String = ""
+    var meetAt: String?
+    var createdAt: String = ""
+    var resolvedAt: String?
+}
+
+struct OutingHistoryPage: Decodable {
+    var items: [OutingHistoryItem] = []
+}
+
 struct HereBody: Encodable {
     var latitude: Double
     var longitude: Double
@@ -164,6 +179,7 @@ struct OutingPlayView: View {
     @State private var hereDetail = ""
     @State private var busy = false
     @State private var notice = ""
+    @State private var showHistory = false
     private let locator = OnceLocation()
 
     var body: some View {
@@ -220,6 +236,10 @@ struct OutingPlayView: View {
         } message: {
             Text("选中后，会排除已接收过邀请的地方")
         }
+        .sheet(isPresented: $showHistory) {
+            OutingHistoryView()
+                .presentationBackground(mood.background)
+        }
         .task { await reload() }
         .onChange(of: pool.map(\.id)) { _, ids in
             if let drawnId, !ids.contains(drawnId) { self.drawnId = nil }
@@ -245,6 +265,10 @@ struct OutingPlayView: View {
                     .foregroundStyle(mood.stone)
             }
             Spacer()
+            Button("记录") { showHistory = true }
+                .font(.system(size: 15))
+                .foregroundStyle(mood.stone)
+                .buttonStyle(.plain)
         }
         .padding(.top, 8)
     }
@@ -804,5 +828,116 @@ private final class OnceLocation: NSObject, CLLocationManagerDelegate {
         manager.stopUpdatingLocation()
         continuation?.resume(returning: location)
         continuation = nil
+    }
+}
+
+private struct OutingHistoryView: View {
+    @Environment(\.mood) private var mood
+    @Environment(\.dismiss) private var dismiss
+    @Environment(AppRepository.self) private var repository
+    @State private var items: [OutingHistoryItem] = []
+    @State private var ready = false
+    @State private var failed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Button { dismiss() } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(mood.accent)
+                        .frame(width: 36, height: 36)
+                }
+                .buttonStyle(.plain)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("邀请记录")
+                        .font(.system(size: 28, weight: .semibold, design: .serif))
+                        .foregroundStyle(mood.accent.opacity(0.92))
+                    Text("对方答应或拒绝，都会留在这里")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(mood.stone)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            if !ready {
+                Spacer()
+            } else if failed {
+                Text("记录暂时没加载出来")
+                    .font(.system(size: 15))
+                    .foregroundStyle(mood.stone)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if items.isEmpty {
+                Text("还没有邀请记录")
+                    .font(.system(size: 15))
+                    .foregroundStyle(mood.stone)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    VStack(spacing: 12) {
+                        ForEach(items) { item in
+                            historyCard(item)
+                        }
+                    }
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 12)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(mood.background.ignoresSafeArea())
+        .task {
+            do {
+                items = try await repository.outingHistory()
+                failed = false
+            } catch {
+                failed = true
+            }
+            ready = true
+        }
+    }
+
+    private func historyCard(_ item: OutingHistoryItem) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(item.placeName)
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(mood.accent)
+                Spacer(minLength: 8)
+                Text(outingStatusLine(role: item.role, status: item.status))
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(item.status == "accepted" || item.status == "pending" ? mood.accent : mood.stone)
+            }
+            if !item.area.isEmpty {
+                Text(item.area)
+                    .font(.system(size: 13))
+                    .foregroundStyle(mood.stone)
+            }
+            if let whenText = OutingClock.label(item.meetAt) {
+                Text("见面 \(whenText)")
+                    .font(.system(size: 15))
+                    .foregroundStyle(mood.accent)
+                    .padding(.top, 4)
+            }
+            if let whenText = OutingClock.label(item.createdAt) {
+                Text("发起于 \(whenText)")
+                    .font(.system(size: 12))
+                    .foregroundStyle(mood.stone)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+}
+
+private func outingStatusLine(role: String, status: String) -> String {
+    switch status {
+    case "pending": return role == "initiator" ? "等对方回应" : "等你回应"
+    case "accepted": return role == "initiator" ? "对方答应了" : "你答应了"
+    case "declined": return role == "initiator" ? "对方下次再说" : "你说了下次再说"
+    case "cancelled": return role == "initiator" ? "你取消了" : "对方取消了"
+    default: return ""
     }
 }

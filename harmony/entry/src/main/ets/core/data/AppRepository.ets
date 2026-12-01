@@ -17,7 +17,7 @@ import {
   PartnerActivityEvent, JsonMap, DailyQuote,
   MediaUnreadPage, MediaUnreadSummary,
   PendingBindsResponse,
-  OutingPlace, OutingPlaceCategory, OutingInvite, PendingOutingMemory, MediaFileInput, MediaEditStep, HereAddress,
+  OutingPlace, OutingPlaceCategory, OutingInvite, OutingHistoryItem, PendingOutingMemory, MediaFileInput, MediaEditStep, HereAddress,
 } from '../model/Models'
 import type {
   SendSmsRequest, LoginRequest, OnboardingRequest,
@@ -550,6 +550,11 @@ export class AppRepository {
 
   async visitedOutingPlaces(): Promise<string[]> {
     return this.call(() => this.api.visitedOutingPlaces())
+  }
+
+  async outingHistory(): Promise<OutingHistoryItem[]> {
+    const response = await this.call(() => this.api.outingHistory())
+    return (response.items ?? []).map((row: JsonMap) => OutingHistoryItem.fromJson(row))
   }
 
   async describeHere(latitude: number, longitude: number): Promise<HereAddress> {

@@ -6,7 +6,7 @@ import { AppViewModel } from '../core/data/AppViewModel'
 import { Colors, CoupleMood, FontSizes, Radii } from '../core/design/Theme'
 import { SoftTextField, LoverDateField } from '../core/design/SoftInputs'
 import { MediaPicker } from '../core/media/MediaPicker'
-import { MediaFileInput, OutingInvite, OutingPlace } from '../core/model/Models'
+import { MediaFileInput, OutingHistoryItem, OutingInvite, OutingPlace } from '../core/model/Models'
 import { geoLocationManager } from '@kit.LocationKit'
 import { abilityAccessCtrl, common } from '@kit.AbilityKit'
 
@@ -61,6 +61,10 @@ struct OutingPage {
   @State pickMinute: number = 0
   private readonly radiusChoices: number[] = [0, 1, 3, 5, 10]
   @State invite: OutingInvite | null = null
+  @State historyOpen: boolean = false
+  @State records: OutingHistoryItem[] = []
+  @State historyReady: boolean = false
+  @State historyFailed: boolean = false
   @State hereDetail: string = ''
   @State busy: boolean = false
   @State message: string = ''
@@ -138,6 +142,39 @@ struct OutingPage {
 
   private meetAtIso(): string {
     return `${this.meetDate}T${this.meetTime}:00+08:00`
+  }
+
+  private async loadHistory(): Promise<void> {
+    try {
+      this.records = await this.vm.repository.outingHistory()
+      this.historyFailed = false
+    } catch (_e) {
+      this.historyFailed = true
+    }
+    this.historyReady = true
+  }
+
+  private historyStatus(item: OutingHistoryItem): string {
+    if (item.status === 'pending') {
+      return item.role === 'initiator' ? '等对方回应' : '等你回应'
+    }
+    if (item.status === 'accepted') {
+      return item.role === 'initiator' ? '对方答应了' : '你答应了'
+    }
+    if (item.status === 'declined') {
+      return item.role === 'initiator' ? '对方下次再说' : '你说了下次再说'
+    }
+    if (item.status === 'cancelled') {
+      return item.role === 'initiator' ? '你取消了' : '对方取消了'
+    }
+    return ''
+  }
+
+  private historyStatusColor(item: OutingHistoryItem): string {
+    if (item.status === 'accepted' || item.status === 'pending') {
+      return this.mood.accent
+    }
+    return this.mood.stone
   }
 
   private formatMeet(iso: string): string {
@@ -490,6 +527,9 @@ struct OutingPage {
       if (this.categoryOpen || this.distanceOpen || this.dateOpen || this.timeOpen) {
         this.sheetOverlay()
       }
+      if (this.historyOpen) {
+        this.historyPage()
+      }
     }
     .width('100%')
     .height('100%')
@@ -521,14 +561,136 @@ struct OutingPage {
             .textAlign(TextAlign.Start)
         }
       }
+      .layoutWeight(1)
       .alignItems(HorizontalAlign.Start)
       .justifyContent(FlexAlign.Center)
       .margin({ left: 2 })
+      if (this.mode !== 'memory') {
+        Text('记录')
+          .fontSize(FontSizes.bodyLarge)
+          .fontColor(this.mood.stone)
+          .padding({ left: 12, right: 4, top: 8, bottom: 8 })
+          .onClick(() => {
+            this.historyOpen = true
+            this.historyReady = false
+            this.historyFailed = false
+            this.loadHistory()
+          })
+      }
     }
     .width('100%')
     .padding({ top: 4, bottom: 4 })
     .alignItems(VerticalAlign.Center)
     .justifyContent(FlexAlign.Start)
+  }
+
+  @Builder
+  historyPage() {
+    Column() {
+      Row() {
+        Row() {
+          Image($r('app.media.ic_arrow_back'))
+            .width(22)
+            .height(22)
+            .fillColor(this.mood.accent)
+        }
+        .width(40)
+        .height(40)
+        .justifyContent(FlexAlign.Center)
+        .alignItems(VerticalAlign.Center)
+        .onClick(() => {
+          this.historyOpen = false
+        })
+        Column() {
+          Text('邀请记录')
+            .fontSize(FontSizes.headlineMedium)
+            .fontColor(this.mood.accent)
+          Text('对方答应或拒绝，都会留在这里')
+            .fontSize(FontSizes.labelSmall)
+            .fontColor(this.mood.stone)
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+        .justifyContent(FlexAlign.Center)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+      .padding({ top: 4, bottom: 4 })
+      if (!this.historyReady) {
+        Column()
+          .layoutWeight(1)
+      } else if (this.historyFailed) {
+        Text('记录暂时没加载出来')
+          .fontSize(FontSizes.bodyLarge)
+          .fontColor(this.mood.stone)
+          .width('100%')
+          .textAlign(TextAlign.Center)
+          .margin({ top: 48 })
+      } else if (this.records.length === 0) {
+        Text('还没有邀请记录')
+          .fontSize(FontSizes.bodyLarge)
+          .fontColor(this.mood.stone)
+          .width('100%')
+          .textAlign(TextAlign.Center)
+          .margin({ top: 48 })
+      } else {
+        Scroll() {
+          Column({ space: 12 }) {
+            ForEach(this.records, (item: OutingHistoryItem) => {
+              Column() {
+                Row() {
+                  Text(item.placeName)
+                    .fontSize(FontSizes.bodyLarge)
+                    .fontColor(this.mood.accent)
+                    .layoutWeight(1)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Text(this.historyStatus(item))
+                    .fontSize(FontSizes.bodySmall)
+                    .fontColor(this.historyStatusColor(item))
+                    .margin({ left: 8 })
+                }
+                .width('100%')
+                .alignItems(VerticalAlign.Center)
+                if (item.area.length > 0) {
+                  Text(item.area)
+                    .fontSize(FontSizes.bodySmall)
+                    .fontColor(this.mood.stone)
+                    .margin({ top: 4 })
+                }
+                if (item.meetAt.length > 0) {
+                  Text(`见面 ${this.formatMeet(item.meetAt)}`)
+                    .fontSize(FontSizes.bodyMedium)
+                    .fontColor(this.mood.accent)
+                    .margin({ top: 8 })
+                }
+                if (item.createdAt.length > 0) {
+                  Text(`发起于 ${this.formatMeet(item.createdAt)}`)
+                    .fontSize(FontSizes.labelMedium)
+                    .fontColor(this.mood.stone)
+                    .margin({ top: 4 })
+                }
+              }
+              .width('100%')
+              .padding(16)
+              .backgroundColor(Colors.white)
+              .borderRadius(20)
+              .alignItems(HorizontalAlign.Start)
+            }, (item: OutingHistoryItem) => item.id)
+          }
+          .width('100%')
+          .padding({ top: 12, bottom: 24 })
+        }
+        .layoutWeight(1)
+        .align(Alignment.Top)
+        .scrollBar(BarState.Off)
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .padding({ left: 22, right: 22 })
+    .backgroundColor(this.mood.background)
+    .alignItems(HorizontalAlign.Start)
   }
 
   @Builder

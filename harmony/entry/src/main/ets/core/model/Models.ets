@@ -811,6 +811,35 @@ export interface CurrentOutingResponse {
   invite: JsonMap | null
 }
 
+export class OutingHistoryItem {
+  id: string = ''
+  status: string = ''
+  role: string = ''
+  placeName: string = ''
+  area: string = ''
+  meetAt: string = ''
+  createdAt: string = ''
+  resolvedAt: string = ''
+
+  static fromJson(json: JsonMap): OutingHistoryItem {
+    const obj = json as JsonObject
+    const item = new OutingHistoryItem()
+    item.id = (obj.id as string) ?? ''
+    item.status = (obj.status as string) ?? ''
+    item.role = (obj.role as string) ?? ''
+    item.placeName = (obj.placeName as string) ?? ''
+    item.area = (obj.area as string) ?? ''
+    item.meetAt = (obj.meetAt as string | null) ?? ''
+    item.createdAt = (obj.createdAt as string) ?? ''
+    item.resolvedAt = (obj.resolvedAt as string | null) ?? ''
+    return item
+  }
+}
+
+export interface OutingHistoryResponse {
+  items?: JsonMap[]
+}
+
 export interface PendingOutingList {
   items: JsonMap[]
 }

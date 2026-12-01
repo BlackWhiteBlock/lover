@@ -63,6 +63,7 @@ export const additionalOpenApiPaths = {
   '/api/outing-places': ok('可选出行地点'),
   '/api/outings/visited-places': ok('已去过地点'),
   '/api/outings/current': ok('当前待处理邀约'),
+  '/api/outings/history': ok('邀约记录'),
   '/api/outings/pending-memories': ok('待补全出行时光'),
   '/api/outings/here': ok('位置反向地理编码', 'post'),
   '/api/outings': {

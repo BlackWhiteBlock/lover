@@ -22,7 +22,7 @@ import type {
   MarkActivityReadResponse, CoupleSpace,
   MediaYearsResponse, MediaUnreadSummary, MediaUnreadPage, MarkMediaReadRequest,
   OutingPlaceCategoryList, OutingPlacesResponse, CurrentOutingResponse, PendingOutingList, OutingInvite, CreateOutingRequest, HereAddress,
-  VisitedPlacesResponse,
+  VisitedPlacesResponse, OutingHistoryResponse,
 } from '../model/Models'
 
 export class ApiService {
@@ -300,6 +300,10 @@ export class ApiService {
 
   async currentOuting(): Promise<CurrentOutingResponse> {
     return this.http.get<CurrentOutingResponse>('api/outings/current')
+  }
+
+  async outingHistory(): Promise<OutingHistoryResponse> {
+    return this.http.get<OutingHistoryResponse>('api/outings/history')
   }
 
   async pendingOutingMemories(): Promise<PendingOutingList> {

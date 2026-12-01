@@ -11,9 +11,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -105,6 +111,7 @@ import com.lover.app.core.design.LoverTimeField
 import com.lover.app.core.design.SoftTextField
 import com.lover.app.core.media.PickGalleryImageAndVideoMultiple
 import com.lover.app.core.media.signedMediaImageRequest
+import com.lover.app.core.model.OutingHistoryItem
 import com.lover.app.core.model.OutingInvite
 import com.lover.app.core.model.OutingPlace
 import java.time.Instant
@@ -215,6 +222,11 @@ fun OutingScreen(
     }
 
     val mood = LocalMood.current
+    var showHistory by remember { mutableStateOf(false) }
+    if (showHistory) {
+        OutingHistoryScreen(onClose = { showHistory = false }, viewModel = viewModel)
+        return
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -231,6 +243,9 @@ fun OutingScreen(
             Column(modifier = Modifier.weight(1f)) {
                 Text("去哪玩", style = MaterialTheme.typography.headlineMedium, color = mood.accent.copy(alpha = 0.92f))
                 Text("WHERE NEXT", style = MaterialTheme.typography.labelSmall, color = mood.stone)
+            }
+            TextButton(onClick = { showHistory = true }) {
+                Text("记录", color = mood.stone, style = MaterialTheme.typography.bodyMedium)
             }
         }
         Spacer(modifier = Modifier.height(4.dp))
@@ -755,11 +770,21 @@ private fun outingBackdrop(): Int = R.drawable.outing_idle
 
 @Composable
 internal fun OutingEntryBall(
-    showDot: Boolean,
+    glowing: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val mood = LocalMood.current
+    val glow = rememberInfiniteTransition(label = "invite-glow")
+    val pulse by glow.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1400, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "pulse",
+    )
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -808,65 +833,75 @@ internal fun OutingEntryBall(
                     scaleX = scale
                     scaleY = scale
                     rotationZ = if (dragging) ((dragX - restX.value) / 28f).coerceIn(-8f, 8f) else 0f
-                }
-                .shadow(if (dragging) 16.dp else 6.dp, CircleShape)
-                .clip(CircleShape)
-                .background(mood.soft)
-                .pointerInput(Unit) {
-                    detectTapGestures(onTap = { openPage() })
-                }
-                .pointerInput(maxWidth, maxHeight) {
-                    detectDragGestures(
-                        onDragStart = {
-                            dragging = true
-                            dragX = restX.value
-                            dragY = restY.value
-                        },
-                        onDrag = { change, drag ->
-                            change.consume()
-                            dragX = (dragX + drag.x).coerceIn(minX.toPx(), maxX.toPx())
-                            dragY = (dragY + drag.y).coerceIn(minY.toPx(), maxY.toPx())
-                        },
-                        onDragEnd = {
-                            val minXp = minX.toPx()
-                            val maxXp = maxX.toPx()
-                            val minYp = minY.toPx()
-                            val maxYp = maxY.toPx()
-                            anchorRight = dragX >= (minXp + maxXp) / 2f
-                            val span = (maxYp - minYp).coerceAtLeast(1f)
-                            yFraction = ((dragY - minYp) / span).coerceIn(0f, 1f)
-                            val targetX = if (anchorRight) maxXp else minXp
-                            scope.launch {
-                                restX.snapTo(dragX)
-                                restY.snapTo(dragY)
-                                dragging = false
-                                restX.animateTo(
-                                    targetX,
-                                    spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMediumLow),
-                                )
-                            }
-                        },
-                        onDragCancel = {
-                            dragging = false
-                        },
-                    )
                 },
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                "玩",
-                color = Color.White,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Medium,
-                fontFamily = FontFamily.Serif,
-            )
-            if (showDot) {
+            if (glowing && !dragging) {
                 Box(
                     Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 6.dp, end = 6.dp)
-                        .size(8.dp)
-                        .background(Color(0xFFE53935), CircleShape),
+                        .size(ball)
+                        .graphicsLayer {
+                            val spread = 1.08f + 0.46f * pulse
+                            scaleX = spread
+                            scaleY = spread
+                            alpha = 0.62f - 0.46f * pulse
+                        }
+                        .background(mood.accent, CircleShape),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .shadow(if (dragging) 16.dp else 6.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(mood.soft)
+                    .pointerInput(Unit) {
+                        detectTapGestures(onTap = { openPage() })
+                    }
+                    .pointerInput(maxWidth, maxHeight) {
+                        detectDragGestures(
+                            onDragStart = {
+                                dragging = true
+                                dragX = restX.value
+                                dragY = restY.value
+                            },
+                            onDrag = { change, drag ->
+                                change.consume()
+                                dragX = (dragX + drag.x).coerceIn(minX.toPx(), maxX.toPx())
+                                dragY = (dragY + drag.y).coerceIn(minY.toPx(), maxY.toPx())
+                            },
+                            onDragEnd = {
+                                val minXp = minX.toPx()
+                                val maxXp = maxX.toPx()
+                                val minYp = minY.toPx()
+                                val maxYp = maxY.toPx()
+                                anchorRight = dragX >= (minXp + maxXp) / 2f
+                                val span = (maxYp - minYp).coerceAtLeast(1f)
+                                yFraction = ((dragY - minYp) / span).coerceIn(0f, 1f)
+                                val targetX = if (anchorRight) maxXp else minXp
+                                scope.launch {
+                                    restX.snapTo(dragX)
+                                    restY.snapTo(dragY)
+                                    dragging = false
+                                    restX.animateTo(
+                                        targetX,
+                                        spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMediumLow),
+                                    )
+                                }
+                            },
+                            onDragCancel = {
+                                dragging = false
+                            },
+                        )
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "玩",
+                    color = Color.White,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Medium,
+                    fontFamily = FontFamily.Serif,
                 )
             }
         }
@@ -1107,3 +1142,128 @@ private fun providerEnabled(manager: LocationManager, provider: String): Boolean
 @android.annotation.SuppressLint("MissingPermission")
 private fun knownLocation(manager: LocationManager, provider: String): Location? =
     runCatching { if (providerEnabled(manager, provider)) manager.getLastKnownLocation(provider) else null }.getOrNull()
+
+@Composable
+private fun OutingHistoryScreen(
+    onClose: () -> Unit,
+    viewModel: OutingViewModel,
+) {
+    val mood = LocalMood.current
+    var items by remember { mutableStateOf<List<OutingHistoryItem>>(emptyList()) }
+    var ready by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        runCatching { viewModel.history() }
+            .onSuccess {
+                items = it
+                failed = false
+            }
+            .onFailure { failed = true }
+        ready = true
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(mood.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 22.dp, vertical = 8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onClose) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = mood.accent)
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text("邀请记录", style = MaterialTheme.typography.headlineMedium, color = mood.accent.copy(alpha = 0.92f))
+                Text("对方答应或拒绝，都会留在这里", style = MaterialTheme.typography.labelSmall, color = mood.stone)
+            }
+        }
+        when {
+            !ready -> Spacer(Modifier.height(24.dp))
+            failed -> Text(
+                "记录暂时没加载出来",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 48.dp),
+                textAlign = TextAlign.Center,
+                color = mood.stone,
+            )
+            items.isEmpty() -> Text(
+                "还没有邀请记录",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 48.dp),
+                textAlign = TextAlign.Center,
+                color = mood.stone,
+            )
+            else -> Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(top = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                items.forEach { item -> OutingHistoryCard(item) }
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun OutingHistoryCard(item: OutingHistoryItem) {
+    val mood = LocalMood.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(Color.White)
+            .padding(16.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                item.placeName,
+                modifier = Modifier.weight(1f),
+                color = mood.accent,
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                outingStatusLine(item.role, item.status),
+                color = if (item.status == "accepted" || item.status == "pending") mood.accent else mood.stone,
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
+        if (item.area.isNotBlank()) {
+            Text(
+                item.area,
+                modifier = Modifier.padding(top = 4.dp),
+                color = mood.stone,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        formatMeetAt(item.meetAt)?.let { whenText ->
+            Text(
+                "见面 $whenText",
+                modifier = Modifier.padding(top = 8.dp),
+                color = mood.accent,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        formatMeetAt(item.createdAt)?.let { whenText ->
+            Text(
+                "发起于 $whenText",
+                modifier = Modifier.padding(top = 4.dp),
+                color = mood.stone,
+                style = MaterialTheme.typography.labelSmall,
+            )
+        }
+    }
+}
+
+private fun outingStatusLine(role: String, status: String): String = when (status) {
+    "pending" -> if (role == "initiator") "等对方回应" else "等你回应"
+    "accepted" -> if (role == "initiator") "对方答应了" else "你答应了"
+    "declined" -> if (role == "initiator") "对方下次再说" else "你说了下次再说"
+    "cancelled" -> if (role == "initiator") "你取消了" else "对方取消了"
+    else -> ""
+}

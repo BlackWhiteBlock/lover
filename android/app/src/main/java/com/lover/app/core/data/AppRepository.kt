@@ -949,6 +949,9 @@ class AppRepository @Inject constructor(
     suspend fun visitedOutingPlaces(): List<String> =
         call { api.visitedOutingPlaces() }.placeIds
 
+    suspend fun outingHistory(): List<OutingHistoryItem> =
+        call { api.outingHistory() }.items
+
     suspend fun describeHere(latitude: Double, longitude: Double): HereAddress =
         call { api.describeHere(DescribeHereRequest(latitude, longitude)) }
 

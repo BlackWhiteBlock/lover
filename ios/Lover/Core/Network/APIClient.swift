@@ -120,6 +120,10 @@ final class APIClient {
         try await send(CurrentOutingPage.self, method: "GET", path: "api/outings/current")
     }
 
+    func outingHistory() async throws -> OutingHistoryPage {
+        try await send(OutingHistoryPage.self, method: "GET", path: "api/outings/history")
+    }
+
     func describeHere(latitude: Double, longitude: Double) async throws -> HereAddress {
         try await sendJSON(
             HereAddress.self,

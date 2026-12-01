@@ -75,6 +75,16 @@ function placePayload(row: { placeId?: string; id?: string; city: string; name: 
   };
 }
 
+function isoOrEmpty(value: Date | string | null | undefined) {
+  if (value instanceof Date) return value.toISOString();
+  return value ?? '';
+}
+
+function isoOrNull(value: Date | string | null | undefined) {
+  if (value == null) return null;
+  return isoOrEmpty(value) || null;
+}
+
 async function presentInvite(context: AppContext, row: InviteRow, userId: string) {
   return {
     id: row.id,
@@ -157,6 +167,43 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
       [link.id],
     );
     return { placeIds: rows.rows.map((row) => row.placeId) };
+  });
+
+  app.get('/api/outings/history', { preHandler: auth }, async (request) => {
+    const link = await requireLink(context, request.user.id);
+    const rows = await db.query<{
+      id: string;
+      status: string;
+      initiatorId: string;
+      recipientId: string;
+      placeName: string;
+      area: string;
+      meetAt: Date | string | null;
+      createdAt: Date | string;
+      resolvedAt: Date | string | null;
+    }>(
+      `select i.id, i.status, i.initiator_id as "initiatorId", i.recipient_id as "recipientId",
+              p.name as "placeName", p.area,
+              i.meet_at as "meetAt", i.created_at as "createdAt", i.resolved_at as "resolvedAt"
+       from outing_invites i
+       join outing_places p on p.id = i.place_id
+       where i.couple_link_id = $1
+       order by i.created_at desc
+       limit 50`,
+      [link.id],
+    );
+    return {
+      items: rows.rows.map((row) => ({
+        id: row.id,
+        status: row.status,
+        role: outingRole(row.initiatorId, row.recipientId, request.user.id) ?? 'recipient',
+        placeName: row.placeName,
+        area: row.area,
+        meetAt: isoOrNull(row.meetAt),
+        createdAt: isoOrEmpty(row.createdAt),
+        resolvedAt: isoOrNull(row.resolvedAt),
+      })),
+    };
   });
 
   app.get('/api/outings/current', { preHandler: auth }, async (request) => {

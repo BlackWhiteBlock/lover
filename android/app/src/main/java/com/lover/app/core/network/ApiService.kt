@@ -192,6 +192,9 @@ interface ApiService {
     @GET("api/outings/current")
     suspend fun currentOuting(): CurrentOutingResponse
 
+    @GET("api/outings/history")
+    suspend fun outingHistory(): OutingHistoryResponse
+
     @GET("api/outings/pending-memories")
     suspend fun pendingOutingMemories(): PendingOutingList
 

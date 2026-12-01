@@ -314,7 +314,7 @@ fun MainScreen(
 
         if (tab == MainTab.HOME && state.linked && !overlayOpen) {
             OutingEntryBall(
-                showDot = state.currentOuting?.role == "recipient",
+                glowing = state.currentOuting?.role == "recipient" && state.currentOuting?.status == "pending",
                 onClick = { showOuting = true },
                 modifier = Modifier.fillMaxSize(),
             )

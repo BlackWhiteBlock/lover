@@ -486,6 +486,21 @@ data class OutingInvite(
 data class CurrentOutingResponse(val invite: OutingInvite? = null)
 
 @Serializable
+data class OutingHistoryItem(
+    val id: String,
+    val status: String = "",
+    val role: String = "",
+    val placeName: String = "",
+    val area: String = "",
+    val meetAt: String? = null,
+    val createdAt: String = "",
+    val resolvedAt: String? = null,
+)
+
+@Serializable
+data class OutingHistoryResponse(val items: List<OutingHistoryItem> = emptyList())
+
+@Serializable
 data class HereAddress(
     val city: String = "",
     val detail: String = "",
