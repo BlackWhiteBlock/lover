@@ -1,5 +1,7 @@
 package com.lover.app.core.design
 
+import android.content.Context
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.Build
 import android.util.TypedValue
@@ -485,7 +487,7 @@ private fun WheelNumberPicker(
     val safeValue = value.coerceIn(safeRange)
     AndroidView(
         factory = { context ->
-            NumberPicker(context).apply {
+            LoverNumberPicker(context).apply {
                 wrapSelectorWheel = true
                 descendantFocusability = NumberPicker.FOCUS_BLOCK_DESCENDANTS
             }
@@ -506,19 +508,40 @@ private fun WheelNumberPicker(
             }
             picker.displayedValues = labels
             picker.value = safeValue
+            picker.wrapSelectorWheel = (maxV - minV) <= 40
             picker.setOnValueChangedListener { _, _, newVal -> onValueChange(newVal) }
-            picker.useClearType()
+            picker.applyReadableWheel()
         },
         modifier = modifier.height(196.dp),
     )
 }
 
-private fun NumberPicker.useClearType() {
-    wrapSelectorWheel = (maxValue - minValue) <= 40
-    if (Build.VERSION.SDK_INT >= 29) {
-        selectionDividerHeight = (2f * resources.displayMetrics.density).toInt().coerceAtLeast(2)
+/** 系统滚轮会把未选中行淡到几乎看不见。选中行保持玫瑰色，旁边的数字用深色。 */
+private class LoverNumberPicker(context: Context) : NumberPicker(context) {
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        applyReadableWheel()
     }
-    post {
+
+    fun applyReadableWheel() {
+        val unselected = 0xFF5C534F.toInt()
+        if (Build.VERSION.SDK_INT >= 29) {
+            textColor = unselected
+            selectionDividerHeight = (2f * resources.displayMetrics.density).toInt().coerceAtLeast(2)
+        }
+        try {
+            val paintField = NumberPicker::class.java.getDeclaredField("mSelectorWheelPaint")
+            paintField.isAccessible = true
+            val paint = paintField.get(this) as Paint
+            paint.color = unselected
+            paint.textSize = TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_SP,
+                22f,
+                resources.displayMetrics,
+            )
+        } catch (_: Exception) {
+        }
+        setFadingEdgeLength((18f * resources.displayMetrics.density).toInt())
         for (index in 0 until childCount) {
             (getChildAt(index) as? EditText)?.apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
