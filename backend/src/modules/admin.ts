@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
-import { formatCalendarDate, lovingDays } from '../domain.js';
+import { lovingDays, userCalendarDate } from '../domain.js';
 import { badRequest, conflict, notFound, unauthorized } from '../errors.js';
 import { hasOutingCityArea, listOutingCities } from '../outing-cities.js';
 import { putStoredObject, saveOutingPlaceImage, signOutingPlaceImage } from '../outing-place-image.js';
@@ -372,7 +372,7 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
            where a.space_id = $2::uuid or a.space_id = $3::uuid) as anniversaries`,
       [id, profile.personalSpaceId, couple ? await loverSpaceId(db, couple.id) : null],
     );
-    const today = formatCalendarDate(new Date());
+    const today = userCalendarDate();
     return {
       user: {
         id: profile.id,

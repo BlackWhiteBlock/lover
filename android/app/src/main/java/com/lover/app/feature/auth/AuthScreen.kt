@@ -1,6 +1,6 @@
 package com.lover.app.feature.auth
 
-import android.app.Activity
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -35,7 +35,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.lover.app.core.design.Blush
@@ -55,7 +54,7 @@ fun AuthScreen(viewModel: AuthViewModel) {
     val showSms by viewModel.showSmsFallback.collectAsState()
     val pnvsBusy by viewModel.pnvsBusy.collectAsState()
     val pnvsHint by viewModel.pnvsHint.collectAsState()
-    val activity = LocalContext.current as? Activity
+    val activity = LocalActivity.current
 
     Box(
         modifier = Modifier

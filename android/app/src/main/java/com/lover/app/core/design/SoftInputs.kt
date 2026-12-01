@@ -1,8 +1,6 @@
 package com.lover.app.core.design
 
-import android.graphics.Paint
 import android.graphics.Typeface
-import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.util.TypedValue
 import android.widget.EditText
@@ -516,28 +514,7 @@ private fun WheelNumberPicker(
 }
 
 private fun NumberPicker.useClearType() {
-    val scaled = resources.displayMetrics.scaledDensity
-    val textPx = 22f * scaled
     wrapSelectorWheel = (maxValue - minValue) <= 40
-    runCatching {
-        val textSizeField = NumberPicker::class.java.getDeclaredField("mTextSize")
-        textSizeField.isAccessible = true
-        textSizeField.setInt(this, textPx.toInt())
-    }
-    runCatching {
-        val paintField = NumberPicker::class.java.getDeclaredField("mSelectorWheelPaint")
-        paintField.isAccessible = true
-        (paintField.get(this) as Paint).apply {
-            textSize = textPx
-            color = 0xFF3A2C2A.toInt()
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-    }
-    runCatching {
-        val divider = NumberPicker::class.java.getDeclaredField("mSelectionDivider")
-        divider.isAccessible = true
-        divider.set(this, ColorDrawable(0xFFB84F66.toInt()))
-    }
     if (Build.VERSION.SDK_INT >= 29) {
         selectionDividerHeight = (2f * resources.displayMetrics.density).toInt().coerceAtLeast(2)
     }

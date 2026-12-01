@@ -58,6 +58,7 @@ export class AppViewModel {
   restoreComplete: boolean = false
   promptTogetherDate: boolean = false
   pendingMediaUploads: PendingMediaUpload[] = []
+  letterHistoryFilter: string = 'all'
   errorMessage: string | null = null
   successMessage: string | null = null
   /** Partner activity / info notices (not errors). */
@@ -67,8 +68,6 @@ export class AppViewModel {
   uiEpoch: number = 0
   /** Files waiting for MediaComposePage. */
   pendingComposeFiles: MediaFileInput[] = []
-  /** Deep-link invite code captured before login. */
-  pendingInviteCode: string | null = null
   /** Unread sheet / cross-list open: detail page may not be in current media cache. */
   pendingOpenMedia: MediaItem | null = null
   /** Auto-clear top notices (已保存 / 已删除 / errors). Matches Android LoverNotice 3.6s. */
@@ -201,10 +200,7 @@ export class AppViewModel {
 
   /** 发起人有未完成出站请求时，每 4 秒刷新，对方同意后立刻进入揭幕。 */
   private syncBindPoll(): void {
-    const token = this.data.accessToken ?? ''
-    const shouldPoll = token.length > 0 &&
-      this.outgoingBindId().length > 0 &&
-      !this.data.linked
+    const shouldPoll = this.shouldPollOutgoingBind()
     if (shouldPoll && this.bindPollTimer < 0) {
       this.bindPollTimer = setInterval(() => {
         this.pollOutgoingBind()
@@ -215,8 +211,16 @@ export class AppViewModel {
     }
   }
 
+  private shouldPollOutgoingBind(): boolean {
+    const token = this.data.accessToken ?? ''
+    return token.length > 0 &&
+      this.outgoingBindId().length > 0 &&
+      !this.data.linked
+  }
+
   private async pollOutgoingBind(): Promise<void> {
-    if (this.bindPollInFlight || !this.data.accessToken) {
+    if (this.bindPollInFlight || !this.shouldPollOutgoingBind()) {
+      this.syncBindPoll()
       return
     }
     this.bindPollInFlight = true
@@ -238,12 +242,6 @@ export class AppViewModel {
       this.repository.markCoupleThemeRevealShown(linkId)
     }
     this.bumpUi()
-  }
-
-  offerInviteCode(code: string | null): void {
-    if (code && code.length >= 6) {
-      this.pendingInviteCode = code
-    }
   }
 
   // ─── Session ────────────────────────────────────────
@@ -389,11 +387,13 @@ export class AppViewModel {
 
   async login(phone: string, code: string): Promise<void> {
     await this.repository.login(phone, code)
+    this.letterHistoryFilter = 'all'
     this.bumpUi()
   }
 
   async loginWithPnvsToken(loginToken: string): Promise<void> {
     await this.repository.loginWithPnvsToken(loginToken)
+    this.letterHistoryFilter = 'all'
     this.bumpUi()
   }
 
@@ -401,6 +401,7 @@ export class AppViewModel {
     this.clearMessages()
     try {
       await this.repository.logout()
+      this.letterHistoryFilter = 'all'
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error))
       if (!isUnauthorized(err) && this.tokenStore.snapshot.accessToken) {
@@ -621,11 +622,21 @@ export class AppViewModel {
       this.bumpUi()
     } catch (_e) { /* ignore */ }
     try {
-      return await this.repository.ensureMediaOriginals(item)
+      const signed = await this.repository.ensureMediaOriginals(item)
+      if (signed.assets.some((part) => !part.url || part.url.length === 0)) {
+        this.errorMessage = '原图加载失败'
+        this.armNoticeAutoDismiss()
+        this.bumpUi()
+      }
+      return signed
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error))
       if (isUnauthorized(err) || !this.tokenStore.snapshot.accessToken) {
         this.clearMessages()
+      } else {
+        this.errorMessage = err.message.length > 0 ? err.message : '原图加载失败'
+        this.armNoticeAutoDismiss()
+        this.bumpUi()
       }
       return item
     }
@@ -748,6 +759,23 @@ export class AppViewModel {
 
   async deleteLetter(id: string): Promise<void> {
     await this.launchAction('已删除', () => this.repository.deleteLetter(id))
+  }
+
+  async setLetterHistoryFilter(filter: string): Promise<boolean> {
+    try {
+      await this.repository.refreshLetters(filter)
+      this.letterHistoryFilter = filter
+      this.bumpUi()
+      return true
+    } catch (error) {
+      const err = error instanceof Error ? error : new Error(String(error))
+      if (!isUnauthorized(err)) {
+        this.errorMessage = err.message ?? '筛选失败'
+        this.armNoticeAutoDismiss()
+        this.bumpUi()
+      }
+      return false
+    }
   }
 
   // ─── Couple ─────────────────────────────────────────

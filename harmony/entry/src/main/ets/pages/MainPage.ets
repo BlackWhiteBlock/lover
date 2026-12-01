@@ -22,17 +22,45 @@ import {
 } from './HomeSections'
 import { TimelineGalleryContent } from './TimelineGallery'
 import { OutingPageParams } from './OutingPage'
-import { Area, curves } from '@kit.ArkUI'
+import { Area, curves, promptAction } from '@kit.ArkUI'
 import {
   EmptyCoupleCard, IncomingBindCard, BoundCoupleCard, ProfileSettingRow, bindInviterLabel,
 } from './ProfileSections'
 import { ThemeTransitionOverlay } from '../core/design/ThemeTransitionOverlay'
+import { Constants } from '../common/Constants'
+import { common, bundleManager, Want } from '@kit.AbilityKit'
 
 class NavItem {
   tab: MainTab = MainTab.HOME
   label: string = ''
   iconRes: Resource | null = null
 }
+
+enum LetterHistoryFilter {
+  ALL = 0,
+  RECEIVED = 1,
+  SENT = 2,
+  CAPSULE = 3,
+}
+
+class LetterHistoryFilterOption {
+  value: LetterHistoryFilter = LetterHistoryFilter.ALL
+  label: string = ''
+  apiValue: string = 'all'
+
+  constructor(value: LetterHistoryFilter, label: string, apiValue: string) {
+    this.value = value
+    this.label = label
+    this.apiValue = apiValue
+  }
+}
+
+const LETTER_HISTORY_FILTERS: LetterHistoryFilterOption[] = [
+  new LetterHistoryFilterOption(LetterHistoryFilter.ALL, '全部', 'all'),
+  new LetterHistoryFilterOption(LetterHistoryFilter.RECEIVED, '收到', 'received'),
+  new LetterHistoryFilterOption(LetterHistoryFilter.SENT, '寄出', 'sent'),
+  new LetterHistoryFilterOption(LetterHistoryFilter.CAPSULE, '时间胶囊', 'capsule'),
+]
 
 @Entry
 @Component
@@ -1063,10 +1091,9 @@ struct UnreadMediaRow {
           .alignItems(HorizontalAlign.Center)
         }
         if (MediaItem.isVideoOf(this.item)) {
-          Image($r('app.media.ic_nav_photo_library'))
+          Image($r('app.media.ic_play_arrow'))
             .width(18)
             .height(18)
-            .fillColor(Colors.white)
             .padding(2)
             .borderRadius(10)
             .backgroundColor('rgba(0,0,0,0.35)')
@@ -1112,11 +1139,35 @@ struct AnniversaryTabContent {
   @Prop mood: MoodPalette
   @Prop @Watch('onEpoch') uiEpoch: number
   @State anniversaries: Anniversary[] = []
+  @State coverUrls: string[] = []
   private vm: AppViewModel = AppViewModel.getInstance()
 
   aboutToAppear(): void { this.reload() }
   onEpoch(): void { this.reload() }
-  reload(): void { this.anniversaries = [...this.vm.data.anniversaries] }
+  reload(): void {
+    this.anniversaries = [...this.vm.data.anniversaries]
+    this.coverUrls = this.anniversaries.map(() => '')
+    this.loadCovers([...this.anniversaries])
+  }
+
+  async loadCovers(items: Anniversary[]): Promise<void> {
+    for (let i = 0; i < items.length; i++) {
+      const assetId = items[i].coverAssetId ?? ''
+      if (assetId.length === 0) {
+        continue
+      }
+      try {
+        const signed = await this.vm.signAssetUrl(assetId)
+        if (this.anniversaries[i]?.id === items[i].id) {
+          const next = [...this.coverUrls]
+          next[i] = signed
+          this.coverUrls = next
+        }
+      } catch (_e) {
+        // 渐变背景是与 Android 一致的封面签名失败降级。
+      }
+    }
+  }
 
   build() {
     Column() {
@@ -1137,29 +1188,52 @@ struct AnniversaryTabContent {
               .padding({ top: 28, bottom: 8 })
           }
         }
-        ForEach(this.anniversaries, (item: Anniversary) => {
+        ForEach(this.anniversaries, (item: Anniversary, index: number) => {
           ListItem() {
-            Column() {
-              Text(item.type === AnniversaryType.YEARLY ? '年度纪念' : '里程碑')
-                .fontSize(FontSizes.labelSmall)
-                .fontFamily(Fonts.LATO_LIGHT)
-                .fontColor(Colors.white)
-                .backgroundColor(this.mood.accent)
-                .borderRadius(Radii.extraSmall)
-                .padding({ left: 10, right: 10, top: 4, bottom: 4 })
-                .alignSelf(ItemAlign.Start)
-              Text(item.title)
-                .fontSize(FontSizes.titleLarge)
-                .fontFamily(Fonts.GARAMOND)
-                .fontColor(Colors.white)
-                .margin({ top: 10 })
-              Text(item.date)
-                .fontSize(FontSizes.bodySmall)
-                .fontFamily(Fonts.LATO)
-                .fontColor(Colors.white)
-                .opacity(0.9)
-                .margin({ top: 4 })
-              if (item.countdown) {
+            Stack({ alignContent: Alignment.Start }) {
+              if ((item.coverAssetId ?? '').length > 0 &&
+                (this.coverUrls[index] ?? '').length > 0) {
+                Image(this.coverUrls[index] ?? '')
+                  .width('100%')
+                  .height('100%')
+                  .objectFit(ImageFit.Cover)
+              } else {
+                Column()
+                  .width('100%')
+                  .height('100%')
+                  .linearGradient({
+                    angle: 90,
+                    colors: [[this.mood.blush, 0], [this.mood.peach, 1]],
+                  })
+              }
+              Column()
+                .width('100%')
+                .height('100%')
+                .linearGradient({
+                  angle: 90,
+                  colors: [['rgba(0,0,0,0.45)', 0], ['rgba(0,0,0,0)', 1]],
+                })
+              Column() {
+                Text(item.type === AnniversaryType.MILESTONE ? '里程碑' : '年度纪念')
+                  .fontSize(FontSizes.labelSmall)
+                  .fontFamily(Fonts.LATO_LIGHT)
+                  .fontColor(Colors.white)
+                  .letterSpacing(1.2)
+                  .backgroundColor('rgba(255,255,255,0.2)')
+                  .borderRadius(20)
+                  .padding({ left: 12, right: 12, top: 5, bottom: 5 })
+                  .alignSelf(ItemAlign.Start)
+                Blank()
+                Text(item.title)
+                  .fontSize(FontSizes.titleLarge)
+                  .fontFamily(Fonts.GARAMOND)
+                  .fontColor(Colors.white)
+                Text(item.date)
+                  .fontSize(FontSizes.bodySmall)
+                  .fontFamily(Fonts.LATO)
+                  .fontColor(Colors.white)
+                  .opacity(0.7)
+                  .margin({ top: 4 })
                 Row({ space: 4 }) {
                   Text('还有')
                     .fontSize(FontSizes.bodySmall)
@@ -1167,11 +1241,12 @@ struct AnniversaryTabContent {
                     .fontColor(Colors.white)
                     .opacity(0.7)
                     .margin({ bottom: 4 })
-                  Text(item.countdown.reached ? '✓' : `${item.countdown.days}`)
+                  Text(item.countdown?.reached ? '✓' :
+                    (item.countdown ? `${item.countdown.days}` : '—'))
                     .fontSize(FontSizes.headlineMedium)
                     .fontFamily(Fonts.GARAMOND)
                     .fontColor(Colors.white)
-                  Text(item.countdown.reached ? '已达成' : '天')
+                  Text(item.countdown?.reached ? '已达成' : '天')
                     .fontSize(FontSizes.bodySmall)
                     .fontFamily(Fonts.LATO)
                     .fontColor(Colors.white)
@@ -1181,37 +1256,41 @@ struct AnniversaryTabContent {
                 .alignItems(VerticalAlign.Bottom)
                 .margin({ top: 8 })
               }
+              .width('100%')
+              .height('100%')
+              .padding(24)
+              .alignItems(HorizontalAlign.Start)
             }
             .width('100%')
-            .height(168)
-            .padding(20)
-            .justifyContent(FlexAlign.End)
-            .alignItems(HorizontalAlign.Start)
+            .height(192)
             .borderRadius(Radii.medium)
-            .linearGradient({
-              angle: 135,
-              colors: [[this.mood.accent, 0], [this.mood.soft, 1]],
-            })
+            .clip(true)
             .onClick(() => AppNav.pushAnniversaryCompose(item.id))
           }
         }, (item: Anniversary) => `${item.id}_${this.uiEpoch}`)
 
         ListItem() {
-          Text('+  添加新的纪念日')
-            .fontSize(FontSizes.bodyMedium)
-            .fontFamily(Fonts.LATO)
-            .fontColor(this.mood.accent)
+          Row({ space: 6 }) {
+            Text('+')
+              .fontSize(18)
+              .fontColor(this.mood.soft)
+            Text('添加新的纪念日')
+              .fontSize(FontSizes.bodySmall)
+              .fontFamily(Fonts.LATO)
+              .fontColor(this.mood.soft)
+          }
             .width('100%')
             .height(56)
-            .textAlign(TextAlign.Center)
+            .justifyContent(FlexAlign.Center)
+            .alignItems(VerticalAlign.Center)
             .borderRadius(Radii.small)
-            .border({ width: 1, color: this.mood.softOutline, style: BorderStyle.Dashed })
-            .backgroundColor(this.mood.softSurface)
+            .border({ width: 1.5, color: this.mood.soft, style: BorderStyle.Dashed })
+            .opacity(0.65)
             .onClick(() => AppNav.pushAnniversaryCompose())
         }
       }
       .width('100%')
-      .padding({ left: 16, right: 16, bottom: 24 })
+      .padding({ left: 18, right: 18, bottom: 24 })
       .layoutWeight(1)
       .scrollBar(BarState.Off)
     }
@@ -1235,6 +1314,15 @@ struct LettersTabContent {
 
   private viewerId(): string | null {
     return this.vm.data.user?.id ?? null
+  }
+
+  private async selectHistoryFilter(option: LetterHistoryFilterOption): Promise<void> {
+    if (this.vm.letterHistoryFilter === option.apiValue) {
+      return
+    }
+    if (await this.vm.setLetterHistoryFilter(option.apiValue)) {
+      this.reload()
+    }
   }
 
   private async onLetterClick(item: Letter): Promise<void> {
@@ -1276,8 +1364,34 @@ struct LettersTabContent {
         title: this.mood.solo ? '为爱信封' : '爱的信封',
         subtitle: this.mood.solo ? 'Letters to Love' : 'Secret Letters',
       })
+      Scroll() {
+        Row({ space: 8 }) {
+          ForEach(LETTER_HISTORY_FILTERS, (option: LetterHistoryFilterOption) => {
+            Text(option.label)
+              .fontSize(FontSizes.labelSmall)
+              .fontFamily(Fonts.LATO)
+              .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+              .borderRadius(16)
+              .backgroundColor(this.vm.letterHistoryFilter === option.apiValue ? this.mood.blush : this.mood.softSurface)
+              .fontColor(this.vm.letterHistoryFilter === option.apiValue ? this.mood.accent : this.mood.stone)
+              .border({
+                width: 1,
+                color: this.vm.letterHistoryFilter === option.apiValue ? this.mood.soft : this.mood.softOutline,
+              })
+              .onClick(() => {
+                void this.selectHistoryFilter(option)
+              })
+          }, (option: LetterHistoryFilterOption) => `letter_filter_${option.value}`)
+        }
+        .padding({ left: 18, right: 18, top: 0, bottom: 4 })
+      }
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
+      .width('100%')
       if (this.letters.length === 0) {
-        Text('给 TA 写第一封信吧')
+        Text(this.vm.letterHistoryFilter === 'all' ?
+          '给 TA 写第一封信吧' : '这里还没有符合条件的信件')
           .fontSize(FontSizes.bodyLarge)
           .fontFamily(Fonts.LATO)
           .fontColor(this.mood.stone)
@@ -1406,10 +1520,33 @@ struct ProfileTabContent {
   @State togetherDateState: string = ''
   @State boundSpaceName: string = '我们'
   @State hasPartnerState: boolean = false
+  @State versionName: string = '0.9.0'
   private vm: AppViewModel = AppViewModel.getInstance()
 
-  aboutToAppear(): void { this.reload() }
+  aboutToAppear(): void {
+    this.reload()
+    try {
+      this.versionName = bundleManager
+        .getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION)
+        .versionName
+    } catch (_e) {
+      this.versionName = '0.9.0'
+    }
+  }
   onEpoch(): void { this.reload() }
+
+  private async openExternal(uri: string): Promise<void> {
+    try {
+      const context = getContext(this) as common.UIAbilityContext
+      const want: Want = {
+        action: 'ohos.want.action.viewData',
+        uri: uri,
+      }
+      await context.startAbility(want)
+    } catch (_e) {
+      promptAction.showToast({ message: '暂时无法打开，请稍后重试' })
+    }
+  }
 
   reload(): void {
     const nextAvatar = this.vm.data.user?.avatarUrl ?? ''
@@ -1544,7 +1681,7 @@ struct ProfileTabContent {
             })
           }
 
-          Text('空间设置')
+          Text('关于 Lover')
             .fontSize(FontSizes.titleLarge)
             .fontFamily(Fonts.GARAMOND)
             .fontColor(this.mood.onSurface)
@@ -1553,21 +1690,39 @@ struct ProfileTabContent {
 
           ProfileSettingRow({
             mood: this.mood,
-            title: '空间装扮',
-            detail: '暖玫瑰 · 默认主题',
+            title: '用户协议',
+            detail: '查看用户协议',
+            iconGlyph: '▤',
+            onClick: () => {
+              void this.openExternal(`${Constants.API_BASE_URL}legal/terms`)
+            },
+          })
+          ProfileSettingRow({
+            mood: this.mood,
+            title: '隐私政策',
+            detail: '查看隐私政策',
+            iconGlyph: '◈',
+            onClick: () => {
+              void this.openExternal(`${Constants.API_BASE_URL}legal/privacy`)
+            },
+          })
+          ProfileSettingRow({
+            mood: this.mood,
+            title: '意见反馈',
+            detail: '帮助我们做得更好',
             iconGlyph: '◇',
+            onClick: () => {
+              void this.openExternal('mailto:support@loverlyy.space?subject=Lover%20%E6%84%8F%E8%A7%81%E5%8F%8D%E9%A6%88')
+            },
           })
           ProfileSettingRow({
             mood: this.mood,
-            title: '隐私控制',
-            detail: '仅情侣双方可见',
-            iconGlyph: '◎',
-          })
-          ProfileSettingRow({
-            mood: this.mood,
-            title: '关于 Lover',
-            detail: '版本 0.9.0',
+            title: '版本信息',
+            detail: `版本 ${this.versionName}`,
             iconGlyph: 'ⓘ',
+            onClick: () => {
+              promptAction.showToast({ message: `当前版本 ${this.versionName}` })
+            },
           })
 
           Column({ space: 10 }) {

@@ -1,0 +1,133 @@
+const bearer = [{ bearerAuth: [] }];
+const objectSchema = { type: 'object', additionalProperties: true } as const;
+const json = {
+  description: '成功',
+  content: { 'application/json': { schema: objectSchema } },
+} as const;
+const ok = (summary: string, method: 'get' | 'post' | 'delete' = 'get') => ({
+  [method]: { summary, security: bearer, responses: { '200': json } },
+});
+const id = {
+  name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' },
+} as const;
+const assetId = {
+  name: 'assetId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' },
+} as const;
+const withId = (summary: string, methods: ('get' | 'post' | 'delete')[]) => Object.fromEntries(
+  methods.map((method) => [method, {
+    summary,
+    security: bearer,
+    parameters: [id],
+    responses: { '200': json },
+  }]),
+);
+
+export const additionalOpenApiPaths = {
+  '/openapi.json': {
+    get: {
+      summary: 'OpenAPI 原始文档',
+      responses: { '200': json },
+    },
+  },
+  '/private-media/{assetId}': {
+    get: {
+      tags: ['Media'],
+      summary: '读取带签名的本地私有资产',
+      parameters: [
+        assetId,
+        { name: 'token', in: 'query', required: true, schema: { type: 'string' } },
+      ],
+      responses: {
+        '200': { description: '资产流', content: { 'application/octet-stream': { schema: { type: 'string', format: 'binary' } } } },
+      },
+    },
+  },
+  '/api/media/years': ok('媒体年份列表'),
+  '/api/media/unread-summary': ok('媒体未读摘要'),
+  '/api/media/unread': ok('未读媒体列表'),
+  '/api/media/{id}/read': withId('标记单条媒体已读', ['post']),
+  '/api/media/read': ok('批量标记媒体已读', 'post'),
+  '/api/letters/unread-summary': ok('信件未读摘要'),
+  '/api/letters/{id}/open': withId('打开并标记信件已读', ['post']),
+  '/api/outing-place-images/{id}': {
+    get: {
+      tags: ['Outings'],
+      summary: '读取地点图片',
+      parameters: [id],
+      responses: {
+        '200': { description: '图片', content: { 'image/*': { schema: { type: 'string', format: 'binary' } } } },
+      },
+    },
+  },
+  '/api/outing-place-categories': ok('出行地点分类'),
+  '/api/outing-places': ok('可选出行地点'),
+  '/api/outings/visited-places': ok('已去过地点'),
+  '/api/outings/current': ok('当前待处理邀约'),
+  '/api/outings/pending-memories': ok('待补全出行时光'),
+  '/api/outings/here': ok('位置反向地理编码', 'post'),
+  '/api/outings': {
+    post: {
+      tags: ['Outings'],
+      summary: '创建出行邀约',
+      security: bearer,
+      requestBody: {
+        required: true,
+        content: { 'application/json': { schema: {
+          type: 'object', additionalProperties: false,
+          required: ['placeId', 'meetAt'],
+          properties: {
+            placeId: { type: 'string', format: 'uuid' },
+            recordMemory: { type: 'boolean', default: true },
+            meetAt: { type: 'string', format: 'date-time' },
+          },
+        } } },
+      },
+      responses: { '201': json, '409': json },
+    },
+  },
+  '/api/outings/{id}/cancel': withId('取消出行邀约', ['post']),
+  '/api/outings/{id}/decline': withId('拒绝出行邀约', ['post']),
+  '/api/outings/{id}/accept': withId('接受出行邀约', ['post']),
+  '/api/outings/{id}/complete': withId('完成出行时光', ['post']),
+  '/api/outings/{id}': withId('删除或取消出行记录', ['delete']),
+  '/api/admin/auth/login': ok('管理员登录', 'post'),
+  '/api/admin/auth/logout': ok('管理员退出', 'post'),
+  '/api/admin/me': ok('当前管理员'),
+  '/api/admin/dashboard': ok('管理概览'),
+  '/api/admin/users': ok('用户列表'),
+  '/api/admin/users/{id}': withId('用户详情', ['get']),
+  '/api/admin/users/{id}/disable': withId('停用用户', ['post']),
+  '/api/admin/users/{id}/enable': withId('启用用户', ['post']),
+  '/api/admin/couple-links': ok('情侣关系列表'),
+  '/api/admin/couple-binds': ok('绑定请求列表'),
+  '/api/admin/outing-cities': ok('出行城市列表'),
+  '/api/admin/outing-place-categories': {
+    ...ok('地点分类列表'),
+    ...ok('创建地点分类', 'post'),
+  },
+  '/api/admin/outing-place-categories/{id}': withId('更新或删除地点分类', ['post', 'delete']),
+  '/api/admin/outing-places': {
+    ...ok('地点列表'),
+    ...ok('创建地点', 'post'),
+  },
+  '/api/admin/outing-places/import-template': {
+    get: {
+      summary: '下载地点导入模板', security: bearer,
+      responses: { '200': { description: 'Excel 文件', content: {
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': {
+          schema: { type: 'string', format: 'binary' },
+        },
+      } } },
+    },
+  },
+  '/api/admin/outing-places/import-preview': ok('预览地点导入', 'post'),
+  '/api/admin/outing-places/import': ok('确认地点导入', 'post'),
+  '/api/admin/outing-places/{id}': withId('更新或删除地点', ['post', 'delete']),
+  '/api/admin/outing-places/{id}/image': withId('更新地点图片', ['post']),
+  '/api/admin/outings': ok('出行邀约列表'),
+  '/api/admin/quotes': {
+    ...ok('每日寄语列表'),
+    ...ok('创建每日寄语', 'post'),
+  },
+  '/api/admin/quotes/{id}': withId('更新或删除每日寄语', ['post', 'delete']),
+} as const;

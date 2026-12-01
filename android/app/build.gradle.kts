@@ -15,22 +15,6 @@ val loverApiBaseUrl = providers.gradleProperty("LOVER_API_BASE_URL")
     .orElse(providers.environmentVariable("LOVER_API_BASE_URL"))
     .orElse("http://10.0.2.2:4000/")
 
-val loverInviteBaseUrl = providers.gradleProperty("LOVER_INVITE_BASE_URL")
-    .orElse(providers.environmentVariable("LOVER_INVITE_BASE_URL"))
-    .orElse(loverApiBaseUrl)
-
-val inviteBase = loverInviteBaseUrl.get().trimEnd('/')
-val inviteHttpsScheme = when {
-    inviteBase.startsWith("http://") -> "http"
-    else -> "https"
-}
-val inviteHost = inviteBase
-    .removePrefix("https://")
-    .removePrefix("http://")
-    .substringBefore('/')
-    .substringBefore(':')
-    .ifBlank { "localhost" }
-
 // Release signing: android/keystore.properties（勿提交）+ lover-release.jks
 val keystorePropertiesFile = rootProject.file("keystore.properties")
 val keystoreProperties = Properties()
@@ -51,9 +35,6 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
         buildConfigField("String", "API_BASE_URL", "\"${loverApiBaseUrl.get()}\"")
-        buildConfigField("String", "INVITE_BASE_URL", "\"$inviteBase/\"")
-        manifestPlaceholders["inviteHost"] = inviteHost
-        manifestPlaceholders["inviteHttpsScheme"] = inviteHttpsScheme
     }
 
     signingConfigs {

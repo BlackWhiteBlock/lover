@@ -47,7 +47,10 @@ struct MediaEditPage {
   }
 
   async bootstrap(): Promise<void> {
-    let item = this.vm.data.media.find((m: MediaItem) => m.id === this.mediaId)
+    let item: MediaItem | null = this.vm.data.media.find((m: MediaItem) => m.id === this.mediaId) ?? null
+    if (!item && this.mediaId.length > 0) {
+      item = await this.vm.fetchMediaDetail(this.mediaId)
+    }
     if (!item) {
       this.ready = true
       return

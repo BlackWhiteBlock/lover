@@ -1,45 +1,19 @@
-/**
- * Entry Ability — application entry point + deep link invite capture.
- */
+/** Application entry point. */
 import { AbilityConstant, UIAbility, Want } from '@kit.AbilityKit'
 import { hilog } from '@kit.PerformanceAnalysisKit'
 import { window } from '@kit.ArkUI'
 import { AppViewModel } from '../core/data/AppViewModel'
-import { InviteLinks } from '../core/util/InviteLinks'
 import { ensureBrandFonts, resetBrandFontsFlag } from '../core/design/BrandFonts'
 
 const TAG = 'EntryAbility'
 const DOMAIN = 0x0001
 
 export default class EntryAbility extends UIAbility {
-  onCreate(want: Want, _launchParam: AbilityConstant.LaunchParam): void {
+  onCreate(_want: Want, _launchParam: AbilityConstant.LaunchParam): void {
     hilog.info(DOMAIN, TAG, 'onCreate')
     resetBrandFontsFlag()
     ensureBrandFonts()
     AppViewModel.init(this.context)
-    this.captureInvite(want)
-  }
-
-  onNewWant(want: Want, _launchParam: AbilityConstant.LaunchParam): void {
-    this.captureInvite(want)
-  }
-
-  private captureInvite(want: Want): void {
-    try {
-      const uri = want.uri ?? ''
-      let code = InviteLinks.parseCode(uri)
-      if (!code && want.parameters) {
-        const raw = want.parameters as Record<string, Object>
-        const maybe = (raw['code'] as string) ?? (raw['inviteCode'] as string) ?? ''
-        if (maybe) code = maybe.trim().toUpperCase()
-      }
-      if (code) {
-        AppViewModel.getInstance().offerInviteCode(code)
-        hilog.info(DOMAIN, TAG, 'invite code captured')
-      }
-    } catch (_e) {
-      // ignore
-    }
   }
 
   async onWindowStageCreate(windowStage: window.WindowStage): Promise<void> {

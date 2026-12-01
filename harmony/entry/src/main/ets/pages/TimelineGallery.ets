@@ -873,9 +873,9 @@ struct MediaThumb {
 struct VideoBadge {
   build() {
     Stack({ alignContent: Alignment.Center }) {
-      Text('▶')
-        .fontSize(11)
-        .fontColor(Colors.white)
+      Image($r('app.media.ic_play_arrow'))
+        .width(14)
+        .height(14)
     }
     .width(24)
     .height(24)
@@ -895,9 +895,9 @@ struct VideoScrim {
         .height('100%')
         .backgroundColor('rgba(0,0,0,0.22)')
       Stack({ alignContent: Alignment.Center }) {
-        Text('▶')
-          .fontSize(this.large ? 12 : 10)
-          .fontColor(Colors.white)
+        Image($r('app.media.ic_play_arrow'))
+          .width(this.large ? 16 : 12)
+          .height(this.large ? 16 : 12)
       }
       .width(this.large ? 28 : 22)
       .height(this.large ? 28 : 22)

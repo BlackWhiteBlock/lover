@@ -1,5 +1,16 @@
 import Foundation
 
+@MainActor
+protocol SessionStoring: AnyObject {
+    var accessToken: String? { get }
+    var refreshToken: String? { get }
+
+    func saveTokens(access: String, refresh: String, holdSession: Bool)
+    func clearSession()
+}
+
+extension SessionStore: SessionStoring {}
+
 struct BackendError: Error, LocalizedError {
     var code: String
     var message: String
@@ -15,20 +26,30 @@ struct BackendError: Error, LocalizedError {
     }
 }
 
-/// 对齐 `TokenAuthenticator`：401 时单飞 refresh，失败才清会话。
+/// 对齐 `TokenAuthenticator`：401 时单飞 refresh，令牌确认失效才清会话。
 @MainActor
 final class APIClient {
-    private let sessionStore: SessionStore
+    private let sessionStore: any SessionStoring
     private let urlSession: URLSession
+    private let baseURL: URL
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
     private var refreshTask: Task<Void, Error>?
 
-    init(sessionStore: SessionStore) {
+    init(
+        sessionStore: any SessionStoring,
+        urlSession: URLSession? = nil,
+        baseURL: URL = AppConfig.apiBaseURL
+    ) {
         self.sessionStore = sessionStore
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 30
-        urlSession = URLSession(configuration: config)
+        self.baseURL = baseURL
+        if let urlSession {
+            self.urlSession = urlSession
+        } else {
+            let config = URLSessionConfiguration.ephemeral
+            config.timeoutIntervalForRequest = 30
+            self.urlSession = URLSession(configuration: config)
+        }
     }
 
     func sendSms(phone: String) async throws -> SendSmsResponse {
@@ -206,8 +227,8 @@ final class APIClient {
         _ = try await sendJSON(DiscardBody.self, method: "DELETE", path: "api/anniversaries/\(id)", body: Optional<String>.none)
     }
 
-    func letters() async throws -> ItemPage<Letter> {
-        try await send(ItemPage<Letter>.self, method: "GET", path: "api/letters")
+    func letters(filter: String = "all") async throws -> ItemPage<Letter> {
+        try await send(ItemPage<Letter>.self, method: "GET", path: "api/letters?filter=\(filter)")
     }
 
     func letterUnreadSummary() async throws -> UnreadSummary {
@@ -236,6 +257,16 @@ final class APIClient {
 
     func createBind(phone: String) async throws -> OutgoingBind {
         try await sendJSON(OutgoingBind.self, method: "POST", path: "api/couple-binds", body: ["phone": phone])
+    }
+
+    func lookupUser(phone: String) async throws -> UserLookupResponse {
+        let encoded = phone.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? phone
+        return try await sendJSON(
+            UserLookupResponse.self,
+            method: "GET",
+            path: "api/users/lookup?phone=\(encoded)",
+            body: Optional<String>.none
+        )
     }
 
     func acceptBind(id: String) async throws -> AcceptBindResponse {
@@ -341,8 +372,15 @@ final class APIClient {
         let payload = try body.map { try encoder.encode($0) }
         let (data, status) = try await executeData(method: method, path: path, body: payload, token: usedToken)
         if status == 401 && retryUnauthorized {
+            let latest = sessionStore.accessToken
+            if let latest, let usedToken, latest != usedToken {
+                return try await sendJSON(type, method: method, path: path, body: body, retryUnauthorized: false)
+            }
             try await refreshSingleFlight(failedAccessToken: usedToken)
             return try await sendJSON(type, method: method, path: path, body: body, retryUnauthorized: false)
+        }
+        if status == 401 {
+            sessionStore.clearSession()
         }
         if (200..<300).contains(status) {
             if data.isEmpty || T.self == DiscardBody.self {
@@ -369,6 +407,10 @@ final class APIClient {
             let (data, response) = try await urlSession.data(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             return (data, status)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
         } catch {
             throw networkError(error)
         }
@@ -391,6 +433,9 @@ final class APIClient {
             }
             try await refreshSingleFlight(failedAccessToken: usedToken)
             return try await send(type, method: method, path: path, body: body, authorize: true, retryUnauthorized: false)
+        }
+        if status == 401 && authorize {
+            sessionStore.clearSession()
         }
         if (200..<300).contains(status) {
             do {
@@ -431,21 +476,33 @@ final class APIClient {
                 token: nil
             )
             guard (200..<300).contains(status) else {
-                sessionStore.clearSession()
+                if Self.shouldInvalidateSessionAfterRefresh(status: status) {
+                    invalidateSessionIfCurrent(refreshToken: refresh, failedAccessToken: failedAccessToken)
+                }
                 throw parseError(data: data, status: status)
             }
             let tokens = try decoder.decode(TokenResponse.self, from: data)
             sessionStore.saveTokens(access: tokens.accessToken, refresh: tokens.refreshToken, holdSession: true)
-        } catch let error as BackendError {
-            sessionStore.clearSession()
-            throw error
         } catch is DecodingError {
-            sessionStore.clearSession()
             throw BackendError(code: "DECODE", message: "服务器响应无法解析")
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as BackendError {
+            throw error
         } catch {
-            sessionStore.clearSession()
             throw networkError(error)
         }
+    }
+
+    private func invalidateSessionIfCurrent(refreshToken: String, failedAccessToken: String?) {
+        if sessionStore.refreshToken == refresh || sessionStore.accessToken == failedAccessToken {
+            sessionStore.clearSession()
+        }
+    }
+
+    /// refresh token 被服务端明确拒绝时会话才失效；请求格式、限流、网络波动和 5xx 保留会话供稍后重试。
+    static func shouldInvalidateSessionAfterRefresh(status: Int) -> Bool {
+        status == 401 || status == 403
     }
 
     private func execute(
@@ -469,19 +526,23 @@ final class APIClient {
             let (data, response) = try await urlSession.data(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             return (data, status)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
         } catch {
             throw networkError(error)
         }
     }
 
     private func endpoint(_ path: String) -> URL {
-        let base = AppConfig.apiBaseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let base = baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let suffix = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         return URL(string: base + "/" + suffix)!
     }
 
     private func isAPIHost(_ url: URL) -> Bool {
-        let base = AppConfig.apiBaseURL
+        let base = baseURL
         return url.scheme == base.scheme && url.host == base.host && url.port == base.port
     }
 

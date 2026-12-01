@@ -16,7 +16,7 @@ npm run dev
 
 进程通过 dotenv 和系统环境变量读取配置。API 文档位于 `http://localhost:4000/docs`，原始文档为 `/openapi.json`。
 
-开发默认短信验证码 `123456`，`POST /api/auth/sms/send` 也会返回 `devCode`。生产环境必须使用阿里云短信、非默认 JWT 密钥、`STORAGE_PROVIDER=qiniu` 以及完整的七牛配置，否则启动立即失败。
+开发默认短信验证码 `123456`，`POST /api/auth/sms/send` 也会返回 `devCode`。生产环境必须使用阿里云短信、非默认 JWT 与存储签名密钥、`STORAGE_PROVIDER=qiniu` 以及完整的七牛配置，否则启动立即失败。
 
 ## 生产存储（七牛 Kodo）
 
@@ -38,8 +38,9 @@ npm run dev
 
 - `GET /health`、`GET /ready`（均执行 PostgreSQL 探测，失败返回 503）
 - `POST /api/auth/sms/send|login`、`POST /api/auth/refresh|logout`
-- `GET|PATCH /api/couple-space`，邀请创建/接受/取消
-- `GET /api/bootstrap`：相爱天数（含在一起当天）与最近 6 条媒体
+- `GET /api/users/lookup`、`POST|GET /api/couple-binds|pending`、`POST /api/couple-binds/:id/accept|reject|cancel`
+- `GET|PATCH /api/couple-space`
+- `GET /api/bootstrap`：相爱天数（含在一起当天）与最近 8 条媒体
 - `/api/media-assets/token|complete|:assetId/sign`：私有资产三阶段流程
 - `/api/media`：媒体 CRUD
 - `/api/anniversaries`：年度/里程碑纪念日 CRUD 与服务端倒计时
@@ -71,11 +72,11 @@ Authorization: Bearer <accessToken>
 
 ## 限流
 
-API 基于来源 IP 限流，并返回统一 `RATE_LIMITED` 错误：短信发送 5 次/10 分钟、登录 10 次/10 分钟、邀请创建 10 次/小时、接受邀请 20 次/小时、上传 token 30 次/分钟。当 `SMS_PROVIDER=dev` 时，短信发送接口跳过 IP 限流与同号冷却，便于联调。生产部署在可信反向代理后时设置 `TRUST_PROXY=true`。默认计数器在单进程内存中；多副本部署应按 `@fastify/rate-limit` 文档接入共享 Redis store。
+API 基于来源 IP 限流，并返回统一 `RATE_LIMITED` 错误：短信发送 5 次/10 分钟、登录 10 次/10 分钟、refresh 30 次/分钟、手机号绑定请求 20 次/小时、账号查找 30 次/分钟、上传 token 30 次/分钟。当 `SMS_PROVIDER=dev` 时，短信发送接口跳过 IP 限流与同号冷却，便于联调。生产部署在可信反向代理后时设置 `TRUST_PROXY=true`。默认计数器在单进程内存中；多副本部署应按 `@fastify/rate-limit` 文档接入共享 Redis store。
 
 ## 数据一致性与隐私
 
-- PostgreSQL partial unique index 保证一个用户最多一个 active 空间。
+- PostgreSQL 约束保证一个用户最多一个 active 情侣关系，同时允许个人空间与情侣空间并存。
 - 行锁触发器保证一个空间最多两名 active 成员。
 - 所有业务查询同时限定当前 active `space_id`。
 - refresh token 仅以 SHA-256 摘要保存，每次刷新轮换；注销撤销 session。
@@ -89,4 +90,4 @@ npm test
 npm run build
 ```
 
-迁移命令只接受三位数字前缀的 SQL，并按文件名顺序执行；当前依次为 `001_initial.sql`、`002_qiniu_storage.sql`、`003_media_item_assets.sql`，结果记录于 `schema_migrations`。`db/schema.sql` 也按相同顺序引用它们。
+迁移命令只接受三位数字前缀的 SQL，并按文件名顺序执行，结果记录于 `schema_migrations`。`db/schema.sql` 必须按相同顺序引用全部迁移；CI 会在真实 PostgreSQL 上执行空库迁移、重复迁移、并发约束与 manifest 一致性测试。

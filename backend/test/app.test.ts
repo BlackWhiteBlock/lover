@@ -4,12 +4,24 @@ import jwt from 'jsonwebtoken';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import type { Database } from '../src/db.js';
+import { openApiDocument } from '../src/openapi.js';
 
 function fakeDatabase(rows: unknown[] = []) {
   return {
     query: async () => ({ rows, rowCount: rows.length }),
   } as unknown as Database;
 }
+
+test('OpenAPI exposes only phone confirmation binding', () => {
+  const paths = openApiDocument.paths as Record<string, unknown>;
+  assert.ok(paths['/api/users/lookup']);
+  assert.ok(paths['/api/couple-binds']);
+  assert.ok(paths['/api/couple-binds/pending']);
+  assert.ok(paths['/api/couple-binds/{id}/accept']);
+  assert.equal(paths['/api/couple-invites'], undefined);
+  assert.equal(paths['/api/couple-invites/accept'], undefined);
+  assert.equal(paths['/invite/{code}'], undefined);
+});
 
 test('Fastify application boots and serves health', async () => {
   const config = loadConfig({
@@ -285,6 +297,27 @@ test('login endpoint is API-rate-limited', async () => {
     let response;
     for (let index = 0; index < 11; index += 1) {
       response = await app.inject({ method: 'POST', url: '/api/auth/sms/login', payload: {} });
+    }
+    assert.equal(response!.statusCode, 429);
+    assert.equal(response!.json().error.code, 'RATE_LIMITED');
+  } finally {
+    await app.close();
+  }
+});
+
+test('refresh endpoint is API-rate-limited', async () => {
+  const app = await buildApp(
+    loadConfig({ NODE_ENV: 'test', LOG_LEVEL: 'silent' }),
+    fakeDatabase([]),
+  );
+  try {
+    let response;
+    for (let index = 0; index < 31; index += 1) {
+      response = await app.inject({
+        method: 'POST',
+        url: '/api/auth/refresh',
+        payload: { refreshToken: 'invalid' },
+      });
     }
     assert.equal(response!.statusCode, 429);
     assert.equal(response!.json().error.code, 'RATE_LIMITED');

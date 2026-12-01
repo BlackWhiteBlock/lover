@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { AppContext, AuthHandler } from '../types.js';
-import { formatCalendarDate, lovingDays } from '../domain.js';
+import { lovingDays, userCalendarDate } from '../domain.js';
 import { getActiveCoupleLink, personalSpaceId, readableSpaceIds } from './spaces.js';
 import { listRecentMedia } from './media.js';
 import { presentUserAvatar } from './userAvatar.js';
@@ -12,7 +12,7 @@ export function registerBootstrap(app: FastifyInstance, context: AppContext, aut
     const link = await getActiveCoupleLink(context, request.user.id);
     const spaceIds = await readableSpaceIds(context, request.user.id);
     const displaySpaceId = link?.loverSpaceId ?? personalId;
-    const today = formatCalendarDate(new Date());
+    const today = userCalendarDate();
 
     const [space, members, recentMedia, dailyQuote] = await Promise.all([
       context.db.query<{ id: string; name: string; createdAt: Date; kind: string }>(

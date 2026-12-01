@@ -45,22 +45,33 @@ struct AnniversaryComposePage {
       Row() {
         Text('‹')
           .fontSize(28)
-          .fontColor(this.mood.onSurface)
+          .fontColor(this.mood.accent)
           .width(40)
           .onClick(() => AppNav.back())
         Column({ space: 2 }) {
           Text(this.editId ? '编辑纪念日' : '新建纪念日')
             .fontSize(FontSizes.titleLarge)
             .fontFamily(Fonts.GARAMOND)
-            .fontColor(this.mood.onSurface)
-          Text(this.editId ? 'EDIT DATE' : 'NEW DATE')
+            .fontColor(this.mood.accent)
+          Text(this.editId ? '修改这个重要的日子' :
+            (this.mood.solo ? '把重要的日子好好放进日历' : '把重要的日子好好放进我们的日历'))
             .fontSize(FontSizes.labelSmall)
-            .fontFamily(Fonts.LATO_LIGHT)
+            .fontFamily(Fonts.LATO)
             .fontColor(this.mood.stone)
-            .letterSpacing(1.2)
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
+        Text('保存')
+          .fontSize(FontSizes.bodyMedium)
+          .fontFamily(Fonts.LATO)
+          .fontColor(this.title.trim().length > 0 && !this.saving ? this.mood.soft : this.mood.stone)
+          .opacity(this.title.trim().length > 0 && !this.saving ? 1 : 0.4)
+          .padding({ left: 12, right: 4, top: 10, bottom: 10 })
+          .onClick(() => {
+            if (this.title.trim().length > 0 && !this.saving) {
+              this.save()
+            }
+          })
       }
       .width('100%')
       .padding({ left: 12, right: 16, top: 12, bottom: 8 })
@@ -70,47 +81,58 @@ struct AnniversaryComposePage {
       })
 
       Scroll() {
-        Column({ space: 16 }) {
-          Text(this.mood.solo ? '给自己留一个温柔的日子' : '把重要的日子记在一起')
-            .fontSize(FontSizes.bodyMedium)
-            .fontFamily(Fonts.LATO)
-            .fontColor(this.mood.stone)
-            .width('100%')
-            .padding(14)
-            .backgroundColor(this.mood.blush)
-            .borderRadius(Radii.small)
-
-          SoftTextField({
-            mood: this.mood,
-            label: '名称',
-            value: $title,
-            placeholder: '例如：第一次见面',
-            maxLength: 30,
-          })
-
-          LoverDateField({ mood: this.mood, label: '日期', value: $date })
-
-          Column({ space: 8 }) {
-            Text('类型')
-              .fontSize(FontSizes.bodySmall)
-              .fontFamily(Fonts.LATO)
-              .fontColor(this.mood.accent)
-              .alignSelf(ItemAlign.Start)
-            Row({ space: 10 }) {
-              SoftChip({
-                mood: this.mood, label: '年度纪念',
-                selected: this.type === AnniversaryType.YEARLY,
-                onSelect: () => { this.type = AnniversaryType.YEARLY },
-              })
-              SoftChip({
-                mood: this.mood, label: '里程碑',
-                selected: this.type === AnniversaryType.MILESTONE,
-                onSelect: () => { this.type = AnniversaryType.MILESTONE },
-              })
+        Column({ space: 18 }) {
+          Row({ space: 14 }) {
+            Text('♥')
+              .fontSize(24)
+              .fontColor(this.mood.soft)
+              .width(52)
+              .height(52)
+              .textAlign(TextAlign.Center)
+              .backgroundColor('rgba(255,255,255,0.7)')
+              .borderRadius(26)
+            Column({ space: 4 }) {
+              Text('纪念类型')
+                .fontSize(FontSizes.bodyLarge)
+                .fontFamily(Fonts.LATO)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.mood.accent)
+              Text('年度会循环倒数，里程碑指向那天')
+                .fontSize(FontSizes.bodySmall)
+                .fontFamily(Fonts.LATO)
+                .fontColor(this.mood.stone)
             }
+            .alignItems(HorizontalAlign.Start)
+          }
+            .width('100%')
+            .padding(20)
+            .backgroundColor(this.mood.blush)
+            .borderRadius(28)
+
+          Row({ space: 10 }) {
+            SoftChip({
+              mood: this.mood, label: '年度纪念',
+              selected: this.type === AnniversaryType.YEARLY,
+              onSelect: () => { this.type = AnniversaryType.YEARLY },
+            })
+            SoftChip({
+              mood: this.mood, label: '里程碑',
+              selected: this.type === AnniversaryType.MILESTONE,
+              onSelect: () => { this.type = AnniversaryType.MILESTONE },
+            })
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start)
+
+          SoftTextField({
+            mood: this.mood,
+            label: '纪念日名称',
+            value: $title,
+            placeholder: '例如：正式在一起',
+            maxLength: 30,
+          })
+
+          LoverDateField({ mood: this.mood, label: '纪念日期', value: $date })
 
           if (this.errorMsg) {
             Text(this.errorMsg)
@@ -129,11 +151,11 @@ struct AnniversaryComposePage {
         SoftPrimaryButton({
           mood: this.mood,
           label: this.saving ? '保存中…' : '保存',
-          isEnabled: !this.saving,
+          isEnabled: !this.saving && this.title.trim().length > 0,
           onTap: () => this.save(),
         })
         if (this.editId) {
-          Button('删除纪念日')
+          Button('删除此纪念日')
             .width('100%')
             .height(48)
             .backgroundColor(Colors.white)
@@ -154,6 +176,7 @@ struct AnniversaryComposePage {
   }
 
   async save(): Promise<void> {
+    if (this.saving || this.title.trim().length === 0) return
     this.saving = true
     this.errorMsg = ''
     try {
@@ -171,7 +194,7 @@ struct AnniversaryComposePage {
   }
 
   async remove(): Promise<void> {
-    const ok = await AppDialog.confirm('删除纪念日', `确定删除「${this.title}」？`)
+    const ok = await AppDialog.confirm('确认删除', `删除后无法恢复，确定要删除「${this.title}」吗？`)
     if (!ok) return
     this.saving = true
     try {
