@@ -38,8 +38,8 @@ npm run dev
 
 - `GET /health`、`GET /ready`（均执行 PostgreSQL 探测，失败返回 503）
 - `POST /api/auth/sms/send|login`、`POST /api/auth/refresh|logout`
-- `GET|PATCH /api/couple-space`，邀请创建/接受/取消
-- `GET /api/bootstrap`：相爱天数（含在一起当天）与最近 6 条媒体
+- `GET|PATCH /api/couple-space`；`/api/couple-binds` 手机号双向确认绑定
+- `GET /api/bootstrap`：相爱天数（含在一起当天）与最近 8 条媒体
 - `/api/media-assets/token|complete|:assetId/sign`：私有资产三阶段流程
 - `/api/media`：媒体 CRUD
 - `/api/anniversaries`：年度/里程碑纪念日 CRUD 与服务端倒计时
