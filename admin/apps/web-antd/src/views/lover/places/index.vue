@@ -49,15 +49,17 @@ const importInput = ref<HTMLInputElement | null>(null);
 const importReport = ref<PlaceImportReport | null>(null);
 const importConfirmed = ref(false);
 const importing = ref(false);
-const form = reactive<OutingPlace>({
+type PlaceForm = Omit<OutingPlace, 'latitude' | 'longitude'> & {
+  latitude?: number;
+  longitude?: number;
+};
+const form = reactive<PlaceForm>({
   active: true,
   address: '',
   area: '',
   blurb: '',
   category: '经典必游',
   city: '南京',
-  latitude: null,
-  longitude: null,
   name: '',
   sortOrder: 1,
 });
@@ -99,7 +101,8 @@ async function load() {
   categories.value = categoryPage.items;
 }
 
-function onCityChange(city: string) {
+function onCityChange(city: unknown) {
+  if (typeof city !== 'string') return;
   const areas = cities.value.find((item) => item.city === city)?.areas ?? [];
   if (!areas.includes(form.area)) form.area = '';
 }
@@ -122,8 +125,8 @@ function blank() {
   form.blurb = '';
   form.sortOrder = items.value.length + 1;
   form.active = true;
-  form.latitude = null;
-  form.longitude = null;
+  form.latitude = undefined;
+  form.longitude = undefined;
   resetImage();
   open.value = true;
 }
@@ -139,8 +142,8 @@ function edit(row: OutingPlace | Record<string, any>) {
   form.blurb = place.blurb;
   form.sortOrder = place.sortOrder;
   form.active = place.active;
-  form.latitude = place.latitude ?? null;
-  form.longitude = place.longitude ?? null;
+  form.latitude = place.latitude ?? undefined;
+  form.longitude = place.longitude ?? undefined;
   resetImage();
   currentImage.value = place.imageUrl || '';
   open.value = true;
