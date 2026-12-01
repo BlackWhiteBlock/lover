@@ -60,8 +60,6 @@ export interface JsonObject {
   openedAt?: string | null
   
   // CoupleSpace fields
-  code?: string | null
-  inviteLink?: string | null
   coupleLink?: JsonObject | null
   coupleSpace?: JsonObject | null
   members?: JsonObject[] | null

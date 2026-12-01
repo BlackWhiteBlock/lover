@@ -22,23 +22,6 @@
           {
             "entities": ["entity.system.home"],
             "actions": ["action.system.home"]
-          },
-          {
-            "entities": ["entity.system.browsable"],
-            "actions": ["ohos.want.action.viewData"],
-            "uris": [
-              {
-                "scheme": "lover",
-                "host": "invite",
-                "pathRegex": ".*"
-              },
-              {
-                "scheme": "https",
-                "host": "api.loverlyy.space",
-                "path": "invite",
-                "pathRegex": ".*"
-              }
-            ]
           }
         ]
       }

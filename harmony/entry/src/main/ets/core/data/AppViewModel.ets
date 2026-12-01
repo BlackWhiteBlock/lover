@@ -68,8 +68,6 @@ export class AppViewModel {
   uiEpoch: number = 0
   /** Files waiting for MediaComposePage. */
   pendingComposeFiles: MediaFileInput[] = []
-  /** Deep-link invite code captured before login. */
-  pendingInviteCode: string | null = null
   /** Unread sheet / cross-list open: detail page may not be in current media cache. */
   pendingOpenMedia: MediaItem | null = null
   /** Auto-clear top notices (已保存 / 已删除 / errors). Matches Android LoverNotice 3.6s. */
@@ -239,12 +237,6 @@ export class AppViewModel {
       this.repository.markCoupleThemeRevealShown(linkId)
     }
     this.bumpUi()
-  }
-
-  offerInviteCode(code: string | null): void {
-    if (code && code.length >= 6) {
-      this.pendingInviteCode = code
-    }
   }
 
   // ─── Session ────────────────────────────────────────

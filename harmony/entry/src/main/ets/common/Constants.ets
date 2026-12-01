@@ -9,9 +9,6 @@ export class Constants {
   /** Backend API base URL */
   static readonly API_BASE_URL: string = 'https://api.loverlyy.space/'
 
-  /** Invite link base URL */
-  static readonly INVITE_BASE_URL: string = Constants.API_BASE_URL
-
   /**
    * Debug flag for verbose error surfaces.
    * Keep true for DevEco debug HAPs; set false before AppGallery release.

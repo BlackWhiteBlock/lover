@@ -20,7 +20,7 @@ export const openApiDocument = {
   openapi: '3.0.3',
   info: {
     title: 'Lover MVP API',
-    version: '0.2.0',
+    version: '0.3.0',
     description: '双人私密情侣空间后端。所有错误统一为 `{ error: { code, message, details? } }`。',
   },
   servers: [{ url: '/' }],
@@ -216,6 +216,55 @@ export const openApiDocument = {
         properties: {
           name: { type: 'string' },
           togetherDate: { type: 'string', format: 'date', nullable: true },
+        },
+      },
+      PhoneBindRequest: {
+        type: 'object', additionalProperties: false, required: ['phone'],
+        properties: {
+          phone: { type: 'string', pattern: '^1[3-9]\\d{9}$', example: '13800138000' },
+        },
+      },
+      UserLookupResponse: {
+        type: 'object', required: ['found', 'self', 'nickname', 'avatarUrl'],
+        properties: {
+          found: { type: 'boolean' },
+          self: { type: 'boolean' },
+          nickname: { type: 'string', nullable: true },
+          avatarUrl: { type: 'string', format: 'uri', nullable: true },
+        },
+      },
+      BindRequest: {
+        type: 'object',
+        required: ['id', 'status', 'expiresAt', 'createdAt'],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          requesterId: { type: 'string', format: 'uuid' },
+          targetUserId: { type: 'string', format: 'uuid' },
+          requesterNickname: { type: 'string' },
+          requesterPhone: { type: 'string' },
+          requesterAvatarUrl: { type: 'string', format: 'uri', nullable: true },
+          targetNickname: { type: 'string' },
+          targetPhone: { type: 'string' },
+          targetAvatarUrl: { type: 'string', format: 'uri', nullable: true },
+          status: { type: 'string', enum: ['pending'] },
+          expiresAt: { type: 'string', format: 'date-time' },
+          createdAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      PendingBindsResponse: {
+        type: 'object', required: ['incoming', 'outgoing'],
+        properties: {
+          incoming: { type: 'array', items: { $ref: '#/components/schemas/BindRequest' } },
+          outgoing: { type: 'array', items: { $ref: '#/components/schemas/BindRequest' } },
+        },
+      },
+      AcceptBindResponse: {
+        type: 'object', required: ['coupleLinkId', 'loverSpaceId', 'togetherDate', 'needsTogetherDate'],
+        properties: {
+          coupleLinkId: { type: 'string', format: 'uuid' },
+          loverSpaceId: { type: 'string', format: 'uuid' },
+          togetherDate: { type: 'string', format: 'date', nullable: true },
+          needsTogetherDate: { type: 'boolean' },
         },
       },
       CreateAnniversaryRequest: {
@@ -417,7 +466,17 @@ export const openApiDocument = {
         responses: { '200': jsonResp('MeResponse'), '401': notAuth },
       },
     },
-    '/api/users/lookup': secured('按手机号预览用户（绑定前）'),
+    '/api/users/lookup': {
+      get: {
+        tags: ['Couples'], summary: '按手机号预览用户（绑定前）',
+        security: bearer,
+        parameters: [{
+          name: 'phone', in: 'query', required: true,
+          schema: { type: 'string', pattern: '^1[3-9]\\d{9}$' },
+        }],
+        responses: { '200': jsonResp('UserLookupResponse'), '401': notAuth, '429': rateLimited },
+      },
+    },
     '/api/onboarding': {
       post: {
         tags: ['Couples'], summary: '创建个人空间（首次登录）',
@@ -425,25 +484,31 @@ export const openApiDocument = {
         responses: { '201': ok },
       },
     },
-    '/api/couple-invites': {
+    '/api/couple-binds': {
       post: {
-        tags: ['Couples'], summary: '创建绑定邀请（返回 code + inviteUrl）',
+        tags: ['Couples'], summary: '按手机号发起绑定请求',
         security: bearer,
-        responses: { '201': ok },
+        requestBody: jsonBody('PhoneBindRequest'),
+        responses: { '201': jsonResp('BindRequest', '已创建'), '401': notAuth, '404': notFound, '429': rateLimited },
       },
     },
-    '/api/couple-invites/accept': secured('接受绑定邀请', ['post']),
-    '/api/couple-invites/{id}': secured('取消邀请', ['delete']),
-    '/api/couple-binds/{id}/reject': secured('拒绝绑定邀请', ['post']),
-    '/api/couple-binds/{id}/cancel': secured('取消绑定邀请', ['post']),
-    '/invite/{code}': {
+    '/api/couple-binds/pending': {
       get: {
-        tags: ['Couples'],
-        summary: '邀请 H5 落地页（打开 App / 复制邀请码）',
-        parameters: [{ name: 'code', in: 'path', required: true, schema: { type: 'string' } }],
-        responses: { '200': { description: 'text/html' } },
+        tags: ['Couples'], summary: '查询待双方确认的绑定请求',
+        security: bearer,
+        responses: { '200': jsonResp('PendingBindsResponse'), '401': notAuth },
       },
     },
+    '/api/couple-binds/{id}/accept': {
+      post: {
+        tags: ['Couples'], summary: '确认手机号绑定请求',
+        security: bearer,
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        responses: { '200': jsonResp('AcceptBindResponse'), '401': notAuth, '404': notFound },
+      },
+    },
+    '/api/couple-binds/{id}/reject': secured('拒绝手机号绑定请求', ['post']),
+    '/api/couple-binds/{id}/cancel': secured('取消已发出的手机号绑定请求', ['post']),
     '/api/couple-space': {
       get: {
         tags: ['Couples'], summary: '情侣空间详情',

@@ -238,6 +238,16 @@ final class APIClient {
         try await sendJSON(OutgoingBind.self, method: "POST", path: "api/couple-binds", body: ["phone": phone])
     }
 
+    func lookupUser(phone: String) async throws -> UserLookupResponse {
+        let encoded = phone.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? phone
+        return try await sendJSON(
+            UserLookupResponse.self,
+            method: "GET",
+            path: "api/users/lookup?phone=\(encoded)",
+            body: Optional<String>.none
+        )
+    }
+
     func acceptBind(id: String) async throws -> AcceptBindResponse {
         try await sendJSON(AcceptBindResponse.self, method: "POST", path: "api/couple-binds/\(id)/accept", body: EmptyJSON())
     }
