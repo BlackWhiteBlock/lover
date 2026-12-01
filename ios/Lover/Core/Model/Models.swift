@@ -194,8 +194,42 @@ struct ApiErrorBody: Decodable {
     var message: String
 }
 
+/// 只缓存恢复根界面所需的非敏感用户字段。
+/// 手机号、生日和性别不落 UserDefaults；完整资料在会话恢复后由 `/api/me` 重新获取。
+struct SessionUserCache: Codable {
+    var id: String
+    var nickname: String
+    var avatarUrl: String?
+    var coupleCoverUrl: String?
+    var profileCompleted: Bool
+    var personalSpaceId: String?
+    var createdAt: String?
+
+    init(_ user: User) {
+        id = user.id
+        nickname = user.nickname
+        avatarUrl = user.avatarUrl
+        coupleCoverUrl = user.coupleCoverUrl
+        profileCompleted = user.profileCompleted
+        personalSpaceId = user.personalSpaceId
+        createdAt = user.createdAt
+    }
+
+    var user: User {
+        var value = User()
+        value.id = id
+        value.nickname = nickname
+        value.avatarUrl = avatarUrl
+        value.coupleCoverUrl = coupleCoverUrl
+        value.profileCompleted = profileCompleted
+        value.personalSpaceId = personalSpaceId
+        value.createdAt = createdAt
+        return value
+    }
+}
+
 struct SessionDisk: Codable {
-    var user: User?
+    var user: SessionUserCache?
     var activeSpaceId: String?
     var personalSpaceId: String?
     var loverSpaceId: String?

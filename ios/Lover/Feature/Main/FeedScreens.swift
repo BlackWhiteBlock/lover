@@ -796,6 +796,7 @@ struct MediaDetailSheet: View {
     @State private var full: MediaItem?
     @State private var editing = false
     @State private var confirmDelete = false
+    @State private var previewAsset: MediaAssetPart?
 
     var body: some View {
         let shown = full ?? item
@@ -804,9 +805,26 @@ struct MediaDetailSheet: View {
                 VStack(alignment: .leading, spacing: 12) {
                     TabView {
                         ForEach(shown.assets) { part in
-                            RemoteImage(urlString: part.url.nilIfEmpty ?? part.previewURL)
-                                .frame(height: 320)
-                                .clipped()
+                            Button { previewAsset = part } label: {
+                                ZStack {
+                                    RemoteImage(urlString: part.previewURL)
+                                        .frame(height: 320)
+                                        .clipped()
+                                    if part.type == "video" {
+                                        Circle()
+                                            .fill(.white.opacity(0.3))
+                                            .frame(width: 56, height: 56)
+                                            .overlay {
+                                                Circle().stroke(.white.opacity(0.4), lineWidth: 1)
+                                            }
+                                            .overlay {
+                                                Image(systemName: "play.fill")
+                                                    .foregroundStyle(.white)
+                                            }
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                     .frame(height: 320)
@@ -830,6 +848,9 @@ struct MediaDetailSheet: View {
         }
         .sheet(isPresented: $editing) {
             MediaComposeSheet(existing: shown)
+        }
+        .fullScreenCover(item: $previewAsset) { asset in
+            MediaPlaybackView(asset: asset)
         }
         .alert("删除这条时光？", isPresented: $confirmDelete) {
             Button("取消", role: .cancel) {}
