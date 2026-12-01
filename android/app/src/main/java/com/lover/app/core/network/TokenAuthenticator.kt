@@ -1,7 +1,8 @@
 package com.lover.app.core.network
 
-import com.lover.app.core.data.TokenStore
+import com.lover.app.core.data.AuthSessionStore
 import com.lover.app.core.model.RefreshRequest
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.runBlocking
@@ -9,30 +10,25 @@ import okhttp3.Authenticator
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.Route
+import retrofit2.HttpException
 
 @Singleton
 class TokenAuthenticator @Inject constructor(
-    private val tokenStore: TokenStore,
+    private val tokenStore: AuthSessionStore,
     private val refreshApi: RefreshApi,
 ) : Authenticator {
     private val refreshLock = Any()
 
     override fun authenticate(route: Route?, response: Response): Request? {
+        val failedToken = response.request.bearerToken()
         if (responseCount(response) >= 2) {
-            invalidateSession()
+            failedToken?.let { clearMatchingSession(accessToken = it) }
             return null
         }
-        val failedToken = response.request.header("Authorization")
-            ?.removePrefix("Bearer ")
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
-        if (failedToken == null) {
-            invalidateSession()
-            return null
-        }
+        if (failedToken == null) return null
 
         return synchronized(refreshLock) {
-            val current = tokenStore.snapshot
+            val current = tokenStore.sessionTokens
             val latestAccess = current.accessToken
             // 其他请求已完成刷新：直接用新 access token 重试
             if (!latestAccess.isNullOrBlank() && latestAccess != failedToken) {
@@ -41,37 +37,60 @@ class TokenAuthenticator @Inject constructor(
 
             val refreshToken = current.refreshToken
             if (refreshToken.isNullOrBlank()) {
-                invalidateSession()
+                clearMatchingSession(accessToken = failedToken)
                 return@synchronized null
             }
 
             runBlocking {
-                val refreshed = runCatching {
+                try {
                     refreshApi.refresh(RefreshRequest(refreshToken))
-                }.getOrNull()
-
-                if (refreshed != null) {
-                    tokenStore.saveTokens(refreshed.accessToken, refreshed.refreshToken)
-                    retry(response.request, refreshed.accessToken)
-                } else {
-                    // 刷新失败：清空会话，UI 统一回登录页
-                    if (tokenStore.snapshot.refreshToken == refreshToken ||
-                        tokenStore.snapshot.accessToken == failedToken
-                    ) {
-                        tokenStore.clearSession()
+                        .let { refreshed ->
+                            val rotated = tokenStore.rotateTokens(
+                                expectedRefreshToken = refreshToken,
+                                accessToken = refreshed.accessToken,
+                                refreshToken = refreshed.refreshToken,
+                            )
+                            if (rotated) {
+                                retry(response.request, refreshed.accessToken)
+                            } else {
+                                // 登出或另一轮刷新已先完成，绝不把迟到结果写回。
+                                tokenStore.sessionTokens.accessToken
+                                    ?.takeIf { it != failedToken }
+                                    ?.let { retry(response.request, it) }
+                            }
+                        }
+                } catch (error: Throwable) {
+                    if (error.isPermanentRefreshFailure()) {
+                        tokenStore.clearSessionIfMatches(
+                            accessToken = failedToken,
+                            refreshToken = refreshToken,
+                        )
+                        null
+                    } else {
+                        // 暂时性刷新故障必须保留本地会话，并以网络错误结束原请求；
+                        // 否则原始 401 会被上层误判为会话永久失效。
+                        throw IOException("暂时无法刷新会话", error)
                     }
-                    null
                 }
             }
         }
     }
 
-    private fun invalidateSession() {
-        runBlocking { tokenStore.clearSession() }
+    private fun clearMatchingSession(accessToken: String) {
+        runBlocking { tokenStore.clearSessionIfMatches(accessToken = accessToken) }
     }
 
     private fun retry(request: Request, token: String): Request =
         request.newBuilder().header("Authorization", "Bearer $token").build()
+
+    private fun Request.bearerToken(): String? =
+        header("Authorization")
+            ?.removePrefix("Bearer ")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+
+    private fun Throwable.isPermanentRefreshFailure(): Boolean =
+        this is HttpException && code() in setOf(400, 401, 403, 422)
 
     private fun responseCount(response: Response): Int {
         var count = 1
