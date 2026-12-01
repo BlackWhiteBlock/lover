@@ -34,6 +34,7 @@ export class AppRepository {
   private tokenStore: TokenStore
   private mediaCursor: string | null = null
   private mediaYearFilter: number | null = null
+  private letterHistoryFilter: string = 'all'
   private loadingMore: boolean = false
   mediaHasMore: boolean = false
   mediaYears: number[] = []
@@ -83,6 +84,7 @@ export class AppRepository {
   }
 
   private async applyAuthSession(auth: AuthResponse): Promise<void> {
+    this.letterHistoryFilter = 'all'
     await this.tokenStore.saveTokens(auth.accessToken, auth.refreshToken)
     try {
       const me = await this.call(() => this.api.me())
@@ -656,7 +658,7 @@ export class AppRepository {
   private async refreshAnniversariesAndLetters(): Promise<void> {
     const results = await Promise.allSettled([
       this.api.anniversaries(),
-      this.api.letters(),
+      this.api.letters(this.letterHistoryFilter),
     ])
     let anniversariesList: Anniversary[] = this.tokenStore.snapshot.anniversaries
     let lettersList: Letter[] = this.tokenStore.snapshot.letters
@@ -1164,6 +1166,16 @@ export class AppRepository {
 
   // ─── Letters ────────────────────────────────────────
 
+  async refreshLetters(filter: string): Promise<void> {
+    const page = await this.call(() => this.api.letters(filter))
+    const letters = page.items.map((item) => Letter.fromJson(item as JsonMap))
+    this.letterHistoryFilter = filter
+    this.tokenStore.update((state) => {
+      state.letters = letters
+      return state
+    })
+  }
+
   async addLetter(
     title: string, content: string, type: LetterType,
     unlockDate: string | null, unlockOnPartnerBind: boolean = false,
@@ -1207,6 +1219,7 @@ export class AppRepository {
     this.mediaCursor = null
     this.mediaYearFilter = null
     this.mediaHasMore = false
+    this.letterHistoryFilter = 'all'
     this.mediaYears = []
     this.mediaUnreadCount = 0
     this.letterUnreadCount = 0

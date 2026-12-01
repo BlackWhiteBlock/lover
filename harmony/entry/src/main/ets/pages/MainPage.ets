@@ -38,26 +38,26 @@ enum LetterHistoryFilter {
   ALL = 0,
   RECEIVED = 1,
   SENT = 2,
-  INSTANT = 3,
-  CAPSULE = 4,
+  CAPSULE = 3,
 }
 
 class LetterHistoryFilterOption {
   value: LetterHistoryFilter = LetterHistoryFilter.ALL
   label: string = ''
+  apiValue: string = 'all'
 
-  constructor(value: LetterHistoryFilter, label: string) {
+  constructor(value: LetterHistoryFilter, label: string, apiValue: string) {
     this.value = value
     this.label = label
+    this.apiValue = apiValue
   }
 }
 
 const LETTER_HISTORY_FILTERS: LetterHistoryFilterOption[] = [
-  new LetterHistoryFilterOption(LetterHistoryFilter.ALL, '全部'),
-  new LetterHistoryFilterOption(LetterHistoryFilter.RECEIVED, '收到'),
-  new LetterHistoryFilterOption(LetterHistoryFilter.SENT, '寄出'),
-  new LetterHistoryFilterOption(LetterHistoryFilter.INSTANT, '即时信'),
-  new LetterHistoryFilterOption(LetterHistoryFilter.CAPSULE, '时间胶囊'),
+  new LetterHistoryFilterOption(LetterHistoryFilter.ALL, '全部', 'all'),
+  new LetterHistoryFilterOption(LetterHistoryFilter.RECEIVED, '收到', 'received'),
+  new LetterHistoryFilterOption(LetterHistoryFilter.SENT, '寄出', 'sent'),
+  new LetterHistoryFilterOption(LetterHistoryFilter.CAPSULE, '时间胶囊', 'capsule'),
 ]
 
 @Entry
@@ -1253,7 +1253,6 @@ struct LettersTabContent {
   @Prop mood: MoodPalette
   @Prop @Watch('onEpoch') uiEpoch: number
   @State letters: Letter[] = []
-  @State historyFilter: LetterHistoryFilter = LetterHistoryFilter.ALL
   private vm: AppViewModel = AppViewModel.getInstance()
 
   aboutToAppear(): void { this.reload() }
@@ -1264,23 +1263,13 @@ struct LettersTabContent {
     return this.vm.data.user?.id ?? null
   }
 
-  private filteredLetters(): Letter[] {
-    const viewerId = this.viewerId()
-    return this.letters.filter((item: Letter) => {
-      if (this.historyFilter === LetterHistoryFilter.RECEIVED) {
-        return viewerId !== null && item.senderId !== viewerId
-      }
-      if (this.historyFilter === LetterHistoryFilter.SENT) {
-        return viewerId !== null && item.senderId === viewerId
-      }
-      if (this.historyFilter === LetterHistoryFilter.INSTANT) {
-        return item.type === LetterType.INSTANT
-      }
-      if (this.historyFilter === LetterHistoryFilter.CAPSULE) {
-        return item.type === LetterType.CAPSULE
-      }
-      return true
-    })
+  private async selectHistoryFilter(option: LetterHistoryFilterOption): Promise<void> {
+    if (this.vm.letterHistoryFilter === option.apiValue) {
+      return
+    }
+    if (await this.vm.setLetterHistoryFilter(option.apiValue)) {
+      this.reload()
+    }
   }
 
   private async onLetterClick(item: Letter): Promise<void> {
@@ -1330,14 +1319,14 @@ struct LettersTabContent {
               .fontFamily(Fonts.LATO)
               .padding({ left: 14, right: 14, top: 8, bottom: 8 })
               .borderRadius(16)
-              .backgroundColor(this.historyFilter === option.value ? this.mood.blush : this.mood.softSurface)
-              .fontColor(this.historyFilter === option.value ? this.mood.accent : this.mood.stone)
+              .backgroundColor(this.vm.letterHistoryFilter === option.apiValue ? this.mood.blush : this.mood.softSurface)
+              .fontColor(this.vm.letterHistoryFilter === option.apiValue ? this.mood.accent : this.mood.stone)
               .border({
                 width: 1,
-                color: this.historyFilter === option.value ? this.mood.soft : this.mood.softOutline,
+                color: this.vm.letterHistoryFilter === option.apiValue ? this.mood.soft : this.mood.softOutline,
               })
               .onClick(() => {
-                this.historyFilter = option.value
+                void this.selectHistoryFilter(option)
               })
           }, (option: LetterHistoryFilterOption) => `letter_filter_${option.value}`)
         }
@@ -1348,16 +1337,8 @@ struct LettersTabContent {
       .edgeEffect(EdgeEffect.Spring)
       .width('100%')
       if (this.letters.length === 0) {
-        Text('给 TA 写第一封信吧')
-          .fontSize(FontSizes.bodyLarge)
-          .fontFamily(Fonts.LATO)
-          .fontColor(this.mood.stone)
-          .width('100%')
-          .textAlign(TextAlign.Center)
-          .layoutWeight(1)
-          .margin({ top: 48 })
-      } else if (this.filteredLetters().length === 0) {
-        Text('这里还没有符合条件的信件')
+        Text(this.vm.letterHistoryFilter === 'all' ?
+          '给 TA 写第一封信吧' : '这里还没有符合条件的信件')
           .fontSize(FontSizes.bodyLarge)
           .fontFamily(Fonts.LATO)
           .fontColor(this.mood.stone)
@@ -1367,7 +1348,7 @@ struct LettersTabContent {
           .margin({ top: 48 })
       } else {
         List({ space: 14 }) {
-          ForEach(this.filteredLetters(), (item: Letter) => {
+          ForEach(this.letters, (item: Letter) => {
             ListItem() {
               Stack({ alignContent: Alignment.TopEnd }) {
                 Column({ space: 6 }) {

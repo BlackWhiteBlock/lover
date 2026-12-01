@@ -90,22 +90,6 @@ internal const val MaxMediaPick = 20
 
 enum class Editor { MEDIA, ANNIVERSARY, LETTER }
 
-private enum class LetterHistoryFilter(val label: String) {
-    ALL("全部"),
-    RECEIVED("收到"),
-    SENT("寄出"),
-    INSTANT("即时信"),
-    CAPSULE("时间胶囊"),
-}
-
-private fun LetterHistoryFilter.matches(letter: Letter, currentUserId: String?): Boolean = when (this) {
-    LetterHistoryFilter.ALL -> true
-    LetterHistoryFilter.RECEIVED -> currentUserId != null && letter.senderId != currentUserId
-    LetterHistoryFilter.SENT -> currentUserId != null && letter.senderId == currentUserId
-    LetterHistoryFilter.INSTANT -> letter.type == LetterType.INSTANT
-    LetterHistoryFilter.CAPSULE -> letter.type == LetterType.CAPSULE
-}
-
 /** Inclusive calendar days since registration (registration day = 1). */
 internal fun waitingDaysSinceRegistration(createdAt: String?): Int {
     val raw = createdAt?.trim().orEmpty()
@@ -168,6 +152,7 @@ fun MainScreen(
     val mediaHasMore by viewModel.mediaHasMore.collectAsState()
     val mediaYears by viewModel.mediaYears.collectAsState()
     val mediaYearFilter by viewModel.mediaYearFilter.collectAsState()
+    val letterHistoryFilter by viewModel.letterHistoryFilter.collectAsState()
     val scope = rememberCoroutineScope()
     var editor by remember { mutableStateOf<Editor?>(null) }
     var mediaDetail by remember { mutableStateOf<MediaItem?>(null) }
@@ -295,6 +280,8 @@ fun MainScreen(
                         MainTab.LETTERS -> LettersPage(
                             letters = state.letters,
                             currentUserId = state.user?.id,
+                            selectedFilter = letterHistoryFilter,
+                            onFilterSelected = viewModel::setLetterHistoryFilter,
                             onLetter = { letter ->
                                 val sealed = letter.isSealedFor(state.user?.id)
                                 if (sealed) {
@@ -1575,15 +1562,13 @@ private fun AnniversaryPage(
 private fun LettersPage(
     letters: List<Letter>,
     currentUserId: String?,
+    selectedFilter: LetterHistoryFilter,
+    onFilterSelected: (LetterHistoryFilter) -> Unit,
     onLetter: (Letter) -> Unit,
     onAdd: () -> Unit,
 ) {
     val mood = LocalMood.current
     val dashPath = remember { PathEffect.dashPathEffect(floatArrayOf(6f, 4f), 0f) }
-    var filter by rememberSaveable { mutableStateOf(LetterHistoryFilter.ALL) }
-    val filteredLetters = remember(letters, currentUserId, filter) {
-        letters.filter { filter.matches(it, currentUserId) }
-    }
     Column {
         PageHeader(
             if (mood.solo) "为爱信封" else "爱的信封",
@@ -1598,8 +1583,8 @@ private fun LettersPage(
         ) {
             LetterHistoryFilter.entries.forEach { option ->
                 FilterChip(
-                    selected = filter == option,
-                    onClick = { filter = option },
+                    selected = selectedFilter == option,
+                    onClick = { onFilterSelected(option) },
                     label = { Text(option.label) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = mood.blush,
@@ -1607,7 +1592,7 @@ private fun LettersPage(
                     ),
                     border = FilterChipDefaults.filterChipBorder(
                         enabled = true,
-                        selected = filter == option,
+                        selected = selectedFilter == option,
                         borderColor = mood.softOutline,
                         selectedBorderColor = mood.soft,
                     ),
@@ -1618,9 +1603,15 @@ private fun LettersPage(
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            if (letters.isEmpty()) item { EmptyHint("给 TA 写第一封信吧", Icons.Rounded.MarkEmailUnread) }
-            else if (filteredLetters.isEmpty()) item { EmptyHint("这里还没有符合条件的信件", Icons.Rounded.FilterAltOff) }
-            items(filteredLetters, key = { it.id }) { letter ->
+            if (letters.isEmpty()) {
+                item {
+                    EmptyHint(
+                        if (selectedFilter == LetterHistoryFilter.ALL) "给 TA 写第一封信吧" else "这里还没有符合条件的信件",
+                        if (selectedFilter == LetterHistoryFilter.ALL) Icons.Rounded.MarkEmailUnread else Icons.Rounded.FilterAltOff,
+                    )
+                }
+            }
+            items(letters, key = { it.id }) { letter ->
                 val unlocked = letter.isUnlocked
                 val sealed = letter.isSealedFor(currentUserId)
                 val isMine = currentUserId != null && letter.senderId == currentUserId

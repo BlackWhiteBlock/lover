@@ -229,8 +229,10 @@ export class ApiService {
     return this.http.post<Letter>('api/letters', request as Object)
   }
 
-  async letters(): Promise<ItemPage<Letter>> {
-    return this.http.get<ItemPage<Letter>>('api/letters')
+  async letters(filter: string = 'all'): Promise<ItemPage<Letter>> {
+    const query = new Map<string, string>()
+    query.set('filter', filter)
+    return this.http.get<ItemPage<Letter>>('api/letters', query)
   }
 
   async letterUnreadSummary(): Promise<MediaUnreadSummary> {

@@ -593,8 +593,18 @@ export const openApiDocument = {
     },
     '/api/letters': {
       get: {
-        tags: ['Letters'], summary: '信件列表',
+        tags: ['Letters'], summary: '信件列表（支持历史筛选）',
         security: bearer,
+        parameters: [{
+          name: 'filter',
+          in: 'query',
+          schema: {
+            type: 'string',
+            enum: ['all', 'received', 'sent', 'capsule'],
+            default: 'all',
+          },
+          description: '全部 / 收到 / 寄出 / 时间胶囊',
+        }],
         responses: { '200': ok, '401': notAuth },
       },
       post: {

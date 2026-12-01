@@ -145,7 +145,7 @@ interface ApiService {
     suspend fun createLetter(@Body request: CreateLetterRequest): Letter
 
     @GET("api/letters")
-    suspend fun letters(): ItemPage<Letter>
+    suspend fun letters(@Query("filter") filter: String = "all"): ItemPage<Letter>
 
     @GET("api/letters/unread-summary")
     suspend fun letterUnreadSummary(): LetterUnreadSummary

@@ -295,34 +295,41 @@ private enum LetterHistoryFilter: String, CaseIterable {
     case all = "全部"
     case received = "收到"
     case sent = "寄出"
-    case instant = "即时信"
     case capsule = "时间胶囊"
+
+    var apiValue: String {
+        switch self {
+        case .all: return "all"
+        case .received: return "received"
+        case .sent: return "sent"
+        case .capsule: return "capsule"
+        }
+    }
 }
 
 struct LettersPage: View {
     @Environment(\.mood) private var mood
     @Environment(AppRepository.self) private var repository
+    @Environment(NoticeCenter.self) private var notices
     var onLetter: (Letter) -> Void
-    @State private var historyFilter: LetterHistoryFilter = .all
 
     var body: some View {
         let solo = !repository.session.linked
-        let letters = filteredLetters
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 PageHeader(title: solo ? "为爱信封" : "爱的信封", subtitle: solo ? "Letters to Love" : "Secret Letters")
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(LetterHistoryFilter.allCases, id: \.self) { option in
-                            Button(option.rawValue) { historyFilter = option }
-                                .font(.system(size: 12, weight: historyFilter == option ? .semibold : .regular))
-                                .foregroundStyle(historyFilter == option ? mood.accent : mood.stone)
+                            Button(option.rawValue) { Task { await selectFilter(option) } }
+                                .font(.system(size: 12, weight: selectedFilter == option ? .semibold : .regular))
+                                .foregroundStyle(selectedFilter == option ? mood.accent : mood.stone)
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 8)
-                                .background(historyFilter == option ? mood.blush : mood.softSurface, in: Capsule())
+                                .background(selectedFilter == option ? mood.blush : mood.softSurface, in: Capsule())
                                 .overlay {
                                     Capsule().stroke(
-                                        historyFilter == option ? mood.soft : mood.soft.opacity(0.25),
+                                        selectedFilter == option ? mood.soft : mood.soft.opacity(0.25),
                                         lineWidth: 1
                                     )
                                 }
@@ -331,11 +338,12 @@ struct LettersPage: View {
                     .padding(.horizontal, 18)
                 }
                 if repository.session.letters.isEmpty {
-                    Text("给 TA 写第一封信吧").foregroundStyle(mood.stone).frame(maxWidth: .infinity).padding(.top, 20)
-                } else if letters.isEmpty {
-                    Text("这里还没有符合条件的信件").foregroundStyle(mood.stone).frame(maxWidth: .infinity).padding(.top, 20)
+                    Text(selectedFilter == .all ? "给 TA 写第一封信吧" : "这里还没有符合条件的信件")
+                        .foregroundStyle(mood.stone)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 20)
                 }
-                ForEach(letters) { letter in
+                ForEach(repository.session.letters) { letter in
                     Button { onLetter(letter) } label: {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(letter.title).font(.system(size: 18, weight: .semibold, design: .serif))
@@ -360,21 +368,16 @@ struct LettersPage: View {
         }
     }
 
-    private var filteredLetters: [Letter] {
-        let viewerId = repository.session.user?.id
-        return repository.session.letters.filter { letter in
-            switch historyFilter {
-            case .all:
-                return true
-            case .received:
-                return viewerId != nil && letter.senderId != viewerId
-            case .sent:
-                return viewerId != nil && letter.senderId == viewerId
-            case .instant:
-                return letter.type == "instant"
-            case .capsule:
-                return letter.type == "capsule"
-            }
+    private var selectedFilter: LetterHistoryFilter {
+        LetterHistoryFilter.allCases.first { $0.apiValue == repository.letterHistoryFilter } ?? .all
+    }
+
+    private func selectFilter(_ filter: LetterHistoryFilter) async {
+        guard selectedFilter != filter else { return }
+        do {
+            try await repository.refreshLetters(filter: filter.apiValue)
+        } catch {
+            notices.error((error as? BackendError)?.message ?? "筛选失败")
         }
     }
 }

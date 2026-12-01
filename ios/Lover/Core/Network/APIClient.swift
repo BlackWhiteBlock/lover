@@ -206,8 +206,8 @@ final class APIClient {
         _ = try await sendJSON(DiscardBody.self, method: "DELETE", path: "api/anniversaries/\(id)", body: Optional<String>.none)
     }
 
-    func letters() async throws -> ItemPage<Letter> {
-        try await send(ItemPage<Letter>.self, method: "GET", path: "api/letters")
+    func letters(filter: String = "all") async throws -> ItemPage<Letter> {
+        try await send(ItemPage<Letter>.self, method: "GET", path: "api/letters?filter=\(filter)")
     }
 
     func letterUnreadSummary() async throws -> UnreadSummary {

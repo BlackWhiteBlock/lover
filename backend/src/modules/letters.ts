@@ -34,6 +34,24 @@ const letterInput = z.discriminatedUnion('type', [
   }),
 ]);
 const idSchema = z.object({ id: z.string().uuid() }).strict();
+const letterListQuery = z.object({
+  filter: z.enum(['all', 'received', 'sent', 'capsule']).optional().default('all'),
+}).strict();
+
+export type LetterHistoryFilter = z.infer<typeof letterListQuery>['filter'];
+
+export function letterHistoryFilterClause(filter: LetterHistoryFilter) {
+  switch (filter) {
+    case 'received':
+      return 'and l.sender_id <> $1';
+    case 'sent':
+      return 'and l.sender_id = $1';
+    case 'capsule':
+      return `and l.type = 'capsule'`;
+    default:
+      return '';
+  }
+}
 
 interface LetterRow {
   id: string;
@@ -88,9 +106,12 @@ export function registerLetters(app: FastifyInstance, context: AppContext, auth:
 
   app.get('/api/letters', { preHandler: auth }, async (request) => {
     const spaceIds = await readableSpaceIds(context, request.user.id);
+    const query = letterListQuery.parse(request.query ?? {});
+    const filterClause = letterHistoryFilterClause(query.filter);
     const result = await db.query<LetterRow>(
       `${selectLetters()}
        where l.space_id = any($2::uuid[])
+       ${filterClause}
        order by l.created_at desc`,
       [request.user.id, spaceIds],
     );
