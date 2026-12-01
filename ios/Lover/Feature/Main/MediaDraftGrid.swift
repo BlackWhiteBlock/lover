@@ -25,6 +25,7 @@ enum MediaDraftCell: Identifiable {
 /// 对齐 `ReorderableMediaDraftGrid`：长按拖动换顺序，最多 20 项。
 struct MediaDraftGrid: View {
     @Binding var cells: [MediaDraftCell]
+    var canEdit = true
     @State private var pickerItems: [PhotosPickerItem] = []
 
     private let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
@@ -36,15 +37,19 @@ struct MediaDraftGrid: View {
                 .foregroundStyle(Color(hex: 0x8A817C))
             LazyVGrid(columns: columns, spacing: 8) {
                 ForEach(cells) { cell in
-                    tile(cell)
-                        .draggable(cell.id) {
-                            tile(cell).frame(width: 88, height: 88)
-                        }
-                        .dropDestination(for: String.self) { dropped, _ in
-                            move(dropped.first, before: cell.id)
-                        }
+                    if canEdit {
+                        tile(cell)
+                            .draggable(cell.id) {
+                                tile(cell).frame(width: 88, height: 88)
+                            }
+                            .dropDestination(for: String.self) { dropped, _ in
+                                move(dropped.first, before: cell.id)
+                            }
+                    } else {
+                        tile(cell)
+                    }
                 }
-                if cells.count < 20 {
+                if canEdit && cells.count < 20 {
                     PhotosPicker(selection: $pickerItems, maxSelectionCount: 20 - cells.count, matching: .any(of: [.images, .videos])) {
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
                             .stroke(Color(hex: 0xE7E5E4), lineWidth: 1)
@@ -54,8 +59,10 @@ struct MediaDraftGrid: View {
                     }
                 }
             }
-            Text("长按拖动可调整顺序").font(.system(size: 12)).foregroundStyle(Color(hex: 0x8A817C))
-            Text("最多 20 项，支持混选").font(.system(size: 12)).foregroundStyle(Color(hex: 0x8A817C))
+            if canEdit {
+                Text("长按拖动可调整顺序").font(.system(size: 12)).foregroundStyle(Color(hex: 0x8A817C))
+                Text("最多 20 项，支持混选").font(.system(size: 12)).foregroundStyle(Color(hex: 0x8A817C))
+            }
         }
         .onChange(of: pickerItems) { _, items in
             guard !items.isEmpty else { return }
@@ -81,13 +88,20 @@ struct MediaDraftGrid: View {
                     .padding(6)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             }
-            Button {
-                cells.removeAll { $0.id == cell.id }
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .foregroundStyle(.white, .black.opacity(0.45))
+            if canEdit {
+                Button {
+                    if cells.count > 1 || {
+                        if case .local = cell { return true }
+                        return false
+                    }() {
+                        cells.removeAll { $0.id == cell.id }
+                    }
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.white, .black.opacity(0.45))
+                }
+                .padding(4)
             }
-            .padding(4)
         }
     }
 

@@ -19,15 +19,35 @@ extension AppRepository {
 
     func refreshMedia(year: Int? = nil) async {
         mediaYear = year
-        guard let page = try? await api.media(cursor: nil, year: year) else { return }
-        mediaCursor = page.nextCursor
-        mediaHasMore = page.nextCursor != nil
-        let signed = await signCovers(page.items)
-        session.media = signed.sorted { lhs, rhs in
-            if lhs.mediaDate != rhs.mediaDate { return lhs.mediaDate > rhs.mediaDate }
-            return lhs.createdAt > rhs.createdAt
+        mediaRequestEpoch += 1
+        let requestEpoch = mediaRequestEpoch
+        let requestUserId = session.user?.id
+        mediaLoading = true
+        mediaLoadError = nil
+        defer {
+            if mediaRequestEpoch == requestEpoch {
+                mediaLoading = false
+            }
         }
-        if session.linked { await refreshOutingState() }
+        do {
+            let page = try await api.media(cursor: nil, year: year)
+            guard mediaRequestEpoch == requestEpoch, mediaYear == year,
+                  session.accessToken != nil, session.user?.id == requestUserId else { return }
+            mediaCursor = page.nextCursor
+            mediaHasMore = page.nextCursor != nil
+            let signed = await signCovers(page.items)
+            guard mediaRequestEpoch == requestEpoch, mediaYear == year,
+                  session.accessToken != nil, session.user?.id == requestUserId else { return }
+            session.media = signed.sorted { lhs, rhs in
+                if lhs.mediaDate != rhs.mediaDate { return lhs.mediaDate > rhs.mediaDate }
+                return lhs.createdAt > rhs.createdAt
+            }
+            if session.linked { await refreshOutingState() }
+        } catch {
+            if mediaRequestEpoch == requestEpoch {
+                mediaLoadError = (error as? BackendError)?.message ?? "时光加载失败，请稍后重试"
+            }
+        }
     }
 
     func loadMoreMedia() async {
@@ -36,15 +56,32 @@ extension AppRepository {
             return
         }
         loadingMore = true
-        defer { loadingMore = false }
-        guard let page = try? await api.media(cursor: cursor, year: mediaYear) else { return }
-        mediaCursor = page.nextCursor
-        mediaHasMore = page.nextCursor != nil && !page.items.isEmpty
-        let signed = await signCovers(page.items)
-        let merged = session.media + signed
-        session.media = merged.sorted { lhs, rhs in
-            if lhs.mediaDate != rhs.mediaDate { return lhs.mediaDate > rhs.mediaDate }
-            return lhs.createdAt > rhs.createdAt
+        let requestEpoch = mediaRequestEpoch
+        let requestYear = mediaYear
+        let requestUserId = session.user?.id
+        defer {
+            if mediaRequestEpoch == requestEpoch, session.user?.id == requestUserId {
+                loadingMore = false
+            }
+        }
+        do {
+            let page = try await api.media(cursor: cursor, year: requestYear)
+            guard mediaRequestEpoch == requestEpoch, mediaYear == requestYear,
+                  session.accessToken != nil, session.user?.id == requestUserId else { return }
+            mediaCursor = page.nextCursor
+            mediaHasMore = page.nextCursor != nil && !page.items.isEmpty
+            let signed = await signCovers(page.items)
+            guard mediaRequestEpoch == requestEpoch, mediaYear == requestYear,
+                  session.accessToken != nil, session.user?.id == requestUserId else { return }
+            let merged = session.media + signed
+            session.media = merged.sorted { lhs, rhs in
+                if lhs.mediaDate != rhs.mediaDate { return lhs.mediaDate > rhs.mediaDate }
+                return lhs.createdAt > rhs.createdAt
+            }
+        } catch {
+            if mediaRequestEpoch == requestEpoch, session.user?.id == requestUserId {
+                notices.error((error as? BackendError)?.message ?? "加载更多失败")
+            }
         }
     }
 
@@ -89,10 +126,19 @@ extension AppRepository {
     func ensureOriginals(_ item: MediaItem) async -> MediaItem {
         var copy = item
         for index in copy.assets.indices {
-            if !copy.assets[index].url.isEmpty { continue }
-            let assetId = copy.assets[index].assetId
-            if let url = try? await api.signAsset(id: assetId, variant: "original").url {
-                copy.assets[index].url = url
+            let part = copy.assets[index]
+            if part.type == "video",
+               (part.thumbnailUrl?.isEmpty ?? true),
+               let thumbnailId = part.thumbnailAssetId,
+               !thumbnailId.isEmpty,
+               let thumbnail = try? await api.signAsset(id: thumbnailId, variant: "original").url {
+                copy.assets[index].thumbnailUrl = thumbnail
+            }
+            if copy.assets[index].url.isEmpty {
+                let assetId = copy.assets[index].assetId
+                if let url = try? await api.signAsset(id: assetId, variant: "original").url {
+                    copy.assets[index].url = url
+                }
             }
         }
         return copy
@@ -108,7 +154,13 @@ extension AppRepository {
         await refreshMedia(year: mediaYear)
     }
 
-    func saveMedia(id: String?, caption: String, date: String, cells: [MediaDraftCell]) async throws {
+    func saveMedia(
+        id: String?,
+        caption: String,
+        date: String,
+        cells: [MediaDraftCell],
+        canEditAssets: Bool = true
+    ) async throws {
         if id == nil {
             let picks = cells.compactMap { cell -> PickedMedia? in
                 if case .local(let pick) = cell { return pick }
@@ -120,28 +172,35 @@ extension AppRepository {
         if cells.isEmpty {
             throw BackendError(code: "EMPTY", message: "请至少保留一项照片或视频")
         }
-        var order: [AssetOrderBody] = []
-        for cell in cells {
-            switch cell {
-            case .remote(let part):
-                guard !part.id.isEmpty else { continue }
-                order.append(AssetOrderBody(partId: part.id, type: nil, assetId: nil, thumbnailAssetId: nil))
-            case .local(let pick):
-                let uploaded = try await uploadPart(pick)
-                order.append(AssetOrderBody(partId: nil, type: uploaded.type, assetId: uploaded.assetId, thumbnailAssetId: uploaded.thumbnailAssetId))
+        var order: [AssetOrderBody]? = nil
+        if canEditAssets {
+            order = []
+            for cell in cells {
+                switch cell {
+                case .remote(let part):
+                    guard !part.id.isEmpty else { continue }
+                    order?.append(AssetOrderBody(partId: part.id, type: nil, assetId: nil, thumbnailAssetId: nil))
+                case .local(let pick):
+                    let uploaded = try await uploadPart(pick)
+                    order?.append(AssetOrderBody(partId: nil, type: uploaded.type, assetId: uploaded.assetId, thumbnailAssetId: uploaded.thumbnailAssetId))
+                }
+            }
+            if order?.isEmpty == true {
+                throw BackendError(code: "EMPTY", message: "请至少保留一项照片或视频")
             }
         }
-        if order.isEmpty {
-            throw BackendError(code: "EMPTY", message: "请至少保留一项照片或视频")
-        }
-        _ = try await api.updateMedia(
+        let updated = try await api.updateMedia(
             id: id ?? "",
             body: UpdateMediaBody(
                 caption: caption.trimmingCharacters(in: .whitespacesAndNewlines),
-                mediaDate: date,
+                mediaDate: canEditAssets ? date : nil,
                 assetOrder: order
             )
         )
+        let signed = await signCovers([updated]).first ?? updated
+        if let index = session.media.firstIndex(where: { $0.id == signed.id }) {
+            session.media[index] = signed
+        }
         await refreshMedia(year: mediaYear)
     }
 
@@ -163,6 +222,7 @@ extension AppRepository {
 
     func deleteMedia(id: String) async throws {
         try await api.deleteMedia(id: id)
+        session.media.removeAll { $0.id == id }
         await refreshMedia(year: mediaYear)
     }
 
@@ -210,6 +270,9 @@ extension AppRepository {
     }
 
     func logout() async {
+        mediaRequestEpoch += 1
+        mediaLoading = false
+        loadingMore = false
         _ = try? await api.logout()
         mediaCursor = nil
         mediaHasMore = false
@@ -315,13 +378,25 @@ extension AppRepository {
     private func signCovers(_ items: [MediaItem]) async -> [MediaItem] {
         var copy = items
         for index in copy.indices {
-            guard let cover = copy[index].cover else { continue }
-            let assetId = cover.type == "video" ? (cover.thumbnailAssetId ?? cover.assetId) : cover.assetId
-            let variant = cover.type == "video" ? "original" : "thumb"
-            guard !assetId.isEmpty else { continue }
-            if let url = try? await api.signAsset(id: assetId, variant: variant).url,
-               let partIndex = copy[index].assets.firstIndex(where: { $0.assetId == cover.assetId }) {
-                copy[index].assets[partIndex].thumbnailUrl = url
+            let visible = copy[index].assets
+                .sorted { $0.sortOrder < $1.sortOrder }
+                .prefix(5)
+            for part in visible {
+                let thumbnailId = part.type == "video" ? (part.thumbnailAssetId ?? part.assetId) : part.assetId
+                guard !thumbnailId.isEmpty else { continue }
+                var url = try? await api.signAsset(
+                    id: thumbnailId,
+                    variant: part.type == "video" ? "original" : "thumb"
+                ).url
+                if url == nil, part.type != "video" {
+                    url = try? await api.signAsset(id: part.assetId, variant: "original").url
+                }
+                if let url,
+                   let partIndex = copy[index].assets.firstIndex(where: {
+                       (!$0.id.isEmpty && $0.id == part.id) || $0.assetId == part.assetId
+                   }) {
+                    copy[index].assets[partIndex].thumbnailUrl = url
+                }
             }
         }
         return copy

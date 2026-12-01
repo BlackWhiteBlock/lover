@@ -98,7 +98,7 @@ struct MainShellView: View {
         .onChange(of: repository.session.accessToken) { _, token in
             if token == nil { tab = .home }
         }
-        .sheet(item: $mediaDetail) { item in MediaDetailSheet(item: item) }
+        .fullScreenCover(item: $mediaDetail) { item in MediaDetailSheet(item: item) }
         .fullScreenCover(item: $letterRoute) { route in
             LetterDetailSheet(letter: route.letter, playOpenAnimation: route.animate)
         }

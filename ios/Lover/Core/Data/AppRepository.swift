@@ -45,6 +45,9 @@ final class AppRepository {
     var loadingMore = false
     var mediaYear: Int?
     var mediaHasMore = false
+    var mediaLoading = false
+    var mediaLoadError: String?
+    var mediaRequestEpoch = 0
 
     init() {
         api = APIClient(sessionStore: session)
