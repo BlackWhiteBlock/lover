@@ -453,6 +453,7 @@ struct LettersPage: View {
 
 struct ProfilePage: View {
     @Environment(\.mood) private var mood
+    @Environment(\.openURL) private var openURL
     @Environment(AppRepository.self) private var repository
     @Environment(NoticeCenter.self) private var notices
     @State private var showBind = false
@@ -463,6 +464,7 @@ struct ProfilePage: View {
     @State private var reason = ""
     @State private var avatarItem: PhotosPickerItem?
     @State private var coverItem: PhotosPickerItem?
+    @State private var showVersion = false
 
     var body: some View {
         let session = repository.session
@@ -517,10 +519,19 @@ struct ProfilePage: View {
                 .padding(.horizontal, 22)
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("空间设置").font(.system(size: 22, design: .serif))
-                    Text("空间装扮  暖玫瑰 · 默认主题").foregroundStyle(mood.stone)
-                    Text("隐私控制  仅情侣双方可见").foregroundStyle(mood.stone)
-                    Text("关于 Lover  版本 \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0")").foregroundStyle(mood.stone)
+                    Text("关于 Lover").font(.system(size: 22, design: .serif))
+                    settingRow(systemImage: "doc.text", title: "用户协议", detail: "查看用户协议") {
+                        openExternal(AppConfig.apiBaseURL.appendingPathComponent("legal").appendingPathComponent("terms"))
+                    }
+                    settingRow(systemImage: "shield", title: "隐私政策", detail: "查看隐私政策") {
+                        openExternal(AppConfig.apiBaseURL.appendingPathComponent("legal").appendingPathComponent("privacy"))
+                    }
+                    settingRow(systemImage: "bubble.left", title: "意见反馈", detail: "帮助我们做得更好") {
+                        openExternal(URL(string: "mailto:support@loverlyy.space?subject=Lover%20%E6%84%8F%E8%A7%81%E5%8F%8D%E9%A6%88")!)
+                    }
+                    settingRow(systemImage: "info.circle", title: "版本信息", detail: "版本 \(versionName)") {
+                        showVersion = true
+                    }
                 }
                 .padding(.horizontal, 22)
                 if hasPartner {
@@ -563,6 +574,11 @@ struct ProfilePage: View {
         } message: {
             Text(confirmMessage)
         }
+        .alert("版本信息", isPresented: $showVersion) {
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text("当前版本 \(versionName)")
+        }
         .onChange(of: avatarItem) { _, item in
             guard let item else { return }
             Task {
@@ -581,6 +597,46 @@ struct ProfilePage: View {
                 }
             }
         }
+    }
+
+    private var versionName: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+    }
+
+    private func openExternal(_ url: URL) {
+        if case .discarded = openURL(url) {
+            notices.error("暂时无法打开，请稍后重试")
+        }
+    }
+
+    private func settingRow(
+        systemImage: String,
+        title: String,
+        detail: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: systemImage)
+                    .frame(width: 40, height: 40)
+                    .foregroundStyle(mood.soft)
+                    .background(mood.blush, in: Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).fontWeight(.semibold).foregroundStyle(mood.ink)
+                    Text(detail).font(.footnote).foregroundStyle(mood.stone)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").foregroundStyle(mood.stone.opacity(0.7))
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .background(mood.softSurface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .stroke(mood.softOutline.opacity(0.65), lineWidth: 1)
+            }
+        }
+        .buttonStyle(.plain)
     }
 
     private var confirmTitle: String {

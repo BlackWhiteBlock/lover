@@ -2,6 +2,9 @@
 
 package com.lover.app.feature.main
 
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
@@ -21,7 +24,6 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.activity.compose.rememberLauncherForActivityResult
-import android.net.Uri
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -1804,6 +1806,15 @@ private fun ProfilePage(
     var showBindSheet by rememberSaveable { mutableStateOf(false) }
     var showEditCard by rememberSaveable { mutableStateOf(false) }
     var showAvatarEdit by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
+    val legalBaseUrl = BuildConfig.API_BASE_URL.trimEnd('/')
+    fun openExternal(uri: String) {
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)))
+        }.onFailure {
+            Toast.makeText(context, "暂时无法打开，请稍后重试", Toast.LENGTH_SHORT).show()
+        }
+    }
     val partner = state.couple?.members?.firstOrNull { it.id != state.user?.id }
     val hasPartner = state.linked && partner != null
     val pending = state.couple?.pendingUnbinding
@@ -1870,10 +1881,27 @@ private fun ProfilePage(
                 )
             }
         }
-        item { Spacer(Modifier.height(20.dp)); Text("空间设置", style = MaterialTheme.typography.titleLarge) }
-        item { SettingRow(Icons.Rounded.Palette, "空间装扮", "暖玫瑰 · 默认主题") }
-        item { SettingRow(Icons.Rounded.Lock, "隐私控制", "仅情侣双方可见") }
-        item { SettingRow(Icons.Rounded.Info, "关于 Lover", "版本 ${BuildConfig.VERSION_NAME}") }
+        item { Spacer(Modifier.height(20.dp)); Text("关于 Lover", style = MaterialTheme.typography.titleLarge) }
+        item {
+            SettingRow(Icons.Rounded.Article, "用户协议", "查看用户协议") {
+                openExternal("$legalBaseUrl/legal/terms")
+            }
+        }
+        item {
+            SettingRow(Icons.Rounded.Shield, "隐私政策", "查看隐私政策") {
+                openExternal("$legalBaseUrl/legal/privacy")
+            }
+        }
+        item {
+            SettingRow(Icons.Rounded.Chat, "意见反馈", "帮助我们做得更好") {
+                openExternal("mailto:support@loverlyy.space?subject=Lover%20%E6%84%8F%E8%A7%81%E5%8F%8D%E9%A6%88")
+            }
+        }
+        item {
+            SettingRow(Icons.Rounded.Info, "版本信息", "版本 ${BuildConfig.VERSION_NAME}") {
+                Toast.makeText(context, "当前版本 ${BuildConfig.VERSION_NAME}", Toast.LENGTH_SHORT).show()
+            }
+        }
         item {
             Spacer(Modifier.height(20.dp))
             if (hasPartner) {
@@ -2980,8 +3008,14 @@ private fun PhoneBindSheet(
 }
 
 @Composable
-private fun SettingRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, detail: String) {
+private fun SettingRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    detail: String,
+    onClick: () -> Unit,
+) {
     Surface(
+        onClick = onClick,
         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
         shape = RoundedCornerShape(22.dp),
         color = LocalMood.current.softSurface,
