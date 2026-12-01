@@ -206,7 +206,10 @@ export class HttpClient {
   }
 
   async post<T>(url: string, data?: Object): Promise<T> {
-    const body = data ? JSON.stringify(data) : undefined
+    // Harmony 的请求会带上 Content-Type: application/json。
+    // 没有 body 时 Fastify 抛出 FST_ERR_CTP_EMPTY_JSON_BODY，错误处理会把它变成 500「服务器内部错误」。
+    // 接受/拒绝邀约这类无业务字段的 POST 也要带一个空对象。
+    const body = data ? JSON.stringify(data) : '{}'
     const result = await this.doRequest(url, http.RequestMethod.POST, body)
     return result as T
   }

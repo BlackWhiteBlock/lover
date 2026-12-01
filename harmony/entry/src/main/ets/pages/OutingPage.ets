@@ -271,11 +271,24 @@ struct OutingPage {
 
   private selectCategory(value: string): void {
     this.category = value
+    this.ensureDrawnStillValid()
+  }
+
+  /** 筛选变了以后，抽中的地点如果不在当前池子里，就回到未抽取。 */
+  private ensureDrawnStillValid(): void {
+    if (this.drawnId.length === 0) {
+      return
+    }
+    if (this.drawnPlace() === null) {
+      this.drawnId = ''
+    }
   }
 
   private pickNext(): void {
     const places = this.drawPool()
     if (places.length === 0) {
+      const note = this.filterNote()
+      this.message = note.length > 0 ? note : '地点还没准备好，请稍后再试'
       return
     }
     const fresh: OutingPlace[] = []
@@ -288,6 +301,7 @@ struct OutingPage {
     const source = restart ? places : fresh
     const picked = source[Math.floor(Math.random() * source.length)].id
     this.drawnId = picked
+    this.message = ''
     if (restart) {
       this.seenIds = [picked]
       return
@@ -302,6 +316,7 @@ struct OutingPage {
 
   private async chooseRadius(km: number): Promise<void> {
     this.radiusKm = km
+    this.ensureDrawnStillValid()
     if (km <= 0) {
       return
     }
@@ -320,8 +335,10 @@ struct OutingPage {
       this.hereLat = location.latitude
       this.hereLng = location.longitude
       this.hasHere = true
+      this.ensureDrawnStillValid()
     } catch (_e) {
       this.hasHere = false
+      this.ensureDrawnStillValid()
     }
   }
 
@@ -338,6 +355,57 @@ struct OutingPage {
 
   private radiusLabel(km: number): string {
     return km === 0 ? '不限' : `${km} 公里`
+  }
+
+  private clockText(hour: number, minute: number): string {
+    const hh = hour < 10 ? `0${hour}` : `${hour}`
+    const mm = minute < 10 ? `0${minute}` : `${minute}`
+    return `${hh}:${mm}`
+  }
+
+  /** 卡片文案直接读 drawnId / invite，避免 @Builder 参数传值后不刷新。 */
+  private shownPlace(drawnId: string, hasInvite: boolean): OutingPlace | null {
+    if (hasInvite) {
+      const invite = this.invite
+      return invite !== null ? invite.place : null
+    }
+    if (drawnId.length === 0) {
+      return null
+    }
+    for (const place of this.places) {
+      if (place.id === drawnId) {
+        return place
+      }
+    }
+    return null
+  }
+
+  private shownField(drawnId: string, hasInvite: boolean, field: number): string {
+    const place = this.shownPlace(drawnId, hasInvite)
+    if (place === null) {
+      return ''
+    }
+    if (field === 0) {
+      return place.category
+    }
+    if (field === 1) {
+      return place.name
+    }
+    if (field === 2) {
+      return place.blurb
+    }
+    if (field === 3) {
+      return place.area
+    }
+    if (field === 4) {
+      return place.address
+    }
+    return this.distanceText(place)
+  }
+
+  private shownImage(drawnId: string, hasInvite: boolean): string {
+    const place = this.shownPlace(drawnId, hasInvite)
+    return place !== null ? place.imageUrl : ''
   }
 
   private distanceText(place: OutingPlace | null): string {
@@ -391,45 +459,76 @@ struct OutingPage {
   }
 
   build() {
-    Column() {
-      Row() {
-        Text('返回')
-          .fontSize(FontSizes.bodyMedium)
-          .fontColor(this.mood.accent)
-          .onClick(() => AppNav.back())
-        Column() {
-          Text(this.mode === 'memory' ? '待完成 · 邀约' : '去哪玩')
-            .fontSize(FontSizes.headlineMedium)
-            .fontColor(this.mood.accent)
-          if (this.mode !== 'memory') {
-            Text('WHERE NEXT')
-              .fontSize(FontSizes.labelSmall)
-              .fontColor(this.mood.stone)
+    Stack() {
+      Column() {
+        this.pageHeader()
+        if (this.mode === 'memory') {
+          Scroll() {
+            this.memoryBody()
           }
+          .layoutWeight(1)
+          .align(Alignment.Top)
+          .scrollBar(BarState.Off)
+        } else {
+          this.playBody()
         }
-        .layoutWeight(1)
-        .margin({ left: 12 })
+
+        if (this.message.length > 0) {
+          Text(this.message)
+            .fontSize(FontSizes.bodySmall)
+            .fontColor(this.mood.stone)
+            .margin({ top: 8 })
+        }
       }
       .width('100%')
-      .padding({ top: 16, bottom: 8 })
+      .height('100%')
+      .justifyContent(FlexAlign.Start)
+      .alignItems(HorizontalAlign.Start)
+      .padding({ left: 22, right: 22 })
+      .backgroundColor(this.mood.background)
 
-      if (this.mode === 'memory') {
-        this.memoryBody()
-      } else {
-        this.playBody()
-      }
-
-      if (this.message.length > 0) {
-        Text(this.message)
-          .fontSize(FontSizes.bodySmall)
-          .fontColor(this.mood.stone)
-          .margin({ top: 12 })
+      if (this.categoryOpen || this.distanceOpen || this.dateOpen || this.timeOpen) {
+        this.sheetOverlay()
       }
     }
     .width('100%')
     .height('100%')
-    .padding({ left: 22, right: 22 })
-    .backgroundColor(this.mood.background)
+  }
+
+  @Builder
+  pageHeader() {
+    Row() {
+      Row() {
+        Image($r('app.media.ic_arrow_back'))
+          .width(22)
+          .height(22)
+          .fillColor(this.mood.accent)
+      }
+      .width(40)
+      .height(40)
+      .justifyContent(FlexAlign.Center)
+      .alignItems(VerticalAlign.Center)
+      .onClick(() => AppNav.back())
+      Column() {
+        Text(this.mode === 'memory' ? '待完成 · 邀约' : '去哪玩')
+          .fontSize(FontSizes.headlineMedium)
+          .fontColor(this.mood.accent)
+          .textAlign(TextAlign.Start)
+        if (this.mode !== 'memory') {
+          Text('WHERE NEXT')
+            .fontSize(FontSizes.labelSmall)
+            .fontColor(this.mood.stone)
+            .textAlign(TextAlign.Start)
+        }
+      }
+      .alignItems(HorizontalAlign.Start)
+      .justifyContent(FlexAlign.Center)
+      .margin({ left: 2 })
+    }
+    .width('100%')
+    .padding({ top: 4, bottom: 4 })
+    .alignItems(VerticalAlign.Center)
+    .justifyContent(FlexAlign.Start)
   }
 
   @Builder
@@ -437,31 +536,33 @@ struct OutingPage {
     Scroll() {
       Column({ space: 12 }) {
         Row() {
-          Row() {
-            Text('南京')
-              .fontSize(FontSizes.titleLarge)
-              .fontColor(this.mood.accent)
-            if (this.hereDetail.length > 0) {
-              Text(this.hereDetail)
-                .fontSize(10)
-                .fontColor(this.mood.stone)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.MARQUEE })
-                .margin({ left: 6 })
-                .layoutWeight(1)
+            Row() {
+              Text('南京')
+                .fontSize(FontSizes.titleLarge)
+                .fontColor(this.mood.accent)
+              if (this.hereDetail.length > 0) {
+                Text(this.hereDetail)
+                  .fontSize(10)
+                  .fontColor(this.mood.stone)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.MARQUEE })
+                  .margin({ left: 6 })
+                  .layoutWeight(1)
+              }
             }
+            .layoutWeight(1)
+            .alignItems(VerticalAlign.Bottom)
+            .padding({ left: 12 })
+            Text('使用当前位置')
+              .fontSize(FontSizes.bodyMedium)
+              .fontColor(this.mood.soft)
+              .padding({ left: 10, right: 2, top: 6, bottom: 6 })
+              .onClick(() => { void this.useLocation() })
           }
-          .layoutWeight(1)
+          .width('100%')
+          .justifyContent(FlexAlign.SpaceBetween)
           .alignItems(VerticalAlign.Bottom)
-          Text('使用当前位置')
-            .fontSize(FontSizes.bodyMedium)
-            .fontColor(this.mood.soft)
-            .padding({ left: 10, right: 2, top: 6, bottom: 6 })
-            .onClick(() => { void this.useLocation() })
-        }
-        .width('100%')
-        .justifyContent(FlexAlign.SpaceBetween)
-        .alignItems(VerticalAlign.Bottom)
+          .margin({ top: 4 })
         if (this.invite === null) {
           Row({ space: 10 }) {
             Column() {
@@ -479,15 +580,7 @@ struct OutingPage {
             .backgroundColor(Colors.white)
             .borderRadius(16)
             .border({ width: 1, color: this.mood.softOutline })
-            .onClick(() => { this.categoryOpen = true })
-            .bindSheet($$this.categoryOpen, this.CategorySheet(), {
-              height: SheetSize.MEDIUM,
-              dragBar: true,
-              showClose: false,
-              backgroundColor: this.mood.background,
-              preferType: SheetType.BOTTOM,
-              onDisappear: () => { this.categoryOpen = false },
-            })
+            .onClick(() => { this.openSheet('category') })
             Column() {
               Text('距离')
                 .fontSize(FontSizes.labelMedium)
@@ -503,15 +596,7 @@ struct OutingPage {
             .backgroundColor(Colors.white)
             .borderRadius(16)
             .border({ width: 1, color: this.mood.softOutline })
-            .onClick(() => { this.distanceOpen = true })
-            .bindSheet($$this.distanceOpen, this.DistanceSheet(), {
-              height: SheetSize.FIT_CONTENT,
-              dragBar: true,
-              showClose: false,
-              backgroundColor: this.mood.background,
-              preferType: SheetType.BOTTOM,
-              onDisappear: () => { this.distanceOpen = false },
-            })
+            .onClick(() => { this.openSheet('distance') })
           }
           .width('100%')
           if (this.filterNote().length > 0) {
@@ -520,7 +605,7 @@ struct OutingPage {
               .fontColor(this.mood.stone)
           }
         }
-        this.placeCard(this.cardPlace(), this.cardIdle(), this.distanceText(this.cardPlace()))
+        this.placeCard()
         if (this.currentMeetText().length > 0) {
           Text(this.currentMeetText())
             .fontSize(FontSizes.titleLarge)
@@ -529,7 +614,7 @@ struct OutingPage {
             .textAlign(TextAlign.Center)
         }
         if (this.invite === null) {
-          if (this.drawnPlace() === null) {
+          if (this.drawnId.length === 0) {
             this.roseButton('去哪玩', () => { this.pickNext() })
             this.StrangePlaceCheck()
           } else {
@@ -549,15 +634,7 @@ struct OutingPage {
               .backgroundColor(Colors.white)
               .borderRadius(16)
               .border({ width: 1, color: this.mood.softOutline })
-              .onClick(() => { this.dateOpen = true })
-              .bindSheet($$this.dateOpen, this.MeetDateSheet(), {
-                height: SheetSize.FIT_CONTENT,
-                dragBar: true,
-                showClose: false,
-                backgroundColor: this.mood.background,
-                preferType: SheetType.BOTTOM,
-                onDisappear: () => { this.dateOpen = false },
-              })
+              .onClick(() => { this.openSheet('date') })
               Column() {
                 Text('时间')
                   .fontSize(FontSizes.labelMedium)
@@ -573,15 +650,7 @@ struct OutingPage {
               .backgroundColor(Colors.white)
               .borderRadius(16)
               .border({ width: 1, color: this.mood.softOutline })
-              .onClick(() => { this.timeOpen = true })
-              .bindSheet($$this.timeOpen, this.MeetTimeSheet(), {
-                height: SheetSize.FIT_CONTENT,
-                dragBar: true,
-                showClose: false,
-                backgroundColor: this.mood.background,
-                preferType: SheetType.BOTTOM,
-                onDisappear: () => { this.timeOpen = false },
-              })
+              .onClick(() => { this.openSheet('time') })
             }
             .width('100%')
             Row() {
@@ -645,7 +714,9 @@ struct OutingPage {
       .width('100%')
     }
     .layoutWeight(1)
+    .align(Alignment.Top)
     .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring)
   }
 
   @Builder
@@ -693,10 +764,10 @@ struct OutingPage {
   }
 
   @Builder
-  placeCard(place: OutingPlace | null, idle: string, distance: string) {
+  placeCard() {
     Stack({ alignContent: Alignment.Center }) {
-      if (this.hasRemoteBackdrop(place)) {
-        Image(this.remoteBackdrop(place))
+      if (this.shownImage(this.drawnId, this.invite !== null).length > 0) {
+        Image(this.shownImage(this.drawnId, this.invite !== null))
           .width('100%')
           .height(280)
           .objectFit(ImageFit.Cover)
@@ -714,32 +785,32 @@ struct OutingPage {
           colors: [['#00000000', 0.15], ['#4A2A3278', 1]],
         })
       Column() {
-        if (place === null) {
-          Text(idle)
+        if (this.invite === null && this.drawnId.length === 0) {
+          Text('今天去哪儿')
             .fontSize(FontSizes.headlineMedium)
             .fontColor(Color.White)
         } else {
-          if (place.category.length > 0) {
-            Text(place.category)
+          if (this.shownField(this.drawnId, this.invite !== null, 0).length > 0) {
+            Text(this.shownField(this.drawnId, this.invite !== null, 0))
               .fontSize(FontSizes.labelSmall)
               .fontColor('rgba(255,255,255,0.78)')
               .margin({ bottom: 8 })
           }
-          Text(place.name)
+          Text(this.shownField(this.drawnId, this.invite !== null, 1))
             .fontSize(FontSizes.headlineMedium)
             .fontColor(Color.White)
             .textAlign(TextAlign.Center)
-          Text(place.blurb)
+          Text(this.shownField(this.drawnId, this.invite !== null, 2))
             .fontSize(FontSizes.bodyLarge)
             .fontColor('rgba(255,255,255,0.92)')
             .textAlign(TextAlign.Center)
             .margin({ top: 8 })
-          Text(place.area)
+          Text(this.shownField(this.drawnId, this.invite !== null, 3))
             .fontSize(FontSizes.labelSmall)
             .fontColor('rgba(255,255,255,0.78)')
             .margin({ top: 8 })
-          if (place.address.length > 0) {
-            Text(place.address)
+          if (this.shownField(this.drawnId, this.invite !== null, 4).length > 0) {
+            Text(this.shownField(this.drawnId, this.invite !== null, 4))
               .fontSize(FontSizes.labelSmall)
               .fontColor('rgba(255,255,255,0.72)')
               .textAlign(TextAlign.Center)
@@ -747,8 +818,8 @@ struct OutingPage {
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .margin({ top: 6 })
           }
-          if (distance.length > 0) {
-            Text(distance)
+          if (this.shownField(this.drawnId, this.invite !== null, 5).length > 0) {
+            Text(this.shownField(this.drawnId, this.invite !== null, 5))
               .fontSize(FontSizes.labelSmall)
               .fontColor('rgba(255,255,255,0.86)')
               .margin({ top: 6 })
@@ -767,48 +838,100 @@ struct OutingPage {
   }
 
   @Builder
+  sheetOverlay() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#66000000')
+        .onClick(() => { this.closeSheets() })
+      Column() {
+        Row() {
+          Column()
+            .width(36)
+            .height(4)
+            .borderRadius(2)
+            .backgroundColor(this.mood.softOutline)
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.Center)
+        .padding({ top: 12, bottom: 4 })
+        if (this.categoryOpen) {
+          this.CategorySheet()
+        } else if (this.distanceOpen) {
+          this.DistanceSheet()
+        } else if (this.dateOpen) {
+          this.MeetDateSheet()
+        } else {
+          this.MeetTimeSheet()
+        }
+      }
+      .width('100%')
+      .backgroundColor(this.mood.background)
+      .borderRadius({ topLeft: 28, topRight: 28 })
+      .clip(true)
+      .onClick(() => {})
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  sheetActions(confirm: () => void) {
+    Row({ space: 12 }) {
+      Button('取消')
+        .layoutWeight(1)
+        .height(48)
+        .borderRadius(22)
+        .backgroundColor(this.mood.softSurface)
+        .fontColor(this.mood.stone)
+        .onClick(() => { this.closeSheets() })
+      Button('确定')
+        .layoutWeight(1)
+        .height(48)
+        .borderRadius(22)
+        .backgroundColor(this.mood.soft)
+        .fontColor(Color.White)
+        .onClick(confirm)
+    }
+    .width('100%')
+    .margin({ top: 8 })
+  }
+
+  @Builder
   MeetDateSheet() {
     Column({ space: 8 }) {
       Text('日期')
         .fontSize(FontSizes.titleLarge)
-        .fontColor(this.mood.accent)
-        .width('100%')
-        .textAlign(TextAlign.Center)
-      Text(`${this.pickYear}年${this.pickMonth}月${this.pickDay}日 ${this.weekLabel(this.pickYear, this.pickMonth, this.pickDay)}`)
-        .fontSize(28)
         .fontWeight(FontWeight.Medium)
         .fontColor(this.mood.accent)
         .width('100%')
-        .textAlign(TextAlign.Center)
-        .margin({ top: 4, bottom: 4 })
+      Text(`${this.pickYear}年${this.pickMonth}月${this.pickDay}日 ${this.weekLabel(this.pickYear, this.pickMonth, this.pickDay)}`)
+        .fontSize(FontSizes.titleLarge)
+        .fontColor(this.mood.accent)
+        .width('100%')
       DatePicker({
         start: this.meetRangeStart(),
         end: this.meetRangeEnd(),
         selected: new Date(this.pickYear, this.pickMonth - 1, this.pickDay),
       })
         .lunar(false)
-        .disappearTextStyle({ color: '#857A78', font: { size: 16, weight: FontWeight.Normal } })
-        .textStyle({ color: '#3A2C2A', font: { size: 20, weight: FontWeight.Medium } })
-        .selectedTextStyle({ color: '#B84F66', font: { size: 26, weight: FontWeight.Bold } })
+        .disappearTextStyle({ color: this.mood.stone, font: { size: 16, weight: FontWeight.Normal } })
+        .textStyle({ color: '#3A2C2A', font: { size: 18, weight: FontWeight.Medium } })
+        .selectedTextStyle({ color: this.mood.accent, font: { size: 22, weight: FontWeight.Medium } })
         .onChange((value: MeetDateValue) => {
           this.pickYear = value.year ?? this.pickYear
           this.pickMonth = (value.month ?? 0) + 1
           this.pickDay = value.day ?? this.pickDay
         })
         .width('100%')
-        .height(240)
-      Button('确认')
-        .width('100%')
-        .height(48)
-        .backgroundColor(this.mood.soft)
-        .fontColor(Color.White)
-        .borderRadius(28)
-        .onClick(() => {
-          const month = this.pickMonth < 10 ? `0${this.pickMonth}` : `${this.pickMonth}`
-          const day = this.pickDay < 10 ? `0${this.pickDay}` : `${this.pickDay}`
-          this.meetDate = `${this.pickYear}-${month}-${day}`
-          this.dateOpen = false
-        })
+        .height(200)
+      this.sheetActions(() => {
+        const month = this.pickMonth < 10 ? `0${this.pickMonth}` : `${this.pickMonth}`
+        const day = this.pickDay < 10 ? `0${this.pickDay}` : `${this.pickDay}`
+        this.meetDate = `${this.pickYear}-${month}-${day}`
+        this.closeSheets()
+      })
     }
     .width('100%')
     .padding({ left: 22, right: 22, bottom: 28 })
@@ -816,8 +939,13 @@ struct OutingPage {
 
   @Builder
   MeetTimeSheet() {
-    Column({ space: 12 }) {
+    Column({ space: 8 }) {
       Text('时间')
+        .fontSize(FontSizes.titleLarge)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.mood.accent)
+        .width('100%')
+      Text(this.clockText(this.pickHour, this.pickMinute))
         .fontSize(FontSizes.titleLarge)
         .fontColor(this.mood.accent)
         .width('100%')
@@ -825,26 +953,19 @@ struct OutingPage {
         selected: new Date(this.pickYear, this.pickMonth - 1, this.pickDay, this.pickHour, this.pickMinute),
       })
         .useMilitaryTime(true)
-        .disappearTextStyle({ color: '#857A78', font: { size: 16, weight: FontWeight.Normal } })
-        .textStyle({ color: '#3A2C2A', font: { size: 20, weight: FontWeight.Medium } })
-        .selectedTextStyle({ color: '#B84F66', font: { size: 26, weight: FontWeight.Bold } })
+        .disappearTextStyle({ color: this.mood.stone, font: { size: 16, weight: FontWeight.Normal } })
+        .textStyle({ color: '#3A2C2A', font: { size: 18, weight: FontWeight.Medium } })
+        .selectedTextStyle({ color: this.mood.accent, font: { size: 22, weight: FontWeight.Medium } })
         .onChange((value: MeetTimeValue) => {
           this.pickHour = value.hour
           this.pickMinute = value.minute
         })
         .width('100%')
-      Button('确认')
-        .width('100%')
-        .height(48)
-        .backgroundColor(this.mood.soft)
-        .fontColor(Color.White)
-        .borderRadius(28)
-        .onClick(() => {
-          const hour = this.pickHour < 10 ? `0${this.pickHour}` : `${this.pickHour}`
-          const minute = this.pickMinute < 10 ? `0${this.pickMinute}` : `${this.pickMinute}`
-          this.meetTime = `${hour}:${minute}`
-          this.timeOpen = false
-        })
+        .height(200)
+      this.sheetActions(() => {
+        this.meetTime = this.clockText(this.pickHour, this.pickMinute)
+        this.closeSheets()
+      })
     }
     .width('100%')
     .padding({ left: 22, right: 22, bottom: 28 })
@@ -852,51 +973,58 @@ struct OutingPage {
 
   @Builder
   CategorySheet() {
-    Scroll() {
-      Column() {
-        Text('类型')
-          .fontSize(FontSizes.titleLarge)
-          .fontColor(this.mood.accent)
-          .width('100%')
-          .margin({ bottom: 8 })
-        Row() {
-          Text('全部')
-            .fontSize(FontSizes.bodyLarge)
-            .fontColor(this.category.length === 0 ? this.mood.accent : this.mood.stone)
-            .layoutWeight(1)
-          if (this.category.length === 0) {
-            Column().width(8).height(8).borderRadius(4).backgroundColor(this.mood.soft)
-          }
-        }
+    Column() {
+      Text('类型')
+        .fontSize(FontSizes.titleLarge)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.mood.accent)
         .width('100%')
-        .padding({ top: 12, bottom: 12 })
-        .onClick(() => {
-          this.selectCategory('')
-          this.categoryOpen = false
-        })
-        ForEach(this.categories, (item: string) => {
+        .margin({ bottom: 8 })
+      Scroll() {
+        Column() {
           Row() {
-            Text(item)
+            Text('全部')
               .fontSize(FontSizes.bodyLarge)
-              .fontColor(this.category === item ? this.mood.accent : this.mood.stone)
+              .fontWeight(this.category.length === 0 ? FontWeight.Medium : FontWeight.Normal)
+              .fontColor(this.category.length === 0 ? this.mood.accent : this.mood.stone)
               .layoutWeight(1)
-            if (this.category === item) {
+            if (this.category.length === 0) {
               Column().width(8).height(8).borderRadius(4).backgroundColor(this.mood.soft)
             }
           }
           .width('100%')
           .padding({ top: 12, bottom: 12 })
           .onClick(() => {
-            this.selectCategory(item)
-            this.categoryOpen = false
+            this.selectCategory('')
+            this.closeSheets()
           })
-        }, (item: string) => item)
+          ForEach(this.categories, (item: string) => {
+            Row() {
+              Text(item)
+                .fontSize(FontSizes.bodyLarge)
+                .fontWeight(this.category === item ? FontWeight.Medium : FontWeight.Normal)
+                .fontColor(this.category === item ? this.mood.accent : this.mood.stone)
+                .layoutWeight(1)
+              if (this.category === item) {
+                Column().width(8).height(8).borderRadius(4).backgroundColor(this.mood.soft)
+              }
+            }
+            .width('100%')
+            .padding({ top: 12, bottom: 12 })
+            .onClick(() => {
+              this.selectCategory(item)
+              this.closeSheets()
+            })
+          }, (item: string) => item)
+        }
+        .width('100%')
       }
       .width('100%')
-      .padding({ left: 22, right: 22, bottom: 28 })
+      .align(Alignment.Top)
+      .constraintSize({ maxHeight: 360 })
     }
     .width('100%')
-    .align(Alignment.Top)
+    .padding({ left: 22, right: 22, bottom: 28 })
   }
 
   @Builder
@@ -904,6 +1032,7 @@ struct OutingPage {
     Column() {
       Text('距离')
         .fontSize(FontSizes.titleLarge)
+        .fontWeight(FontWeight.Medium)
         .fontColor(this.mood.accent)
         .width('100%')
         .margin({ bottom: 8 })
@@ -911,6 +1040,7 @@ struct OutingPage {
         Row() {
           Text(this.radiusLabel(km))
             .fontSize(FontSizes.bodyLarge)
+            .fontWeight(this.radiusKm === km ? FontWeight.Medium : FontWeight.Normal)
             .fontColor(this.radiusKm === km ? this.mood.accent : this.mood.stone)
             .layoutWeight(1)
           if (this.radiusKm === km) {
@@ -921,7 +1051,7 @@ struct OutingPage {
         .padding({ top: 12, bottom: 12 })
         .onClick(() => {
           void this.chooseRadius(km)
-          this.distanceOpen = false
+          this.closeSheets()
         })
       }, (km: number) => km.toString())
     }
@@ -952,9 +1082,24 @@ struct OutingPage {
 
   private onSkipVisited(value: boolean): void {
     this.skipVisited = value
+    this.ensureDrawnStillValid()
     if (value) {
       AppDialog.notice('去个陌生的地方约会', '选中后，会排除已接收过邀请的地方')
     }
+  }
+
+  private openSheet(which: string): void {
+    this.categoryOpen = which === 'category'
+    this.distanceOpen = which === 'distance'
+    this.dateOpen = which === 'date'
+    this.timeOpen = which === 'time'
+  }
+
+  private closeSheets(): void {
+    this.categoryOpen = false
+    this.distanceOpen = false
+    this.dateOpen = false
+    this.timeOpen = false
   }
 
   @Builder
@@ -999,20 +1144,8 @@ struct OutingPage {
     return place !== null ? place.name : ''
   }
 
-  private hasRemoteBackdrop(place: OutingPlace | null): boolean {
-    return place !== null && place.imageUrl.length > 0
-  }
-
-  private remoteBackdrop(place: OutingPlace | null): string {
-    return place !== null ? place.imageUrl : ''
-  }
-
   private backdrop(): Resource {
     return $r('app.media.outing_idle')
-  }
-
-  private cardIdle(): string {
-    return this.invite === null && this.drawnPlace() === null ? '今天去哪儿' : ''
   }
 
   private async pickFiles(): Promise<void> {

@@ -122,7 +122,7 @@ struct AnniversaryComposePage {
             })
           }
           .width('100%')
-          .alignItems(HorizontalAlign.Start)
+          .alignItems(VerticalAlign.Center)
 
           SoftTextField({
             mood: this.mood,

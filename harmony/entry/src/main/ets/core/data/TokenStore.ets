@@ -148,7 +148,10 @@ export class TokenStore {
     } catch (error) {
       const err = error as BusinessError
       if (err.code !== 24000002) {
-        throw err
+        const message = err.message !== undefined && err.message.length > 0
+          ? err.message
+          : `删除安全令牌失败（${err.code}）`
+        throw new Error(message)
       }
     }
   }

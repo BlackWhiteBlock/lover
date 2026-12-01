@@ -90,10 +90,14 @@ struct LetterDetailPage {
   }
 
   private lockDetail(): string {
-    if (this.letter.unlockOnPartnerBind) {
+    const letter = this.letter
+    if (letter === null) {
+      return '这封时间胶囊尚未解锁。'
+    }
+    if (letter.unlockOnPartnerBind) {
       return '这封时间胶囊将在绑定另一半以后自动开启。'
     }
-    const at = this.letter.unlockAt ?? ''
+    const at = letter.unlockAt ?? ''
     if (at.length >= 10) {
       return `这封时间胶囊将在 ${at.substring(0, 10)} 解锁。`
     }

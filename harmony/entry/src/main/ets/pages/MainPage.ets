@@ -22,7 +22,7 @@ import {
 } from './HomeSections'
 import { TimelineGalleryContent } from './TimelineGallery'
 import { OutingPageParams } from './OutingPage'
-import { Area, curves, promptAction } from '@kit.ArkUI'
+import { curves, promptAction } from '@kit.ArkUI'
 import {
   EmptyCoupleCard, IncomingBindCard, BoundCoupleCard, ProfileSettingRow, bindInviterLabel,
 } from './ProfileSections'
@@ -114,6 +114,17 @@ struct MainPage {
 
   aboutToDisappear(): void {
     this.stopSyncTimer()
+  }
+
+  onBackPress(): boolean {
+    if (this.revealVisible) {
+      return true
+    }
+    if (this.showBindPrompt) {
+      this.postponeIncoming()
+      return true
+    }
+    return false
   }
 
   private startSyncTimer(): void {
@@ -598,16 +609,6 @@ struct MainPage {
     }
     .width('100%')
     .height('100%')
-    .onBackPress(() => {
-      if (this.revealVisible) {
-        return true
-      }
-      if (this.showBindPrompt) {
-        this.postponeIncoming()
-        return true
-      }
-      return false
-    })
     .onAreaChange((_old: Area, neu: Area) => {
       this.homeWidth = neu.width as number
       this.homeHeight = neu.height as number
@@ -1694,7 +1695,7 @@ struct ProfileTabContent {
             title: '用户协议',
             detail: '查看用户协议',
             iconGlyph: '▤',
-            onClick: () => {
+            onTap: () => {
               void this.openExternal(`${Constants.API_BASE_URL}legal/terms`)
             },
           })
@@ -1703,7 +1704,7 @@ struct ProfileTabContent {
             title: '隐私政策',
             detail: '查看隐私政策',
             iconGlyph: '◈',
-            onClick: () => {
+            onTap: () => {
               void this.openExternal(`${Constants.API_BASE_URL}legal/privacy`)
             },
           })
@@ -1712,7 +1713,7 @@ struct ProfileTabContent {
             title: '意见反馈',
             detail: '帮助我们做得更好',
             iconGlyph: '◇',
-            onClick: () => {
+            onTap: () => {
               void this.openExternal('mailto:support@loverlyy.space?subject=Lover%20%E6%84%8F%E8%A7%81%E5%8F%8D%E9%A6%88')
             },
           })
@@ -1721,7 +1722,7 @@ struct ProfileTabContent {
             title: '版本信息',
             detail: `版本 ${this.versionName}`,
             iconGlyph: 'ⓘ',
-            onClick: () => {
+            onTap: () => {
               promptAction.showToast({ message: `当前版本 ${this.versionName}` })
             },
           })

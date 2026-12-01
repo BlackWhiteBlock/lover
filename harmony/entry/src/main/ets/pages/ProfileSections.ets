@@ -604,7 +604,7 @@ export struct ProfileSettingRow {
   @Prop title: string = ''
   @Prop detail: string = ''
   @Prop iconGlyph: string = '•'
-  onClick: () => void = () => {}
+  onTap: () => void = () => {}
 
   build() {
     Row() {
@@ -643,6 +643,6 @@ export struct ProfileSettingRow {
     .backgroundColor(this.mood.softSurface)
     .border({ width: 1, color: withAlpha(this.mood.softOutline, 0.65) })
     .margin({ top: 6, bottom: 6 })
-    .onClick(() => this.onClick())
+    .onClick(() => this.onTap())
   }
 }
