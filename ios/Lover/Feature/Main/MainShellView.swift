@@ -37,6 +37,10 @@ struct MainShellView: View {
     @State private var showLetterCompose = false
     @State private var openAnniversary = false
     @State private var showOuting = false
+    @State private var postponedBindIds: Set<String> = []
+    @State private var showTogetherDatePrompt = false
+    @State private var togetherDraft = Calendar.current.date(byAdding: .year, value: -1, to: Date()) ?? Date()
+    @State private var savingTogetherDate = false
 
     private var solo: Bool { !repository.session.linked }
 
@@ -60,7 +64,9 @@ struct MainShellView: View {
                         Task { await openLetter(item) }
                     })
                 case .profile:
-                    ProfilePage()
+                    ProfilePage { needsTogetherDate in
+                        showTogetherDatePrompt = needsTogetherDate
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -94,9 +100,15 @@ struct MainShellView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .ignoresSafeArea()
             }
+            if showTogetherDatePrompt {
+                togetherDatePrompt
+            }
         }
         .onChange(of: repository.session.accessToken) { _, token in
             if token == nil { tab = .home }
+        }
+        .onChange(of: repository.session.user?.id) { _, _ in
+            postponedBindIds = []
         }
         .task(id: repository.session.outgoingBind?.id) {
             guard repository.session.outgoingBind?.id.isEmpty == false, !repository.session.linked else { return }
@@ -106,6 +118,17 @@ struct MainShellView: View {
                 await repository.refreshSessionQuietly()
             }
         }
+        .alert("收到绑定邀请", isPresented: incomingBindPrompt) {
+            Button("暂时不处理", role: .cancel) {
+                postponeIncomingBind()
+            }
+            Button("马上去") {
+                postponeIncomingBind()
+                tab = .profile
+            }
+        } message: {
+            Text("有一个来自「\(incomingInviterLabel)」的绑定邀请，请及时到「我」里去处理")
+        }
         .sheet(item: $mediaDetail) { item in MediaDetailSheet(item: item) }
         .fullScreenCover(item: $letterRoute) { route in
             LetterDetailSheet(letter: route.letter, playOpenAnimation: route.animate)
@@ -114,6 +137,86 @@ struct MainShellView: View {
         .sheet(isPresented: $showUnread) { UnreadMediaSheet { mediaDetail = $0 } }
         .sheet(isPresented: $showMediaCompose) { MediaComposeSheet(existing: nil) }
         .sheet(isPresented: $showLetterCompose) { LetterComposeSheet() }
+    }
+
+    private var incomingBind: IncomingBind? {
+        guard !repository.session.linked, tab != .profile else { return nil }
+        return repository.session.incomingBinds.first { !$0.id.isEmpty }
+    }
+
+    private var incomingBindPrompt: Binding<Bool> {
+        Binding(
+            get: {
+                guard let incomingBind else { return false }
+                return !postponedBindIds.contains(incomingBind.id)
+            },
+            set: { presented in
+                if !presented { postponeIncomingBind() }
+            }
+        )
+    }
+
+    private var incomingInviterLabel: String {
+        guard let incomingBind else { return "对方(????)" }
+        let nickname = incomingBind.requesterNickname.isEmpty ? "对方" : incomingBind.requesterNickname
+        let digits = incomingBind.requesterPhone.filter(\.isNumber)
+        let suffix = digits.isEmpty ? "????" : String(digits.suffix(4))
+        return "\(nickname)(\(suffix))"
+    }
+
+    private func postponeIncomingBind() {
+        guard let incomingBind else { return }
+        postponedBindIds.insert(incomingBind.id)
+    }
+
+    private var togetherDatePrompt: some View {
+        ZStack {
+            Color.black.opacity(0.28)
+                .ignoresSafeArea()
+                .onTapGesture {}
+            VStack(alignment: .leading, spacing: 16) {
+                Text("设置在一起的日子？")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(mood.accent)
+                Text("可以稍后在「我们」里再设置")
+                    .foregroundStyle(mood.stone)
+                DatePicker(
+                    "在一起的那天",
+                    selection: $togetherDraft,
+                    in: ...Date(),
+                    displayedComponents: .date
+                )
+                HStack {
+                    Spacer()
+                    Button("跳过") {
+                        showTogetherDatePrompt = false
+                    }
+                    .foregroundStyle(mood.stone)
+                    Button(savingTogetherDate ? "保存中…" : "保存") {
+                        Task { await saveTogetherDate() }
+                    }
+                    .disabled(savingTogetherDate)
+                    .foregroundStyle(mood.soft)
+                }
+            }
+            .padding(24)
+            .background(mood.background, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .padding(.horizontal, 28)
+            .shadow(color: .black.opacity(0.16), radius: 24, y: 8)
+        }
+        .zIndex(10)
+    }
+
+    private func saveTogetherDate() async {
+        savingTogetherDate = true
+        defer { savingTogetherDate = false }
+        do {
+            try await repository.updateTogetherDate(dayString(togetherDraft))
+            notices.info("已保存")
+            showTogetherDatePrompt = false
+        } catch {
+            notices.error((error as? BackendError)?.message ?? "操作失败")
+        }
     }
 
     private func openLetter(_ item: Letter) async {

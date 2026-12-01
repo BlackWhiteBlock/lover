@@ -334,6 +334,7 @@ struct ProfilePage: View {
     @Environment(\.mood) private var mood
     @Environment(AppRepository.self) private var repository
     @Environment(NoticeCenter.self) private var notices
+    var onAcceptedBind: (Bool) -> Void
     @State private var showBind = false
     @State private var spaceName = ""
     @State private var together = Date()
@@ -357,7 +358,7 @@ struct ProfilePage: View {
                         Text("\(invite.requesterNickname)邀请您绑定").foregroundStyle(mood.stone)
                         HStack {
                             Button("拒绝") { Task { await run { try await repository.rejectBind(id: invite.id) } } }
-                            Button("同意") { Task { await run { try await repository.acceptBind(id: invite.id) } } }
+                            Button("同意") { Task { await acceptBind(invite) } }
                                 .buttonStyle(LoverPrimaryButtonStyle())
                         }
                     } else if !hasPartner {
@@ -479,6 +480,16 @@ struct ProfilePage: View {
             case "logout": await repository.logout()
             default: break
             }
+        }
+    }
+
+    private func acceptBind(_ invite: IncomingBind) async {
+        do {
+            try await repository.acceptBind(id: invite.id)
+            notices.info("绑定成功")
+            onAcceptedBind(repository.session.needsTogetherDate)
+        } catch {
+            notices.error((error as? BackendError)?.message ?? "操作失败")
         }
     }
 
