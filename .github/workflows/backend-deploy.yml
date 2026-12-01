@@ -12,7 +12,9 @@ on:
 
 concurrency:
   group: lover-backend-deploy-production
-  cancel-in-progress: true
+  # Database migrations and process restarts must never be interrupted by a
+  # newer push. Queue production deployments and let each one finish.
+  cancel-in-progress: false
 
 jobs:
   validate:
@@ -34,6 +36,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
 
       - name: Typecheck
         run: npm run typecheck
@@ -280,11 +285,8 @@ jobs:
               mv .env.seed .env
               chmod 600 .env
               echo "Created .env from GitHub secret BACKEND_ENV_FILE (first deploy only)."
-            elif [ -f .env.example ]; then
-              cp .env.example .env
-              echo "Created .env from .env.example. Configure $DEPLOY_PATH/.env before production use." >&2
             else
-              echo "Missing .env on server. Create $DEPLOY_PATH/.env manually." >&2
+              echo "Missing production .env. Configure BACKEND_ENV_FILE for the first deploy or create $DEPLOY_PATH/.env manually." >&2
               exit 1
             fi
           else
@@ -303,6 +305,12 @@ jobs:
           npm config get registry
           npm ci
           npm run build
+
+          # Loading the compiled config validates every production-only
+          # requirement (SMS, Qiniu, JWT and storage signing secrets). Requiring
+          # NODE_ENV=production prevents a development .env from bypassing
+          # those fail-fast checks.
+          node -e "import('./dist/src/config.js').then(({ loadConfig }) => { const config = loadConfig(); if (config.env !== 'production') throw new Error('NODE_ENV must be production for deployment'); })"
 
           # Do NOT `source .env` here: PNVS/JWT/Qiniu secrets often contain
           # shell-special characters and break deploy (e.g. unquoted JSON / quotes).
