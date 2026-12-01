@@ -71,9 +71,9 @@ struct MediaComposePage {
       return '添加照片或视频'
     }
     if (this.drafts.length > 1) {
-      return `已选 ${this.drafts.length} 项 · 长按排序`
+      return `已选 ${this.drafts.length} 项 · 点击预览 · 长按排序`
     }
-    return `已选 ${this.drafts.length} 项`
+    return `已选 ${this.drafts.length} 项 · 点击预览`
   }
 
   private title(): string {
@@ -231,10 +231,6 @@ struct MediaComposePage {
                 .fontColor(this.mood.stone)
                 .width('100%')
             }
-              .fontSize(FontSizes.bodySmall)
-              .fontFamily(Fonts.LATO)
-              .fontColor(this.mood.stone)
-              .width('100%')
 
             if (this.remaining() > 0) {
               Text(this.picking ? '选择中…' : `继续添加（还可 ${this.remaining()} 项）`)
@@ -389,6 +385,11 @@ struct MediaComposePage {
     const files = [...this.vm.pendingComposeFiles]
     const caption = this.caption
     const date = this.date.length > 0 ? this.date : this.vm.todayIso()
+    const parsedDate = DateUtils.parseDate(date)
+    if (Number.isNaN(parsedDate.getTime())) {
+      this.errorMsg = '日期无效'
+      return
+    }
     this.saving = true
     this.vm.addMedia(files, caption, date)
     AppNav.back()

@@ -44,6 +44,12 @@ struct MediaDetailPage {
     }
   }
 
+  onPageShow(): void {
+    if (!this.loading && this.mediaId.length > 0) {
+      void this.loadMedia()
+    }
+  }
+
   async loadMedia(): Promise<void> {
     let found = this.vm.consumePendingOpenMedia(this.mediaId)
     if (!found) {
@@ -456,9 +462,9 @@ struct MediaDetailPage {
           .height('100%')
           .backgroundColor('rgba(0,0,0,0.2)')
         Column() {
-          Text('▶')
-            .fontSize(playSize * 0.35)
-            .fontColor(Colors.white)
+          Image($r('app.media.ic_play_arrow'))
+            .width(playSize * 0.4)
+            .height(playSize * 0.4)
         }
         .width(playSize)
         .height(playSize)
@@ -485,12 +491,13 @@ struct MediaDetailPage {
         .backgroundColor('rgba(0,0,0,0.92)')
         .onClick(() => this.closeLightbox())
 
-      if (part.type === MediaType.VIDEO) {
+      if (part.type === MediaType.VIDEO && this.assetFull(part).length > 0) {
         Video({
           src: this.assetFull(part),
           previewUri: this.assetPreview(part),
         })
           .width('100%')
+          .aspectRatio(16 / 9)
           .constraintSize({ maxHeight: '80%' })
           .margin({ left: 16, right: 16 })
           .borderRadius(16)
@@ -499,6 +506,20 @@ struct MediaDetailPage {
           .onClick(() => {
             // absorb — don't close while interacting with controls
           })
+      } else if (part.type === MediaType.VIDEO) {
+        Column({ space: 10 }) {
+          Image($r('app.media.ic_play_arrow'))
+            .width(36)
+            .height(36)
+            .opacity(0.55)
+          Text('视频暂时无法加载')
+            .fontSize(FontSizes.bodyMedium)
+            .fontColor(Colors.white)
+        }
+        .width('100%')
+        .height(220)
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
       } else {
         Image(this.assetFull(part))
           .width('100%')

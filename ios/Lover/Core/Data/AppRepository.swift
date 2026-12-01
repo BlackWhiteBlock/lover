@@ -1,6 +1,22 @@
 import Foundation
 import Observation
 
+struct PendingMediaUpload: Identifiable {
+    let id: UUID
+    let caption: String
+    let mediaDate: String
+    let previewData: Data
+    let assetCount: Int
+    var completed: Int
+    var total: Int
+    var phase: String
+
+    var progress: Double {
+        guard total > 0 else { return 0 }
+        return min(max(Double(completed) / Double(total), 0), 1)
+    }
+}
+
 @MainActor
 @Observable
 final class NoticeCenter {
@@ -48,6 +64,8 @@ final class AppRepository {
     var mediaLoading = false
     var mediaLoadError: String?
     var mediaRequestEpoch = 0
+    var pendingMediaUploads: [PendingMediaUpload] = []
+    var mediaUploadTasks: [UUID: Task<Void, Never>] = [:]
 
     init() {
         api = APIClient(sessionStore: session)

@@ -106,9 +106,15 @@ extension AppRepository {
     }
 
     func fetchUnreadMedia() async -> [MediaItem] {
-        guard let page = try? await api.mediaUnread(cursor: nil) else { return [] }
+        let page = await fetchUnreadMediaPage(cursor: nil)
+        return page?.items ?? []
+    }
+
+    func fetchUnreadMediaPage(cursor: String?) async -> MediaUnreadPage? {
+        guard var page = try? await api.mediaUnread(cursor: cursor) else { return nil }
         session.mediaUnread = page.count ?? session.mediaUnread
-        return await signCovers(page.items ?? [])
+        page.items = await signCovers(page.items ?? [])
+        return page
     }
 
     func markMediaRead(id: String) async {
@@ -144,14 +150,69 @@ extension AppRepository {
         return copy
     }
 
-    func addMedia(picks: [PickedMedia], caption: String, date: String) async throws {
+    func addMedia(
+        picks: [PickedMedia],
+        caption: String,
+        date: String,
+        expectedUserId: String? = nil,
+        onProgress: ((Int, Int, String) -> Void)? = nil
+    ) async throws {
         guard !picks.isEmpty else { throw BackendError(code: "EMPTY", message: "请选择至少一张照片或视频") }
         var assets: [CreateAssetBody] = []
-        for pick in picks {
+        for (index, pick) in picks.enumerated() {
+            try Task.checkCancellation()
+            if let expectedUserId, session.user?.id != expectedUserId {
+                throw CancellationError()
+            }
+            onProgress?(index, picks.count, pick.isVideo ? "正在上传视频" : "正在上传照片")
             assets.append(try await uploadPart(pick))
+            onProgress?(index + 1, picks.count, "正在整理时光")
         }
         _ = try await api.createMedia(CreateMediaBody(caption: caption.trimmingCharacters(in: .whitespacesAndNewlines), mediaDate: date, assets: assets))
         await refreshMedia(year: mediaYear)
+    }
+
+    func enqueueMedia(picks: [PickedMedia], caption: String, date: String) {
+        guard !picks.isEmpty else {
+            notices.error("请选择至少一张照片或视频")
+            return
+        }
+        let job = PendingMediaUpload(
+            id: UUID(),
+            caption: caption.trimmingCharacters(in: .whitespacesAndNewlines),
+            mediaDate: date,
+            previewData: picks[0].thumbnailJPEG ?? picks[0].data,
+            assetCount: picks.count,
+            completed: 0,
+            total: picks.count,
+            phase: "准备上传"
+        )
+        pendingMediaUploads.insert(job, at: 0)
+        let expectedUserId = session.user?.id
+        let task = Task {
+            defer { mediaUploadTasks.removeValue(forKey: job.id) }
+            do {
+                try await addMedia(
+                    picks: picks,
+                    caption: caption,
+                    date: date,
+                    expectedUserId: expectedUserId
+                ) { completed, total, phase in
+                    guard let index = self.pendingMediaUploads.firstIndex(where: { $0.id == job.id }) else { return }
+                    self.pendingMediaUploads[index].completed = completed
+                    self.pendingMediaUploads[index].total = total
+                    self.pendingMediaUploads[index].phase = phase
+                }
+                pendingMediaUploads.removeAll { $0.id == job.id }
+                notices.info("已保存")
+            } catch {
+                pendingMediaUploads.removeAll { $0.id == job.id }
+                if !(error is CancellationError) {
+                    notices.error((error as? BackendError)?.message ?? "上传失败")
+                }
+            }
+        }
+        mediaUploadTasks[job.id] = task
     }
 
     func saveMedia(
@@ -270,6 +331,9 @@ extension AppRepository {
     }
 
     func logout() async {
+        mediaUploadTasks.values.forEach { $0.cancel() }
+        mediaUploadTasks.removeAll()
+        pendingMediaUploads.removeAll()
         mediaRequestEpoch += 1
         mediaLoading = false
         loadingMore = false

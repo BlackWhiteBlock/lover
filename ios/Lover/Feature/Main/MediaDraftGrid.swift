@@ -1,5 +1,8 @@
+import AVFoundation
+import AVKit
 import PhotosUI
 import SwiftUI
+import UIKit
 
 enum MediaDraftCell: Identifiable {
     case remote(MediaAssetPart)
@@ -27,6 +30,7 @@ struct MediaDraftGrid: View {
     @Binding var cells: [MediaDraftCell]
     var canEdit = true
     @State private var pickerItems: [PhotosPickerItem] = []
+    @State private var previewItem: DraftPreviewItem?
 
     private let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
 
@@ -74,6 +78,9 @@ struct MediaDraftGrid: View {
                 cells.append(contentsOf: loaded.prefix(room).map { .local($0) })
             }
         }
+        .fullScreenCover(item: $previewItem) { item in
+            DraftPreviewView(item: item)
+        }
     }
 
     private func tile(_ cell: MediaDraftCell) -> some View {
@@ -82,6 +89,8 @@ struct MediaDraftGrid: View {
                 .frame(maxWidth: .infinity)
                 .aspectRatio(1, contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .contentShape(Rectangle())
+                .onTapGesture { previewItem = DraftPreviewItem(cell: cell) }
             if cell.isVideo {
                 Image(systemName: "play.circle.fill")
                     .foregroundStyle(.white)
@@ -130,5 +139,130 @@ struct MediaDraftGrid: View {
         let item = cells.remove(at: from)
         cells.insert(item, at: to)
         return true
+    }
+}
+
+private struct DraftPreviewItem: Identifiable {
+    let id = UUID()
+    let url: URL?
+    let image: UIImage?
+    let videoData: Data?
+    let isVideo: Bool
+
+    init(cell: MediaDraftCell) {
+        switch cell {
+        case .remote(let part):
+            isVideo = part.type == "video"
+            url = URL(string: part.url.isEmpty ? (part.previewURL ?? "") : part.url)
+            image = nil
+            videoData = nil
+        case .local(let pick):
+            isVideo = pick.isVideo
+            if pick.isVideo {
+                url = nil
+                image = nil
+                videoData = pick.data
+            } else {
+                url = nil
+                image = UIImage(data: pick.data)
+                videoData = nil
+            }
+        }
+    }
+}
+
+private struct DraftPreviewView: View {
+    @Environment(\.dismiss) private var dismiss
+    let item: DraftPreviewItem
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.black.ignoresSafeArea().onTapGesture { dismiss() }
+            if item.isVideo, let url = item.url {
+                DraftVideoPlayer(url: url)
+                    .aspectRatio(16 / 9, contentMode: .fit)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if item.isVideo, let data = item.videoData {
+                DraftVideoDataPlayer(data: data)
+                    .aspectRatio(16 / 9, contentMode: .fit)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let image = item.image {
+                Image(uiImage: image).resizable().scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let url = item.url {
+                AsyncImage(url: url) { image in
+                    image.resizable().scaledToFit()
+                } placeholder: {
+                    ProgressView().tint(.white)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            Button { dismiss() } label: {
+                Image(systemName: "xmark")
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(.white.opacity(0.2), in: Circle())
+            }
+            .padding(20)
+        }
+    }
+}
+
+private struct DraftVideoDataPlayer: View {
+    let data: Data
+    @State private var player: AVPlayer?
+    @State private var temporaryURL: URL?
+
+    var body: some View {
+        Group {
+            if let player {
+                VideoPlayer(player: player)
+            } else {
+                ProgressView().tint(.white)
+            }
+        }
+        .task {
+            guard player == nil else { return }
+            let payload = data
+            let url = await Task.detached(priority: .userInitiated) {
+                let file = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("lover-preview-\(UUID().uuidString).mp4")
+                try payload.write(to: file, options: .atomic)
+                return file
+            }.result
+            guard case .success(let file) = url else { return }
+            guard !Task.isCancelled else {
+                try? FileManager.default.removeItem(at: file)
+                return
+            }
+            temporaryURL = file
+            let created = AVPlayer(url: file)
+            player = created
+            created.play()
+        }
+        .onDisappear {
+            player?.pause()
+            player?.replaceCurrentItem(with: nil)
+            if let temporaryURL {
+                try? FileManager.default.removeItem(at: temporaryURL)
+            }
+        }
+    }
+}
+
+private struct DraftVideoPlayer: View {
+    @State private var player: AVPlayer
+
+    init(url: URL) {
+        _player = State(initialValue: AVPlayer(url: url))
+    }
+
+    var body: some View {
+        VideoPlayer(player: player)
+            .onAppear { player.play() }
+            .onDisappear {
+                player.pause()
+                player.replaceCurrentItem(with: nil)
+            }
     }
 }

@@ -98,6 +98,13 @@ struct MainShellView: View {
         .onChange(of: repository.session.accessToken) { _, token in
             if token == nil { tab = .home }
         }
+        .onChange(of: tab) { _, selected in
+            guard selected == .timeline else { return }
+            Task {
+                await repository.refreshMediaYears()
+                await repository.refreshMediaUnread()
+            }
+        }
         .fullScreenCover(item: $mediaDetail) { item in MediaDetailSheet(item: item) }
         .fullScreenCover(item: $letterRoute) { route in
             LetterDetailSheet(letter: route.letter, playOpenAnimation: route.animate)
