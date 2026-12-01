@@ -586,7 +586,8 @@ struct OutingPlayView: View {
         if !category.isEmpty && byCategory.isEmpty { return "这一类还没有地点" }
         let byVisited = skipVisited ? byCategory.filter { !visited.contains($0.id) } : byCategory
         if skipVisited && byVisited.isEmpty && !byCategory.isEmpty { return "去过的都抽过了" }
-        if radiusKm != nil && here == nil { return "要按距离抽，需要允许定位" }
+        // divergence: iOS 可单独关闭“精确位置” — 原因: 50 米距离筛选需要完整精度 — 替代方案: 明确提示精确定位
+        if radiusKm != nil && here == nil { return "要按距离抽，需要允许精确定位" }
         let located = byVisited.filter { $0.latitude != nil && $0.longitude != nil }
         if radiusKm != nil && located.isEmpty && !byVisited.isEmpty { return "这些地点还没能定位，暂时不能按距离抽" }
         if radiusKm != nil && pool.isEmpty { return "这个范围内还没有地点" }
