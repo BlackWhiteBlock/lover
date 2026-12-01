@@ -16,7 +16,7 @@ npm run dev
 
 进程通过 dotenv 和系统环境变量读取配置。API 文档位于 `http://localhost:4000/docs`，原始文档为 `/openapi.json`。
 
-开发默认短信验证码 `123456`，`POST /api/auth/sms/send` 也会返回 `devCode`。生产环境必须使用阿里云短信、非默认 JWT 密钥、`STORAGE_PROVIDER=qiniu` 以及完整的七牛配置，否则启动立即失败。
+开发默认短信验证码 `123456`，`POST /api/auth/sms/send` 也会返回 `devCode`。生产环境必须使用阿里云短信、非默认 JWT 与存储签名密钥、`STORAGE_PROVIDER=qiniu` 以及完整的七牛配置，否则启动立即失败。
 
 ## 生产存储（七牛 Kodo）
 

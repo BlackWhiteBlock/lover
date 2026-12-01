@@ -100,6 +100,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     }
     if (value.JWT_ACCESS_SECRET.startsWith('dev-')) missing.push('JWT_ACCESS_SECRET');
     if (value.JWT_REFRESH_SECRET.startsWith('dev-')) missing.push('JWT_REFRESH_SECRET');
+    if (value.STORAGE_SIGNING_SECRET.startsWith('dev-')) missing.push('STORAGE_SIGNING_SECRET');
     if (value.SMS_PROVIDER === 'aliyun') {
       if (!value.ALIYUN_SMS_ACCESS_KEY_ID) missing.push('ALIYUN_SMS_ACCESS_KEY_ID');
       if (!value.ALIYUN_SMS_ACCESS_KEY_SECRET) missing.push('ALIYUN_SMS_ACCESS_KEY_SECRET');

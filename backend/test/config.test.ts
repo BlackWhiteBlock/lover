@@ -11,12 +11,28 @@ const productionBase: NodeJS.ProcessEnv = {
   ALIYUN_SMS_ACCESS_KEY_SECRET: 'sms-secret',
   ALIYUN_SMS_SIGN_NAME: 'Lover',
   ALIYUN_SMS_TEMPLATE_CODE: 'SMS_123',
+  STORAGE_SIGNING_SECRET: 'production-storage-signing-secret',
 };
 
 test('production fails fast when storage is local', () => {
   assert.throws(
     () => loadConfig({ ...productionBase, STORAGE_PROVIDER: 'local' }),
     /STORAGE_PROVIDER must be qiniu/,
+  );
+});
+
+test('production fails fast with the default storage signing secret', () => {
+  assert.throws(
+    () => loadConfig({
+      ...productionBase,
+      STORAGE_SIGNING_SECRET: 'dev-storage-secret-change-me',
+      STORAGE_PROVIDER: 'qiniu',
+      QINIU_ACCESS_KEY: 'qiniu-access',
+      QINIU_SECRET_KEY: 'qiniu-secret',
+      QINIU_BUCKET: 'lover-private',
+      QINIU_DOWNLOAD_DOMAIN: 'https://private.example.com',
+    }),
+    /STORAGE_SIGNING_SECRET/,
   );
 });
 
