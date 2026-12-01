@@ -5,6 +5,7 @@ import { badRequest, conflict, forbidden, notFound } from '../errors.js';
 import { canCompleteOuting, outingRole } from '../outing-rules.js';
 import { readOutingPlaceImage, signOutingPlaceImage } from '../outing-place-image.js';
 import { reverseGeocodePoint } from '../outing-geocode.js';
+import { userCalendarDate } from '../domain.js';
 import { getActiveCoupleLink, partnerIdFromLink } from './spaces.js';
 
 const idSchema = z.object({ id: z.string().uuid() }).strict();
@@ -18,10 +19,6 @@ const createSchema = z.object({
   recordMemory: z.boolean().default(true),
   meetAt: z.string().min(1),
 }).strict();
-
-function shanghaiToday(now = new Date()): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(now);
-}
 
 function isUniqueViolation(error: unknown) {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === '23505';
@@ -278,7 +275,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
   app.post('/api/outings/:id/accept', { preHandler: auth }, async (request) => {
     const link = await requireLink(context, request.user.id);
     const { id } = idSchema.parse(request.params);
-    const today = shanghaiToday();
+    const today = userCalendarDate();
     try {
       const invite = await db.transaction(async (client) => {
         const locked = await client.query<InviteRow & { placeName: string }>(
@@ -308,7 +305,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
           if (!updated.rowCount) throw conflict('OUTING_CLOSED', '邀约已处理');
           return presentInvite(context, { ...row, status: 'accepted' }, request.user.id);
         }
-        const mediaDate = row.meetAt ? shanghaiToday(new Date(row.meetAt)) : today;
+        const mediaDate = row.meetAt ? userCalendarDate(new Date(row.meetAt)) : today;
         const media = await client.query<{ id: string }>(
           `insert into media_items(
              space_id, uploader_id, caption, media_date, ownership, couple_link_id, origin

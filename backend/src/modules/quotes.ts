@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { AppContext, AuthHandler } from '../types.js';
-import { formatCalendarDate } from '../domain.js';
+import { userCalendarDate } from '../domain.js';
 import { getActiveCoupleLink } from './spaces.js';
 
 export type QuoteAudience = 'couple' | 'solo';
@@ -35,7 +35,7 @@ const FALLBACK_BY_AUDIENCE: Record<QuoteAudience, string> = {
 
 export async function loadTodayQuote(
   context: AppContext,
-  today = formatCalendarDate(new Date()),
+  today = userCalendarDate(),
   audience: QuoteAudience = 'couple',
 ): Promise<DailyQuote> {
   const result = await context.db.query<QuoteRow>(
@@ -65,6 +65,6 @@ export function registerQuotes(app: FastifyInstance, context: AppContext, auth: 
   app.get('/api/daily-quote', { preHandler: auth }, async (request) => {
     const link = await getActiveCoupleLink(context, request.user.id);
     const audience: QuoteAudience = link ? 'couple' : 'solo';
-    return loadTodayQuote(context, formatCalendarDate(new Date()), audience);
+    return loadTodayQuote(context, userCalendarDate(), audience);
   });
 }

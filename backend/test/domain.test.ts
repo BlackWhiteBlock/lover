@@ -4,12 +4,18 @@ import {
   anniversaryCountdown,
   assertSpaceAccess,
   lovingDays,
+  userCalendarDate,
 } from '../src/domain.js';
 
 test('loving days are inclusive and timezone-independent', () => {
   assert.equal(lovingDays('2024-02-28', '2024-02-28'), 1);
   assert.equal(lovingDays('2024-02-28', '2024-03-01'), 3);
   assert.equal(lovingDays('2025-01-01', '2024-12-31'), 0);
+});
+
+test('user calendar dates consistently use Asia/Shanghai', () => {
+  assert.equal(userCalendarDate(new Date('2026-07-14T15:59:59Z')), '2026-07-14');
+  assert.equal(userCalendarDate(new Date('2026-07-14T16:00:00Z')), '2026-07-15');
 });
 
 test('yearly countdown rolls forward and handles leap day', () => {

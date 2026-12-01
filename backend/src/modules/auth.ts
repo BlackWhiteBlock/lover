@@ -228,7 +228,9 @@ export function registerAuth(app: FastifyInstance, context: AppContext) {
     return reply.code(result.isNewUser ? 201 : 200).send(result);
   });
 
-  app.post('/api/auth/refresh', async (request) => {
+  app.post('/api/auth/refresh', {
+    config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
+  }, async (request) => {
     const { refreshToken } = refreshSchema.parse(request.body);
     let claims: jwt.JwtPayload;
     try {
