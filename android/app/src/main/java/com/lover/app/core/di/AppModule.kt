@@ -4,6 +4,7 @@ import android.content.Context
 import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
 import com.lover.app.BuildConfig
 import com.lover.app.core.auth.PnvsLoginHelper
+import com.lover.app.core.data.AuthSessionStore
 import com.lover.app.core.data.TokenStore
 import com.lover.app.core.network.ApiHostAuthInterceptor
 import com.lover.app.core.network.ApiService
@@ -39,6 +40,10 @@ object AppModule {
     @Singleton
     fun pnvsLoginHelper(@ApplicationContext context: Context): PnvsLoginHelper =
         PnvsLoginHelper(context)
+
+    @Provides
+    @Singleton
+    fun authSessionStore(tokenStore: TokenStore): AuthSessionStore = tokenStore
 
     @Provides
     @Singleton
