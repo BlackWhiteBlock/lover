@@ -22,11 +22,13 @@ import {
 } from './HomeSections'
 import { TimelineGalleryContent } from './TimelineGallery'
 import { OutingPageParams } from './OutingPage'
-import { Area, curves } from '@kit.ArkUI'
+import { Area, curves, promptAction } from '@kit.ArkUI'
 import {
   EmptyCoupleCard, IncomingBindCard, BoundCoupleCard, ProfileSettingRow, bindInviterLabel,
 } from './ProfileSections'
 import { ThemeTransitionOverlay } from '../core/design/ThemeTransitionOverlay'
+import { Constants } from '../common/Constants'
+import { common, bundleManager, Want } from '@kit.AbilityKit'
 
 class NavItem {
   tab: MainTab = MainTab.HOME
@@ -1406,10 +1408,33 @@ struct ProfileTabContent {
   @State togetherDateState: string = ''
   @State boundSpaceName: string = '我们'
   @State hasPartnerState: boolean = false
+  @State versionName: string = '0.9.0'
   private vm: AppViewModel = AppViewModel.getInstance()
 
-  aboutToAppear(): void { this.reload() }
+  aboutToAppear(): void {
+    this.reload()
+    try {
+      this.versionName = bundleManager
+        .getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION)
+        .versionName
+    } catch (_e) {
+      this.versionName = '0.9.0'
+    }
+  }
   onEpoch(): void { this.reload() }
+
+  private async openExternal(uri: string): Promise<void> {
+    try {
+      const context = getContext(this) as common.UIAbilityContext
+      const want: Want = {
+        action: 'ohos.want.action.viewData',
+        uri: uri,
+      }
+      await context.startAbility(want)
+    } catch (_e) {
+      promptAction.showToast({ message: '暂时无法打开，请稍后重试' })
+    }
+  }
 
   reload(): void {
     const nextAvatar = this.vm.data.user?.avatarUrl ?? ''
@@ -1544,7 +1569,7 @@ struct ProfileTabContent {
             })
           }
 
-          Text('空间设置')
+          Text('关于 Lover')
             .fontSize(FontSizes.titleLarge)
             .fontFamily(Fonts.GARAMOND)
             .fontColor(this.mood.onSurface)
@@ -1553,21 +1578,39 @@ struct ProfileTabContent {
 
           ProfileSettingRow({
             mood: this.mood,
-            title: '空间装扮',
-            detail: '暖玫瑰 · 默认主题',
+            title: '用户协议',
+            detail: '查看用户协议',
+            iconGlyph: '▤',
+            onClick: () => {
+              void this.openExternal(`${Constants.API_BASE_URL}legal/terms`)
+            },
+          })
+          ProfileSettingRow({
+            mood: this.mood,
+            title: '隐私政策',
+            detail: '查看隐私政策',
+            iconGlyph: '◈',
+            onClick: () => {
+              void this.openExternal(`${Constants.API_BASE_URL}legal/privacy`)
+            },
+          })
+          ProfileSettingRow({
+            mood: this.mood,
+            title: '意见反馈',
+            detail: '帮助我们做得更好',
             iconGlyph: '◇',
+            onClick: () => {
+              void this.openExternal('mailto:support@loverlyy.space?subject=Lover%20%E6%84%8F%E8%A7%81%E5%8F%8D%E9%A6%88')
+            },
           })
           ProfileSettingRow({
             mood: this.mood,
-            title: '隐私控制',
-            detail: '仅情侣双方可见',
-            iconGlyph: '◎',
-          })
-          ProfileSettingRow({
-            mood: this.mood,
-            title: '关于 Lover',
-            detail: '版本 0.9.0',
+            title: '版本信息',
+            detail: `版本 ${this.versionName}`,
             iconGlyph: 'ⓘ',
+            onClick: () => {
+              promptAction.showToast({ message: `当前版本 ${this.versionName}` })
+            },
           })
 
           Column({ space: 10 }) {
