@@ -49,23 +49,6 @@ export const additionalOpenApiPaths = {
   '/api/media/read': ok('批量标记媒体已读', 'post'),
   '/api/letters/unread-summary': ok('信件未读摘要'),
   '/api/letters/{id}/open': withId('打开并标记信件已读', ['post']),
-  '/api/couple-binds': {
-    post: {
-      tags: ['Couples'],
-      summary: '按手机号发起绑定请求',
-      security: bearer,
-      requestBody: {
-        required: true,
-        content: { 'application/json': { schema: {
-          type: 'object', additionalProperties: false, required: ['phone'],
-          properties: { phone: { type: 'string' } },
-        } } },
-      },
-      responses: { '201': json, '409': json, '429': json },
-    },
-  },
-  '/api/couple-binds/pending': ok('查询收到和发出的绑定请求'),
-  '/api/couple-binds/{id}/accept': withId('接受绑定请求', ['post']),
   '/api/outing-place-images/{id}': {
     get: {
       tags: ['Outings'],

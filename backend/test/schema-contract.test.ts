@@ -20,6 +20,7 @@ test('reset script covers every application table', async () => {
   )).join('\n');
   const applicationTables = [...migrationSql.matchAll(/create table(?: if not exists)?\s+([a-z_]+)/gi)]
     .map((match) => match[1]!)
+    .filter((name) => !new RegExp(`drop table if exists\\s+${name}\\b`, 'i').test(migrationSql))
     .filter((name) => name !== 'schema_migrations')
     .sort();
   const resetSql = await fs.readFile(path.join(root, 'scripts/reset-test-data.sql'), 'utf8');

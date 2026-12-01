@@ -28,4 +28,5 @@
 \ir migrations/020_outing_cities.sql
 \ir migrations/021_outing_place_coordinates.sql
 \ir migrations/022_outing_invite_meet_at.sql
+\ir migrations/023_remove_legacy_couple_invites.sql
 \ir migrations/024_relationship_concurrency_guards.sql

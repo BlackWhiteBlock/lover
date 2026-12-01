@@ -613,13 +613,13 @@ private fun RespondStage(
 @Composable
 private fun PlaceCard(place: OutingPlace?, idle: String, distance: String? = null) {
     AnimatedContent(
-        targetState = place?.id ?: "idle",
+        targetState = place,
         transitionSpec = {
             (fadeIn(androidx.compose.animation.core.tween(700)) + scaleIn(initialScale = 0.96f)) togetherWith
                 fadeOut(androidx.compose.animation.core.tween(220))
         },
         label = "place",
-    ) {
+    ) { animatedPlace ->
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -627,7 +627,7 @@ private fun PlaceCard(place: OutingPlace?, idle: String, distance: String? = nul
                 .clip(RoundedCornerShape(34.dp)),
             contentAlignment = Alignment.Center,
         ) {
-            val remote = place?.imageUrl?.takeIf { it.isNotBlank() }
+            val remote = animatedPlace?.imageUrl?.takeIf { it.isNotBlank() }
             if (remote != null) {
                 AsyncImage(
                     model = signedMediaImageRequest(LocalContext.current, remote),
@@ -655,30 +655,30 @@ private fun PlaceCard(place: OutingPlace?, idle: String, distance: String? = nul
                         ),
                     ),
             )
-            if (place == null) {
+            if (animatedPlace == null) {
                 Text(idle, style = MaterialTheme.typography.headlineMedium, color = Color.White)
             } else {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.padding(28.dp),
                 ) {
-                    if (place.category.isNotBlank()) {
+                    if (animatedPlace.category.isNotBlank()) {
                         Text(
-                            place.category,
+                            animatedPlace.category,
                             color = Color.White.copy(alpha = 0.78f),
                             style = MaterialTheme.typography.labelSmall,
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                     }
-                    Text(place.name, style = MaterialTheme.typography.headlineMedium, color = Color.White, textAlign = TextAlign.Center)
+                    Text(animatedPlace.name, style = MaterialTheme.typography.headlineMedium, color = Color.White, textAlign = TextAlign.Center)
                     Spacer(modifier = Modifier.height(10.dp))
-                    Text(place.blurb, color = Color.White.copy(alpha = 0.92f), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
+                    Text(animatedPlace.blurb, color = Color.White.copy(alpha = 0.92f), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text(place.area, color = Color.White.copy(alpha = 0.78f), style = MaterialTheme.typography.labelSmall)
-                    if (place.address.isNotBlank()) {
+                    Text(animatedPlace.area, color = Color.White.copy(alpha = 0.78f), style = MaterialTheme.typography.labelSmall)
+                    if (animatedPlace.address.isNotBlank()) {
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            place.address,
+                            animatedPlace.address,
                             color = Color.White.copy(alpha = 0.72f),
                             style = MaterialTheme.typography.labelSmall,
                             textAlign = TextAlign.Center,
@@ -1068,5 +1068,6 @@ private class LocationHold(var best: Location?, var listener: LocationListener? 
 private fun providerEnabled(manager: LocationManager, provider: String): Boolean =
     runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false)
 
+@android.annotation.SuppressLint("MissingPermission")
 private fun knownLocation(manager: LocationManager, provider: String): Location? =
     runCatching { if (providerEnabled(manager, provider)) manager.getLastKnownLocation(provider) else null }.getOrNull()
