@@ -34,6 +34,32 @@ class NavItem {
   iconRes: Resource | null = null
 }
 
+enum LetterHistoryFilter {
+  ALL = 0,
+  RECEIVED = 1,
+  SENT = 2,
+  INSTANT = 3,
+  CAPSULE = 4,
+}
+
+class LetterHistoryFilterOption {
+  value: LetterHistoryFilter = LetterHistoryFilter.ALL
+  label: string = ''
+
+  constructor(value: LetterHistoryFilter, label: string) {
+    this.value = value
+    this.label = label
+  }
+}
+
+const LETTER_HISTORY_FILTERS: LetterHistoryFilterOption[] = [
+  new LetterHistoryFilterOption(LetterHistoryFilter.ALL, '全部'),
+  new LetterHistoryFilterOption(LetterHistoryFilter.RECEIVED, '收到'),
+  new LetterHistoryFilterOption(LetterHistoryFilter.SENT, '寄出'),
+  new LetterHistoryFilterOption(LetterHistoryFilter.INSTANT, '即时信'),
+  new LetterHistoryFilterOption(LetterHistoryFilter.CAPSULE, '时间胶囊'),
+]
+
 @Entry
 @Component
 struct MainPage {
@@ -1227,6 +1253,7 @@ struct LettersTabContent {
   @Prop mood: MoodPalette
   @Prop @Watch('onEpoch') uiEpoch: number
   @State letters: Letter[] = []
+  @State historyFilter: LetterHistoryFilter = LetterHistoryFilter.ALL
   private vm: AppViewModel = AppViewModel.getInstance()
 
   aboutToAppear(): void { this.reload() }
@@ -1235,6 +1262,25 @@ struct LettersTabContent {
 
   private viewerId(): string | null {
     return this.vm.data.user?.id ?? null
+  }
+
+  private filteredLetters(): Letter[] {
+    const viewerId = this.viewerId()
+    return this.letters.filter((item: Letter) => {
+      if (this.historyFilter === LetterHistoryFilter.RECEIVED) {
+        return viewerId !== null && item.senderId !== viewerId
+      }
+      if (this.historyFilter === LetterHistoryFilter.SENT) {
+        return viewerId !== null && item.senderId === viewerId
+      }
+      if (this.historyFilter === LetterHistoryFilter.INSTANT) {
+        return item.type === LetterType.INSTANT
+      }
+      if (this.historyFilter === LetterHistoryFilter.CAPSULE) {
+        return item.type === LetterType.CAPSULE
+      }
+      return true
+    })
   }
 
   private async onLetterClick(item: Letter): Promise<void> {
@@ -1276,6 +1322,31 @@ struct LettersTabContent {
         title: this.mood.solo ? '为爱信封' : '爱的信封',
         subtitle: this.mood.solo ? 'Letters to Love' : 'Secret Letters',
       })
+      Scroll() {
+        Row({ space: 8 }) {
+          ForEach(LETTER_HISTORY_FILTERS, (option: LetterHistoryFilterOption) => {
+            Text(option.label)
+              .fontSize(FontSizes.labelSmall)
+              .fontFamily(Fonts.LATO)
+              .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+              .borderRadius(16)
+              .backgroundColor(this.historyFilter === option.value ? this.mood.blush : this.mood.softSurface)
+              .fontColor(this.historyFilter === option.value ? this.mood.accent : this.mood.stone)
+              .border({
+                width: 1,
+                color: this.historyFilter === option.value ? this.mood.soft : this.mood.softOutline,
+              })
+              .onClick(() => {
+                this.historyFilter = option.value
+              })
+          }, (option: LetterHistoryFilterOption) => `letter_filter_${option.value}`)
+        }
+        .padding({ left: 18, right: 18, top: 0, bottom: 4 })
+      }
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
+      .width('100%')
       if (this.letters.length === 0) {
         Text('给 TA 写第一封信吧')
           .fontSize(FontSizes.bodyLarge)
@@ -1285,9 +1356,18 @@ struct LettersTabContent {
           .textAlign(TextAlign.Center)
           .layoutWeight(1)
           .margin({ top: 48 })
+      } else if (this.filteredLetters().length === 0) {
+        Text('这里还没有符合条件的信件')
+          .fontSize(FontSizes.bodyLarge)
+          .fontFamily(Fonts.LATO)
+          .fontColor(this.mood.stone)
+          .width('100%')
+          .textAlign(TextAlign.Center)
+          .layoutWeight(1)
+          .margin({ top: 48 })
       } else {
         List({ space: 14 }) {
-          ForEach(this.letters, (item: Letter) => {
+          ForEach(this.filteredLetters(), (item: Letter) => {
             ListItem() {
               Stack({ alignContent: Alignment.TopEnd }) {
                 Column({ space: 6 }) {
