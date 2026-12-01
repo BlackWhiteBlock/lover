@@ -8,7 +8,18 @@
 
 /* Begin PBXFileReference section */
 		B10000012E00000100000001 /* Lover.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Lover.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B20000012E00000200000001 /* LoverTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = LoverTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
+
+/* Begin PBXContainerItemProxy section */
+		B20000072E00000200000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = B100000C2E00000100000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B10000042E00000100000001;
+			remoteInfo = Lover;
+		};
+/* End PBXContainerItemProxy section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
 		B10000032E00000100000001 /* Exceptions for "Lover" folder in "Lover" target */ = {
@@ -29,10 +40,22 @@
 			path = Lover;
 			sourceTree = "<group>";
 		};
+		B20000022E00000200000001 /* LoverTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = LoverTests;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		B100000A2E00000100000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B20000042E00000200000001 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -46,6 +69,7 @@
 			isa = PBXGroup;
 			children = (
 				B10000022E00000100000001 /* Lover */,
+				B20000022E00000200000001 /* LoverTests */,
 				B10000072E00000100000001 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -54,6 +78,7 @@
 			isa = PBXGroup;
 			children = (
 				B10000012E00000100000001 /* Lover.app */,
+				B20000012E00000200000001 /* LoverTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -83,6 +108,29 @@
 			productReference = B10000012E00000100000001 /* Lover.app */;
 			productType = "com.apple.product-type.application";
 		};
+		B20000032E00000200000001 /* LoverTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B200000B2E00000200000001 /* Build configuration list for PBXNativeTarget "LoverTests" */;
+			buildPhases = (
+				B20000052E00000200000001 /* Sources */,
+				B20000042E00000200000001 /* Frameworks */,
+				B20000062E00000200000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				B20000082E00000200000001 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				B20000022E00000200000001 /* LoverTests */,
+			);
+			name = LoverTests;
+			packageProductDependencies = (
+			);
+			productName = LoverTests;
+			productReference = B20000012E00000200000001 /* LoverTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -94,6 +142,10 @@
 				TargetAttributes = {
 					B10000042E00000100000001 = {
 						CreatedOnToolsVersion = 16.0;
+					};
+					B20000032E00000200000001 = {
+						CreatedOnToolsVersion = 16.0;
+						TestTargetID = B10000042E00000100000001;
 					};
 				};
 			};
@@ -113,12 +165,20 @@
 			projectRoot = "";
 			targets = (
 				B10000042E00000100000001 /* Lover */,
+				B20000032E00000200000001 /* LoverTests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		B100000B2E00000100000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B20000062E00000200000001 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -135,7 +195,22 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		B20000052E00000200000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		B20000082E00000200000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B10000042E00000100000001 /* Lover */;
+			targetProxy = B20000072E00000200000001 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		B100000E2E00000100000001 /* Debug */ = {
@@ -237,6 +312,42 @@
 			};
 			name = Release;
 		};
+		B20000092E00000200000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.lover.appTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Lover.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Lover";
+			};
+			name = Debug;
+		};
+		B200000A2E00000200000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.lover.appTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Lover.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Lover";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -254,6 +365,15 @@
 			buildConfigurations = (
 				B100000E2E00000100000001 /* Debug */,
 				B100000F2E00000100000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B200000B2E00000200000001 /* Build configuration list for PBXNativeTarget "LoverTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B20000092E00000200000001 /* Debug */,
+				B200000A2E00000200000001 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
