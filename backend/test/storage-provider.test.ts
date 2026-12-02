@@ -171,5 +171,6 @@ test('migration executor orders all real migrations', async () => {
     '024_relationship_concurrency_guards.sql',
     '025_push_devices.sql',
     '026_outing_place_favorites.sql',
+    '027_outing_place_note.sql',
   ]);
 });
