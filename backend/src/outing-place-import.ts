@@ -55,7 +55,7 @@ export async function buildPlaceImportTemplate() {
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet('地点');
   sheet.addRow([...COLUMNS]);
-  sheet.addRow(['南京', '玄武湖', '经典必游', '玄武区', '玄武巷1号', '沿湖走走', 1, '', '玄武湖.jpg']);
+  sheet.addRow(['南京', '玄武湖', '经典必游', '玄武区', '玄武巷1号', '沿湖走走', 1, '', '01_玄武湖.jpg']);
   sheet.getRow(1).font = { bold: true };
   sheet.columns.forEach((column) => {
     column.width = 18;
@@ -216,7 +216,7 @@ function readRow(row: number, values: Record<(typeof COLUMNS)[number], string>, 
     draft.message = problem;
     return draft;
   }
-  const image = readImage(draft.imageName, images);
+  const image = readImage(draft.imageName, draft.sortOrder, images);
   if (image.problem || !image.stored) {
     draft.message = image.problem || '找不到图片';
     return draft;
@@ -257,10 +257,17 @@ function readActive(value: string) {
   return { value: false, problem: '上架请填「是」或「否」，空着则先下架' };
 }
 
-function readImage(name: string, images: Map<string, Buffer>) {
-  const found = images.get(name) ?? findImage(images, name);
-  if (!found) return { problem: '找不到图片' };
-  const mime = mimeFor(name, found);
+function readImage(name: string, sortOrder: number, images: Map<string, Buffer>) {
+  const named = splitIndexedFile(name);
+  if (named.index != null && named.index !== sortOrder) {
+    return { problem: '图片序号和排序不一致' };
+  }
+  const located = locateImage(images, name, sortOrder);
+  if (located.mismatch) return { problem: '图片序号和排序不一致' };
+  const found = located.body;
+  const fileName = located.fileName;
+  if (!found || !fileName) return { problem: '找不到图片' };
+  const mime = mimeFor(fileName, found);
   if (!mime) return { problem: '图片格式不对，请使用 JPG、PNG 或 WebP' };
   if (found.length > MAX_IMAGE_BYTES) return { problem: '图片不能超过 5MB' };
   const size = imageSize(found, mime);
@@ -270,10 +277,38 @@ function readImage(name: string, images: Map<string, Buffer>) {
   return { stored: { body: found, mime, warning } satisfies StoredImage, problem: '' };
 }
 
+function locateImage(images: Map<string, Buffer>, name: string, sortOrder: number) {
+  const exact = findImage(images, name);
+  if (exact) return { body: exact.body, fileName: exact.name, mismatch: false };
+  const bare = splitIndexedFile(name).index == null ? name : splitIndexedFile(name).bare;
+  const candidates = [`${String(sortOrder).padStart(2, '0')}_${bare}`, `${sortOrder}_${bare}`];
+  for (const candidate of candidates) {
+    const found = findImage(images, candidate);
+    if (found) return { body: found.body, fileName: found.name, mismatch: false };
+  }
+  for (const [key, body] of images) {
+    const file = splitIndexedFile(key);
+    if (file.bare.toLowerCase() !== bare.toLowerCase()) continue;
+    if (file.index === sortOrder) return { body, fileName: key, mismatch: false };
+    if (file.index != null) return { body: undefined, fileName: '', mismatch: true };
+  }
+  return { body: undefined, fileName: '', mismatch: false };
+}
+
+function splitIndexedFile(fileName: string) {
+  const base = fileName.split('/').pop() ?? fileName;
+  const dot = base.lastIndexOf('.');
+  const stem = dot > 0 ? base.slice(0, dot) : base;
+  const extension = dot > 0 ? base.slice(dot) : '';
+  const match = /^(\d+)_(.+)$/.exec(stem);
+  if (!match?.[2]) return { index: null as number | null, bare: base };
+  return { index: Number(match[1]), bare: `${match[2]}${extension}` };
+}
+
 function findImage(images: Map<string, Buffer>, name: string) {
   const lower = name.toLowerCase();
   for (const [key, body] of images) {
-    if (key.toLowerCase() === lower) return body;
+    if (key.toLowerCase() === lower) return { name: key, body };
   }
   return undefined;
 }

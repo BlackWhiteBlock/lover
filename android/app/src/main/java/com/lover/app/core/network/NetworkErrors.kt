@@ -25,11 +25,17 @@ fun Throwable.isUnauthorized(): Boolean {
 fun Throwable.toUserFacing(json: Json): BackendException = when (this) {
     is BackendException -> this
     is HttpException -> {
-        val parsed = response()?.errorBody()?.string()
+        val rawBody = response()?.errorBody()?.string().orEmpty()
+        val parsed = rawBody
+            .takeIf { it.isNotBlank() }
             ?.let { body -> runCatching { json.decodeFromString<ApiErrorEnvelope>(body) }.getOrNull() }
+        val request = response()?.raw()?.request
+        val target = request?.url?.let { "${it.host}${it.encodedPath}" }.orEmpty()
+        val detail = failureDetail(request?.method.orEmpty(), target, rawBody)
+        val headline = parsed?.error?.message ?: "服务器请求失败（${code()}）"
         BackendException(
             code = parsed?.error?.code ?: "HTTP_${code()}",
-            message = parsed?.error?.message ?: "服务器请求失败（${code()}）",
+            message = if (detail.isBlank()) headline else "$headline\n$detail",
             cause = this,
         )
     }
@@ -49,4 +55,14 @@ fun Throwable.toUserFacing(json: Json): BackendException = when (this) {
         cause = this,
     )
     else -> BackendException("CLIENT_ERROR", message ?: "操作失败", this)
+}
+
+private fun failureDetail(method: String, target: String, body: String): String {
+    val where = listOf(method, target).filter { it.isNotBlank() }.joinToString(" ")
+    val text = body
+        .replace(Regex("<[^>]+>"), " ")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+        .take(120)
+    return listOf(where, text).filter { it.isNotBlank() }.joinToString("\n")
 }

@@ -221,6 +221,7 @@ export interface JsonObject {
   role?: string | null
   mediaItemId?: string | null
   meetAt?: string | null
+  resolvedAt?: string | null
   place?: JsonObject | null
   placeName?: string | null
   assetCount?: number | null

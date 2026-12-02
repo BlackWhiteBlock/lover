@@ -286,6 +286,13 @@ function importStatusColor(status: string) {
   return 'error';
 }
 
+const placePagination = {
+  defaultPageSize: 20,
+  pageSizeOptions: ['10', '20', '50'],
+  showSizeChanger: true,
+  showTotal: (total: number) => `共 ${total} 个地点`,
+};
+
 const importColumns = [
   { dataIndex: 'row', title: '行', width: 64 },
   { dataIndex: 'city', title: '城市' },
@@ -307,7 +314,12 @@ onMounted(load);
       <Button @click="downloadTemplate">下载模板</Button>
       <Button @click="openImport">批量导入</Button>
     </Space>
-    <Table :columns="columns" :data-source="items" :pagination="false" row-key="id">
+    <Table
+      :columns="columns"
+      :data-source="items"
+      :pagination="placePagination"
+      row-key="id"
+    >
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === 'image'">
           <Image
@@ -389,7 +401,7 @@ onMounted(load);
       @cancel="closeImport"
     >
       <p class="spec">
-        把「地点.xlsx」和 images 文件夹打成一个 zip。图片列填文件名，例如 玄武湖.jpg。同一城市的同名地点会整行跳过。上架填「是」才上架，空着或「否」先下架。表格里的新类型会自动启用，新城市和新区域也会记下来。有地址的地点会在导入时向天地图查询坐标。
+        把「地点.xlsx」和 images 文件夹打成一个 zip。图片文件名用排序序号加地点名，例如 01_中山陵.jpg，序号要和这一行的排序一致，一位数前面补 0。图片列可以填这个完整文件名，也可以只填 中山陵.jpg。同一城市的同名地点会整行跳过。上架填「是」才上架，空着或「否」先下架。表格里的新类型会自动启用，新城市和新区域也会记下来。有地址的地点会在导入时向天地图查询坐标。
       </p>
       <input
         ref="importInput"

@@ -118,6 +118,25 @@ test('template contains the place columns and one example', async () => {
   );
   assert.equal(sheet.getRow(2).getCell(2).text, '玄武湖');
   assert.equal(sheet.getRow(2).getCell(8).text, '');
+  assert.equal(sheet.getRow(2).getCell(9).text, '01_玄武湖.jpg');
+});
+
+test('an image named with the sort prefix matches that row', async () => {
+  const xlsx = await workbookBuffer([
+    ['南京', '中山陵', '经典必游', '玄武区', '石象路7号', '台阶很长', '1', '是', '中山陵.png'],
+    ['南京', '美龄宫', '经典必游', '玄武区', '', '林荫很安静', '2', '', '02_美龄宫.png'],
+    ['南京', '灵谷寺', '经典必游', '玄武区', '', '松林很静', '3', '', '01_灵谷寺.png'],
+  ]);
+  const zip = await zipOf(xlsx, {
+    '01_中山陵.png': widePng(),
+    '02_美龄宫.png': png,
+    '01_灵谷寺.png': png,
+  });
+  const { db } = memoryDb();
+  const report = await previewPlaceImport(db as never, zip);
+  assert.equal(rowOf(report, '中山陵').status, 'create');
+  assert.equal(rowOf(report, '美龄宫').status, 'create');
+  assert.equal(rowOf(report, '灵谷寺').message, '图片序号和排序不一致');
 });
 
 test('preview marks new rows, duplicates, missing images and bad files', async () => {

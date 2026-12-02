@@ -106,7 +106,7 @@ export class HttpClient {
         throw new BackendException('UNAUTHORIZED', '会话已失效，请重新登录')
       }
       if (response.responseCode < 200 || response.responseCode >= 300) {
-        throw this.parseError(respData, response.responseCode)
+        throw this.parseError(respData, response.responseCode, this.methodName(method), this.requestTarget(url))
       }
       if (!respData || respData.length === 0) {
         return {} as JsonObject
@@ -118,20 +118,50 @@ export class HttpClient {
     }
   }
 
-  private parseError(respData: string, statusCode: number): BackendException {
+  private parseError(respData: string, statusCode: number, method: string, target: string): BackendException {
+    const detail = this.failureDetail(method, target, respData)
     try {
       const parsed = JSON.parse(respData) as JsonObject
       const apiError = parsed.error as JsonObject
       if (apiError) {
+        const headline = (apiError.message as string) ?? `服务器请求失败（${statusCode}）`
         return new BackendException(
           (apiError.code as string) ?? `HTTP_${statusCode}`,
-          (apiError.message as string) ?? `服务器请求失败（${statusCode}）`
+          detail.length > 0 ? `${headline}\n${detail}` : headline
         )
       }
     } catch (_e) {
       // ignore parse error
     }
-    return new BackendException(`HTTP_${statusCode}`, `服务器请求失败（${statusCode}）`)
+    const headline = `服务器请求失败（${statusCode}）`
+    return new BackendException(
+      `HTTP_${statusCode}`,
+      detail.length > 0 ? `${headline}\n${detail}` : headline
+    )
+  }
+
+  private methodName(method: http.RequestMethod | string): string {
+    if (method === http.RequestMethod.GET) return 'GET'
+    if (method === http.RequestMethod.POST) return 'POST'
+    if (method === http.RequestMethod.PUT) return 'PUT'
+    if (method === http.RequestMethod.DELETE) return 'DELETE'
+    return 'HTTP'
+  }
+
+  private requestTarget(url: string): string {
+    const noQuery = url.split('?')[0]
+    return noQuery
+  }
+
+  private failureDetail(method: string, target: string, body: string): string {
+    const where = `${method} ${target}`.trim()
+    let text = body.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+    if (text.length > 120) {
+      text = text.substring(0, 120)
+    }
+    if (where.length === 0) return text
+    if (text.length === 0) return where
+    return `${where}\n${text}`
   }
 
   private async tryRefresh(): Promise<string | null> {

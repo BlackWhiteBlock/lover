@@ -370,7 +370,7 @@ final class APIClient {
         let (responseData, response) = try await urlSession.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
-            throw parseError(data: responseData, status: status)
+            throw parseError(data: responseData, status: status, method: "POST", path: requestTarget(url))
         }
     }
 
@@ -401,7 +401,7 @@ final class APIClient {
             }
             return try decoder.decode(T.self, from: data)
         }
-        throw parseError(data: data, status: status)
+        throw parseError(data: data, status: status, method: method, path: path)
     }
 
     private func executeData(method: String, path: String, body: Data?, token: String?) async throws -> (Data, Int) {
@@ -457,7 +457,7 @@ final class APIClient {
                 throw BackendError(code: "DECODE", message: "服务器响应无法解析")
             }
         }
-        throw parseError(data: data, status: status)
+        throw parseError(data: data, status: status, method: method, path: path)
     }
 
     private func refreshSingleFlight(failedAccessToken: String?) async throws {
@@ -492,7 +492,7 @@ final class APIClient {
                 if Self.shouldInvalidateSessionAfterRefresh(status: status) {
                     invalidateSessionIfCurrent(refreshToken: refresh, failedAccessToken: failedAccessToken)
                 }
-                throw parseError(data: data, status: status)
+                throw parseError(data: data, status: status, method: "POST", path: "api/auth/refresh")
             }
             let tokens = try decoder.decode(TokenResponse.self, from: data)
             sessionStore.saveTokens(access: tokens.accessToken, refresh: tokens.refreshToken, holdSession: true)
@@ -559,11 +559,29 @@ final class APIClient {
         return url.scheme == base.scheme && url.host == base.host && url.port == base.port
     }
 
-    private func parseError(data: Data, status: Int) -> BackendError {
+    private func parseError(data: Data, status: Int, method: String = "", path: String = "") -> BackendError {
+        let detail = failureDetail(method: method, path: path, data: data)
         if let envelope = try? decoder.decode(ApiErrorEnvelope.self, from: data) {
-            return BackendError(code: envelope.error.code, message: envelope.error.message)
+            let message = detail.isEmpty ? envelope.error.message : "\(envelope.error.message)\n\(detail)"
+            return BackendError(code: envelope.error.code, message: message)
         }
-        return BackendError(code: "HTTP_\(status)", message: "服务器请求失败（\(status)）")
+        let headline = "服务器请求失败（\(status)）"
+        let message = detail.isEmpty ? headline : "\(headline)\n\(detail)"
+        return BackendError(code: "HTTP_\(status)", message: message)
+    }
+
+    private func requestTarget(_ url: URL) -> String {
+        let host = url.host ?? ""
+        return host + url.path
+    }
+
+    private func failureDetail(method: String, path: String, data: Data) -> String {
+        let whereText = [method, path].filter { !$0.isEmpty }.joined(separator: " ")
+        let raw = String(data: data, encoding: .utf8) ?? ""
+        let stripped = raw.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
+        let text = stripped.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        let excerpt = String(text.prefix(120))
+        return [whereText, excerpt].filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
     private func networkError(_ error: Error) -> BackendError {
