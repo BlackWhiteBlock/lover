@@ -63,6 +63,16 @@ struct OutingHistoryPage: Decodable {
     var items: [OutingHistoryItem] = []
 }
 
+struct HereBody: Encodable {
+    var latitude: Double
+    var longitude: Double
+}
+
+struct HereAddress: Decodable {
+    var city: String = ""
+    var detail: String = ""
+}
+
 struct CreateOutingBody: Encodable {
     var placeId: String
     var recordMemory: Bool
@@ -160,6 +170,7 @@ struct OutingPlayView: View {
     @State private var showSkipHint = false
     @State private var radiusKm: Int?
     @State private var here: CLLocationCoordinate2D?
+    @State private var hereDetail = ""
     @State private var drawnId: String?
     @State private var seenIds: Set<String> = []
     @State private var recordMemory = true
@@ -264,9 +275,21 @@ struct OutingPlayView: View {
 
     private var cityRow: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("南京")
-                .font(.system(size: 22, weight: .regular, design: .serif))
-                .foregroundStyle(mood.accent)
+            HStack(alignment: .lastTextBaseline) {
+                Text("南京")
+                    .font(.system(size: 22, weight: .regular, design: .serif))
+                    .foregroundStyle(mood.accent)
+                if !hereDetail.isEmpty {
+                    MarqueeText(text: hereDetail, color: mood.stone)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Spacer(minLength: 8)
+                }
+                Button("使用当前位置") { Task { await useCity() } }
+                    .font(.system(size: 15))
+                    .foregroundStyle(mood.soft)
+                    .buttonStyle(.plain)
+            }
         }
     }
 
@@ -662,6 +685,21 @@ struct OutingPlayView: View {
         keepDrawn(in: drawPool)
     }
 
+    private func useCity() async {
+        guard let location = await locator.request(),
+              location.horizontalAccuracy > 0,
+              location.horizontalAccuracy <= 50 else {
+            hereDetail = ""
+            return
+        }
+        here = location.coordinate
+        let described = try? await repository.describeHere(
+            latitude: location.coordinate.latitude,
+            longitude: location.coordinate.longitude
+        )
+        hereDetail = described?.detail ?? ""
+    }
+
     private func run(_ success: String, _ work: () async throws -> Void) async {
         if busy { return }
         busy = true
@@ -681,6 +719,44 @@ private extension CurrentOutingPage {
     var takeIfPending: OutingInviteDTO? {
         guard let invite, invite.status == "pending" else { return nil }
         return invite
+    }
+}
+
+private struct MarqueeText: View {
+    let text: String
+    let color: Color
+    @State private var shift: CGFloat = 0
+
+    var body: some View {
+        GeometryReader { geo in
+            let textWidth = measuredWidth()
+            let travel = max(0, textWidth - geo.size.width)
+            Text(text)
+                .font(.system(size: 10))
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .fixedSize()
+                .offset(x: -shift)
+                .onAppear { run(travel: travel) }
+                .onChange(of: text) { _, _ in
+                    shift = 0
+                    run(travel: travel)
+                }
+        }
+        .frame(height: 14)
+        .clipped()
+    }
+
+    private func measuredWidth() -> CGFloat {
+        let font = UIFont.systemFont(ofSize: 10)
+        return ceil((text as NSString).size(withAttributes: [.font: font]).width)
+    }
+
+    private func run(travel: CGFloat) {
+        guard travel > 4 else { return }
+        withAnimation(.linear(duration: Double(travel) / 24).delay(0.6).repeatForever(autoreverses: true)) {
+            shift = travel
+        }
     }
 }
 

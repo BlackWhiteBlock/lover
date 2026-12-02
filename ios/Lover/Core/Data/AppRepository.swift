@@ -209,6 +209,10 @@ final class AppRepository {
         try await api.outingHistory().items
     }
 
+    func describeHere(latitude: Double, longitude: Double) async throws -> HereAddress {
+        try await api.describeHere(latitude: latitude, longitude: longitude)
+    }
+
     func createOuting(placeId: String, recordMemory: Bool, meetAt: String) async throws {
         _ = try await api.createOuting(placeId: placeId, recordMemory: recordMemory, meetAt: meetAt)
     }

@@ -3,6 +3,7 @@
  * Mirror of Android's ApiService.kt (Retrofit interface).
  */
 import { HttpClient } from './HttpClient'
+import { HereQuery } from '../model/Models'
 import type {
   SendSmsRequest, SendSmsResponse, LoginRequest, AuthResponse,
   PnvsSdkInfoResponse, PnvsLoginRequest,
@@ -20,7 +21,7 @@ import type {
   ItemPage, DailyQuote, PartnerActivityPage, MarkActivityReadRequest,
   MarkActivityReadResponse, CoupleSpace,
   MediaYearsResponse, MediaUnreadSummary, MediaUnreadPage, MarkMediaReadRequest,
-  OutingPlaceCategoryList, OutingPlacesResponse, CurrentOutingResponse, PendingOutingList, OutingInvite, CreateOutingRequest,
+  OutingPlaceCategoryList, OutingPlacesResponse, CurrentOutingResponse, PendingOutingList, OutingInvite, CreateOutingRequest, HereAddress,
   VisitedPlacesResponse, OutingHistoryResponse,
   RegisterPushRequest, UnregisterPushRequest,
 } from '../model/Models'
@@ -316,6 +317,13 @@ export class ApiService {
 
   async pendingOutingMemories(): Promise<PendingOutingList> {
     return this.http.get<PendingOutingList>('api/outings/pending-memories')
+  }
+
+  async describeHere(latitude: number, longitude: number): Promise<HereAddress> {
+    const body = new HereQuery()
+    body.latitude = latitude
+    body.longitude = longitude
+    return this.http.post<HereAddress>('api/outings/here', body as Object)
   }
 
   async createOuting(request: CreateOutingRequest): Promise<OutingInvite> {

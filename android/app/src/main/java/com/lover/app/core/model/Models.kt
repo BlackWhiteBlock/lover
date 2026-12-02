@@ -505,6 +505,18 @@ data class OutingHistoryItem(
 data class OutingHistoryResponse(val items: List<OutingHistoryItem> = emptyList())
 
 @Serializable
+data class HereAddress(
+    val city: String = "",
+    val detail: String = "",
+)
+
+@Serializable
+data class DescribeHereRequest(
+    val latitude: Double,
+    val longitude: Double,
+)
+
+@Serializable
 data class CreateOutingRequest(
     val placeId: String,
     val recordMemory: Boolean = true,

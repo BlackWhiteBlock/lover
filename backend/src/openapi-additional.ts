@@ -65,6 +65,7 @@ export const additionalOpenApiPaths = {
   '/api/outings/current': ok('当前待处理邀约'),
   '/api/outings/history': ok('邀约记录'),
   '/api/outings/pending-memories': ok('待补全出行时光'),
+  '/api/outings/here': ok('当前位置街道', 'post'),
   '/api/push/device': ok('登记推送设备', 'put'),
   '/api/push/device/unregister': ok('取消推送设备', 'post'),
   '/api/outings': {

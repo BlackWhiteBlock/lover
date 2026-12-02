@@ -962,6 +962,9 @@ class AppRepository @Inject constructor(
     suspend fun outingHistory(): List<OutingHistoryItem> =
         call { api.outingHistory() }.items
 
+    suspend fun describeHere(latitude: Double, longitude: Double): HereAddress =
+        call { api.describeHere(DescribeHereRequest(latitude, longitude)) }
+
     suspend fun createOuting(placeId: String, recordMemory: Boolean = true, meetAt: String): OutingInvite {
         val created = call { api.createOuting(CreateOutingRequest(placeId, recordMemory, meetAt)) }
         refreshOutingState(true)

@@ -7,8 +7,14 @@ import { readOutingPlaceImage, signOutingPlaceImage } from '../outing-place-imag
 import { userCalendarDate } from '../domain.js';
 import { getActiveCoupleLink, partnerIdFromLink } from './spaces.js';
 import { notifyUser } from '../push.js';
+import { reverseGeocodeHere } from '../tianditu.js';
 
 const idSchema = z.object({ id: z.string().uuid() }).strict();
+const hereSchema = z.object({
+  latitude: z.number().gte(-90).lte(90),
+  longitude: z.number().gte(-180).lte(180),
+}).strict();
+
 const createSchema = z.object({
   placeId: z.string().uuid(),
   recordMemory: z.boolean().default(true),
@@ -241,6 +247,13 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
       [link.id],
     );
     return { items: result.rows };
+  });
+
+  app.post('/api/outings/here', { preHandler: auth }, async (request) => {
+    await requireLink(context, request.user.id);
+    const input = hereSchema.parse(request.body);
+    const address = await reverseGeocodeHere(context.config, input.latitude, input.longitude).catch(() => null);
+    return address ?? { city: '', detail: '' };
   });
 
   app.post('/api/outings', { preHandler: auth }, async (request, reply) => {

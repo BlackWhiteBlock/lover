@@ -47,6 +47,7 @@ struct OutingPage {
   @State hereLat: number = 0
   @State hereLng: number = 0
   @State hasHere: boolean = false
+  @State hereDetail: string = ''
   @State recordMemory: boolean = true
   @State categoryOpen: boolean = false
   @State distanceOpen: boolean = false
@@ -453,6 +454,30 @@ struct OutingPage {
     return `约 ${text} 公里`
   }
 
+  private async useLocation(): Promise<void> {
+    try {
+      const context = getContext(this) as common.UIAbilityContext
+      const atManager = abilityAccessCtrl.createAtManager()
+      await atManager.requestPermissionsFromUser(context, [
+        'ohos.permission.APPROXIMATELY_LOCATION',
+        'ohos.permission.LOCATION',
+      ])
+      const location = await geoLocationManager.getCurrentLocation({
+        priority: geoLocationManager.LocationRequestPriority.ACCURACY,
+        scenario: geoLocationManager.LocationRequestScenario.UNSET,
+        maxAccuracy: 50,
+      })
+      if (!(location.accuracy > 0 && location.accuracy <= 50)) {
+        this.hereDetail = ''
+        return
+      }
+      const described = await this.vm.repository.describeHere(location.latitude, location.longitude)
+      this.hereDetail = described.detail ?? ''
+    } catch (_e) {
+      this.hereDetail = ''
+    }
+  }
+
   private async run(action: () => Promise<void>, success: string): Promise<void> {
     if (this.busy) {
       return
@@ -672,13 +697,32 @@ struct OutingPage {
     Scroll() {
       Column({ space: 12 }) {
         Row() {
-            Text('南京')
-              .fontSize(FontSizes.titleLarge)
-              .fontColor(this.mood.accent)
+            Row() {
+              Text('南京')
+                .fontSize(FontSizes.titleLarge)
+                .fontColor(this.mood.accent)
+              if (this.hereDetail.length > 0) {
+                Text(this.hereDetail)
+                  .fontSize(10)
+                  .fontColor(this.mood.stone)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.MARQUEE })
+                  .margin({ left: 6 })
+                  .layoutWeight(1)
+              }
+            }
+            .layoutWeight(1)
+            .alignItems(VerticalAlign.Bottom)
+            .padding({ left: 12 })
+            Text('使用当前位置')
+              .fontSize(FontSizes.bodyMedium)
+              .fontColor(this.mood.soft)
+              .padding({ left: 10, right: 2, top: 6, bottom: 6 })
+              .onClick(() => { void this.useLocation() })
           }
           .width('100%')
+          .justifyContent(FlexAlign.SpaceBetween)
           .alignItems(VerticalAlign.Bottom)
-          .padding({ left: 12 })
           .margin({ top: 4 })
         if (this.invite === null) {
           Row({ space: 10 }) {

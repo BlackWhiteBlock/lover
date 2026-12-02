@@ -124,6 +124,15 @@ final class APIClient {
         try await send(OutingHistoryPage.self, method: "GET", path: "api/outings/history")
     }
 
+    func describeHere(latitude: Double, longitude: Double) async throws -> HereAddress {
+        try await sendJSON(
+            HereAddress.self,
+            method: "POST",
+            path: "api/outings/here",
+            body: HereBody(latitude: latitude, longitude: longitude)
+        )
+    }
+
     func createOuting(placeId: String, recordMemory: Bool, meetAt: String) async throws -> OutingInviteDTO {
         try await sendJSON(
             OutingInviteDTO.self,
