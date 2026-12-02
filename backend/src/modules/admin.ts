@@ -835,7 +835,7 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
     return result;
   });
 
-  const importJobs = new Map<string, {
+  type PlaceImportJobState = {
     createdAt: number;
     done: number;
     error: string | null;
@@ -843,7 +843,8 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
     report: Awaited<ReturnType<typeof confirmPlaceImport>> | null;
     status: 'done' | 'failed' | 'running';
     total: number;
-  }>();
+  };
+  const importJobs = new Map<string, PlaceImportJobState>();
 
   app.post('/api/admin/outing-places/import-jobs', auth, async (request) => {
     const admin = requireAdmin(request);
@@ -853,9 +854,9 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
     }
     const zip = await readImportZip(request);
     const id = randomBytes(16).toString('hex');
-    const job = {
+    const job: PlaceImportJobState = {
       id,
-      status: 'running' as const,
+      status: 'running',
       done: 0,
       total: 0,
       report: null,
