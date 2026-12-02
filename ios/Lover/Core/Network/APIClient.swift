@@ -120,6 +120,16 @@ final class APIClient {
         try await send(CurrentOutingPage.self, method: "GET", path: "api/outings/current")
     }
 
+    func unreadPartnerActivity() async throws -> PartnerActivityPage {
+        try await send(PartnerActivityPage.self, method: "GET", path: "api/activity?unreadOnly=true&limit=20")
+    }
+
+    func markPartnerActivityRead(ids: [String]) async throws {
+        struct Ack: Decodable { var ok: Bool? }
+        struct Body: Encodable { var ids: [String] }
+        _ = try await sendJSON(Ack.self, method: "POST", path: "api/activity/read", body: Body(ids: ids))
+    }
+
     func outingHistory() async throws -> OutingHistoryPage {
         try await send(OutingHistoryPage.self, method: "GET", path: "api/outings/history")
     }

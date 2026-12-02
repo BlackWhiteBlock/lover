@@ -7,13 +7,17 @@ export type PartnerActivityType =
   | 'letter_instant'
   | 'letter_capsule'
   | 'media_created'
-  | 'anniversary_created';
+  | 'anniversary_created'
+  | 'outing_invited'
+  | 'outing_accepted'
+  | 'outing_declined'
+  | 'outing_cancelled';
 
 type EmitInput = {
   actorId: string;
   actorNickname: string;
   type: PartnerActivityType;
-  entityType: 'letter' | 'media' | 'anniversary';
+  entityType: 'letter' | 'media' | 'anniversary' | 'outing';
   entityId: string;
   title: string;
   payload?: Record<string, unknown>;

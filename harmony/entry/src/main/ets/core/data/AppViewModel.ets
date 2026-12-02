@@ -9,7 +9,7 @@ import { TokenStore } from './TokenStore'
 import { isUnauthorized } from '../network/NetworkErrors'
 import { MediaPicker, PickedMediaFile } from '../media/MediaPicker'
 import {
-  AppState, AnniversaryType, Letter, LetterType, MediaItem, MediaFileInput,
+  AppState, AnniversaryType, Letter, LetterType, MediaItem, MediaFileInput, PartnerActivityEvent,
   UserLookupResponse, MediaAssetOrderItem, MediaEditStep, MediaUnreadPage,
 } from '../model/Models'
 import { common } from '@kit.AbilityKit'
@@ -275,12 +275,25 @@ export class AppViewModel {
     void this.repository.syncPushDevice()
   }
 
+  /** 极光把通知送进前台时，立刻滑出顶部提示，并刷新邀请卡片。 */
+  showPushAlert(text: string): void {
+    const alert = text.trim()
+    if (alert.length === 0) return
+    this.noticeMessage = alert
+    this.armNoticeAutoDismiss()
+    void this.repository.refreshOutingState(this.tokenStore.snapshot.linked).then(() => {
+      this.bumpUi()
+    })
+    this.bumpUi()
+  }
+
   async refreshSessionQuietly(): Promise<void> {
     if (!this.tokenStore.snapshot.accessToken) return
     try {
       await this.repository.refreshAll()
       await this.refreshMediaUnreadBadge()
       await this.refreshLetterUnreadBadge()
+      await this.surfacePartnerNotices()
       this.bumpUi()
       await this.repository.syncPushDevice()
     } catch (_e) { /* quiet */ }
@@ -838,6 +851,22 @@ export class AppViewModel {
     this.errorMessage = null
     this.successMessage = null
     this.noticeMessage = null
+  }
+
+  private async surfacePartnerNotices(): Promise<boolean> {
+    const items = await this.repository.fetchUnreadPartnerActivity()
+    const outing = items.filter((item: PartnerActivityEvent) =>
+      item.type.startsWith('outing_') && item.title.length > 0)
+    if (outing.length === 0) return false
+    this.noticeMessage = outing[0].title
+    this.armNoticeAutoDismiss()
+    const ids: string[] = []
+    for (const item of outing) {
+      if (item.id.length > 0) ids.push(item.id)
+    }
+    await this.repository.markPartnerActivityRead(ids)
+    await this.repository.refreshOutingState(true)
+    return true
   }
 
   clearNotice(): void {

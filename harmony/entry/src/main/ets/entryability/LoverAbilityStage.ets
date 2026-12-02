@@ -1,5 +1,5 @@
 import { AbilityStage } from '@kit.AbilityKit'
-import { JPushInterface, CallBackMsg } from '@jg/push'
+import { JPushInterface, CallBackMsg, JMessage } from '@jg/push'
 import { AppViewModel } from '../core/data/AppViewModel'
 import { PushBridge } from '../core/push/PushBridge'
 
@@ -11,6 +11,22 @@ class LoverPushCallback extends CallBackMsg {
     PushBridge.registrationId = registrationId
     try {
       AppViewModel.getInstance().uploadPushDevice()
+    } catch (_e) { /* 还没进到主界面 */ }
+  }
+
+  /** 正在使用 App 时，极光通道把通知送进这里，直接滑出顶部提示。 */
+  onArrivedMessage(jMessage: JMessage): void {
+    LoverPushCallback.showAlert(jMessage.content ?? '')
+  }
+
+  onUnShowMessage(jMessage: JMessage): void {
+    LoverPushCallback.showAlert(jMessage.content ?? '')
+  }
+
+  private static showAlert(content: string): void {
+    if (content.trim().length === 0) return
+    try {
+      AppViewModel.getInstance().showPushAlert(content)
     } catch (_e) { /* 还没进到主界面 */ }
   }
 }

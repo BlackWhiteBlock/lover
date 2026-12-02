@@ -160,11 +160,25 @@ final class AppRepository {
         guard bootstrapped, session.accessToken != nil, session.sessionLoaded, !restoring else { return }
         do {
             try await refreshHomeEssentials(fetchMe: true)
+            await surfacePartnerNotices()
         } catch {
             if let backend = error as? BackendError, backend.isUnauthorized || session.accessToken == nil {
                 notices.clear()
             }
         }
+    }
+
+    private func surfacePartnerNotices() async {
+        guard session.linked else { return }
+        guard let page = try? await api.unreadPartnerActivity() else { return }
+        let outing = page.items.filter { $0.type.hasPrefix("outing_") && !$0.title.isEmpty }
+        guard let first = outing.first else { return }
+        notices.info(first.title)
+        let ids = outing.map(\.id).filter { !$0.isEmpty }
+        if !ids.isEmpty {
+            _ = try? await api.markPartnerActivityRead(ids: ids)
+        }
+        await refreshOutingState()
     }
 
     func markRevealShown(_ linkId: String) {

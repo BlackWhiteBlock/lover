@@ -53,6 +53,16 @@ struct CurrentOutingPage: Decodable {
     var invite: OutingInviteDTO?
 }
 
+struct PartnerActivityItem: Decodable {
+    var id: String = ""
+    var type: String = ""
+    var title: String = ""
+}
+
+struct PartnerActivityPage: Decodable {
+    var items: [PartnerActivityItem] = []
+}
+
 struct OutingHistoryItem: Decodable, Identifiable {
     var id: String
     var status: String = ""

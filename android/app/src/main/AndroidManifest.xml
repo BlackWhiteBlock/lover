@@ -67,6 +67,16 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Lover"
         android:usesCleartextTraffic="${usesCleartextTraffic}">
+        <receiver
+            android:name=".core.push.LoverPushReceiver"
+            android:enabled="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="cn.jpush.android.intent.RECEIVER_MESSAGE" />
+                <category android:name="${applicationId}" />
+            </intent-filter>
+        </receiver>
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

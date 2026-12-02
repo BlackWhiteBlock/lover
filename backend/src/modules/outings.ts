@@ -5,8 +5,9 @@ import { badRequest, conflict, forbidden, notFound } from '../errors.js';
 import { canCompleteOuting, outingRole } from '../outing-rules.js';
 import { readOutingPlaceImage, signOutingPlaceImage } from '../outing-place-image.js';
 import { userCalendarDate } from '../domain.js';
-import { getActiveCoupleLink, partnerIdFromLink } from './spaces.js';
+import { getActiveCoupleLink, partnerIdFromLink, type CoupleLinkRow } from './spaces.js';
 import { notifyUser } from '../push.js';
+import { emitPartnerActivity } from './activity.js';
 import { reverseGeocodeHere } from '../tianditu.js';
 
 const idSchema = z.object({ id: z.string().uuid() }).strict();
@@ -125,6 +126,59 @@ async function requireLink(context: AppContext, userId: string) {
   const link = await getActiveCoupleLink(context, userId);
   if (!link) throw forbidden('绑定另一半后才能一起去玩');
   return link;
+}
+
+function outingAlert(kind: 'invited' | 'accepted' | 'declined' | 'cancelled', placeName: string) {
+  const place = placeName.trim() || '这个地方';
+  if (kind === 'invited') return `对方邀请你去${place}`;
+  if (kind === 'accepted') return `对方已经答应了你去${place}的约会邀请`;
+  if (kind === 'declined') return `对方下次再说，先不去${place}了`;
+  return `对方取消了去${place}的邀请`;
+}
+
+async function tellPartner(
+  context: AppContext,
+  actorId: string,
+  actorNickname: string,
+  link: CoupleLinkRow,
+  inviteId: string,
+  kind: 'invited' | 'accepted' | 'declined' | 'cancelled',
+  placeName: string,
+) {
+  const title = outingAlert(kind, placeName);
+  const type = kind === 'invited'
+    ? 'outing_invited'
+    : kind === 'accepted'
+      ? 'outing_accepted'
+      : kind === 'declined'
+        ? 'outing_declined'
+        : 'outing_cancelled';
+  try {
+    await emitPartnerActivity(context, {
+      actorId,
+      actorNickname,
+      type,
+      entityType: 'outing',
+      entityId: inviteId,
+      title,
+      link,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'activity failed';
+    console.error(`partner activity ${message}`);
+  }
+  await notifyUser(context, partnerIdFromLink(link, actorId), '新消息', title);
+}
+
+async function invitePlaceName(context: AppContext, inviteId: string) {
+  const row = await context.db.query<{ name: string }>(
+    `select p.name
+     from outing_invites i
+     join outing_places p on p.id = i.place_id
+     where i.id = $1`,
+    [inviteId],
+  );
+  return row.rows[0]?.name ?? '';
 }
 
 export function registerOutings(app: FastifyInstance, context: AppContext, auth: AuthHandler) {
@@ -335,8 +389,8 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
         [link.id, request.user.id, recipientId, input.placeId, input.recordMemory, meetAt],
       );
       const invite = created.rows[0]!;
-      const placeName = place.rows[0]?.name ?? '一个地方';
-      await notifyUser(context, recipientId, '新消息', `对方邀请你去${placeName}玩`);
+      const placeName = place.rows[0]?.name ?? '';
+      await tellPartner(context, request.user.id, request.user.nickname, link, invite.id, 'invited', placeName);
       return reply.code(201).send(await presentInvite(context, invite, request.user.id));
     } catch (error) {
       if (isUniqueViolation(error)) {
@@ -356,7 +410,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
       [id, link.id, request.user.id],
     );
     if (!result.rowCount) throw conflict('OUTING_CLOSED', '邀约已处理');
-    await notifyUser(context, partnerIdFromLink(link, request.user.id), '新消息', '对方取消了这次邀请');
+    await tellPartner(context, request.user.id, request.user.nickname, link, id, 'cancelled', await invitePlaceName(context, id));
     return { ok: true };
   });
 
@@ -370,7 +424,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
       [id, link.id, request.user.id],
     );
     if (!result.rowCount) throw conflict('OUTING_CLOSED', '邀约已处理');
-    await notifyUser(context, partnerIdFromLink(link, request.user.id), '新消息', '对方下次再说');
+    await tellPartner(context, request.user.id, request.user.nickname, link, id, 'declined', await invitePlaceName(context, id));
     return { ok: true };
   });
 
@@ -430,7 +484,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
           mediaDate: today,
         };
       });
-      await notifyUser(context, partnerIdFromLink(link, request.user.id), '新消息', '对方已经答应了');
+      await tellPartner(context, request.user.id, request.user.nickname, link, id, 'accepted', await invitePlaceName(context, id));
       return invite;
     } catch (error) {
       if (isUniqueViolation(error)) throw conflict('OUTING_CLOSED', '邀约已处理');
