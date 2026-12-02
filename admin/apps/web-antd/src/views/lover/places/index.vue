@@ -651,7 +651,7 @@ onMounted(load);
       <input
         ref="importInput"
         accept=".zip,application/zip"
-        class="mb-4"
+        class="import-file"
         multiple
         type="file"
         @change="onImportFiles"
@@ -701,35 +701,41 @@ onMounted(load);
 <style scoped>
 .spec {
   margin: 0 0 8px;
-  color: #857a78;
+  color: hsl(var(--muted-foreground));
   font-size: 13px;
   line-height: 1.6;
 }
 
+.import-file {
+  margin-bottom: 16px;
+  color: hsl(var(--foreground));
+}
+
 .import-headline {
   margin: 0 0 12px;
-  color: #b84f66;
+  color: hsl(var(--foreground));
   font-size: 14px;
+  font-weight: 600;
 }
 
 .import-task {
   margin-bottom: 12px;
   padding: 12px 14px 4px;
-  border: 1px solid #f0e6e2;
+  border: 1px solid hsl(var(--border));
   border-radius: 12px;
-  background: #fff;
+  background: hsl(var(--muted));
   cursor: pointer;
 }
 
 .import-task.uploading,
 .import-task.importing,
 .import-task.focused {
-  border-color: #e88998;
-  background: #fff8f7;
+  border-color: hsl(var(--primary));
+  background: hsl(var(--accent));
 }
 
 .import-task.waiting {
-  opacity: 0.72;
+  background: transparent;
 }
 
 .import-task-head {
@@ -741,10 +747,18 @@ onMounted(load);
 
 .import-task-name {
   overflow: hidden;
-  color: #4a2a32;
+  color: hsl(var(--foreground));
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.import-task :deep(.ant-progress-text) {
+  color: hsl(var(--foreground));
+}
+
+.import-task :deep(.ant-progress-inner) {
+  background: hsl(var(--background));
 }
 
 .note-mark {
