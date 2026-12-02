@@ -206,6 +206,20 @@ struct OutingPlayView: View {
                             openSheet = .distance
                         }
                     }
+                    VStack(spacing: 8) {
+                        if canPickFavorites {
+                            filterChoice("从我们喜欢的地址中挑选", checked: fromFavorites) {
+                                fromFavorites.toggle()
+                                keepDrawn(in: drawPool)
+                            }
+                        }
+                        filterChoice("去个陌生的地方约会", checked: skipVisited) {
+                            skipVisited.toggle()
+                            if skipVisited { showSkipHint = true }
+                            keepDrawn(in: drawPool)
+                        }
+                    }
+                    .padding(.top, 2)
                     if !note.isEmpty {
                         Text(note)
                             .font(.system(size: 13))
@@ -276,14 +290,10 @@ struct OutingPlayView: View {
                     .foregroundStyle(mood.stone)
             }
             Spacer()
-            Button("喜欢") { showFavorites = true }
-                .font(.system(size: 15))
-                .foregroundStyle(mood.stone)
-                .buttonStyle(.plain)
-            Button("记录") { showHistory = true }
-                .font(.system(size: 15))
-                .foregroundStyle(mood.stone)
-                .buttonStyle(.plain)
+            HStack(spacing: 8) {
+                pageEntry("喜欢") { showFavorites = true }
+                pageEntry("记录") { showHistory = true }
+            }
         }
         .padding(.top, 8)
     }
@@ -453,8 +463,6 @@ struct OutingPlayView: View {
         if invite == nil {
             if drawn == nil {
             roseButton("去哪玩", enabled: enabled) { pickNext() }
-            favoritePlaceToggle
-            strangePlaceToggle
             } else {
                 HStack(spacing: 10) {
                     Button { clockSheet = .date } label: {
@@ -488,8 +496,6 @@ struct OutingPlayView: View {
                     .font(.system(size: 15))
                     .foregroundStyle(mood.stone)
                     .frame(maxWidth: .infinity)
-                favoritePlaceToggle
-                strangePlaceToggle
             }
         } else if invite?.role == "recipient" {
             Text("你的另一半随机了一个地方，我们一起去 \(invite?.place.name ?? "") 玩呀")
@@ -529,39 +535,41 @@ struct OutingPlayView: View {
         }
     }
 
-    private var favoritePlaceToggle: some View {
-        Button {
-            fromFavorites.toggle()
-            keepDrawn(in: drawPool)
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: fromFavorites ? "checkmark.square.fill" : "square")
-                    .font(.system(size: 14))
-                    .foregroundStyle(fromFavorites ? mood.soft : mood.stone.opacity(0.45))
-                Text("从我们喜欢的地址中挑选")
-                    .font(.system(size: 13))
-                    .foregroundStyle(mood.stone)
-            }
-            .frame(maxWidth: .infinity)
+    private func pageEntry(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(mood.accent)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(mood.softOutline, lineWidth: 1)
+                )
         }
         .buttonStyle(.plain)
     }
 
-    private var strangePlaceToggle: some View {
-        Button {
-            skipVisited.toggle()
-            if skipVisited { showSkipHint = true }
-            keepDrawn(in: drawPool)
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: skipVisited ? "checkmark.square.fill" : "square")
-                    .font(.system(size: 14))
-                    .foregroundStyle(skipVisited ? mood.soft : mood.stone.opacity(0.45))
-                Text("去个陌生的地方约会")
-                    .font(.system(size: 13))
-                    .foregroundStyle(mood.stone)
+    private func filterChoice(_ title: String, checked: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Circle()
+                    .fill(checked ? mood.soft : mood.softOutline)
+                    .frame(width: 8, height: 8)
+                Text(title)
+                    .font(.system(size: 15))
+                    .foregroundStyle(checked ? mood.accent : mood.stone)
+                Spacer(minLength: 0)
             }
-            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(checked ? mood.blush : Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(mood.softOutline, lineWidth: 1)
+            )
         }
         .buttonStyle(.plain)
     }
@@ -636,11 +644,17 @@ struct OutingPlayView: View {
         .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
     }
 
+    private var canPickFavorites: Bool {
+        places.filter { $0.city == "南京" && favoriteIds.contains($0.id) }.count >= 2
+    }
+
+    private var pickingFavorites: Bool { fromFavorites && canPickFavorites }
+
     private var drawPool: [OutingPlaceDTO] {
         places.filter { place in
             if place.city != "南京" { return false }
             if !category.isEmpty && place.category != category { return false }
-            if fromFavorites && !favoriteIds.contains(place.id) { return false }
+            if pickingFavorites && !favoriteIds.contains(place.id) { return false }
             if skipVisited && visited.contains(place.id) { return false }
             if let radiusKm {
                 guard let here, let latitude = place.latitude, let longitude = place.longitude else { return false }
@@ -654,18 +668,18 @@ struct OutingPlayView: View {
         guard invite == nil else { return "" }
         let inCity = places.filter { $0.city == "南京" }
         let cityFavorites = inCity.filter { favoriteIds.contains($0.id) }
-        if fromFavorites && cityFavorites.isEmpty { return "这座城市还没有我们喜欢的地址" }
+        if pickingFavorites && cityFavorites.isEmpty { return "这座城市还没有我们喜欢的地址" }
         let byCategory = category.isEmpty ? inCity : inCity.filter { $0.category == category }
         if !category.isEmpty && byCategory.isEmpty { return "这一类还没有地点" }
-        let byFavorite = fromFavorites ? byCategory.filter { favoriteIds.contains($0.id) } : byCategory
-        if fromFavorites && byFavorite.isEmpty && !byCategory.isEmpty { return "这一类还没有我们喜欢的地址" }
+        let byFavorite = pickingFavorites ? byCategory.filter { favoriteIds.contains($0.id) } : byCategory
+        if pickingFavorites && byFavorite.isEmpty && !byCategory.isEmpty { return "这一类还没有我们喜欢的地址" }
         let byVisited = skipVisited ? byFavorite.filter { !visited.contains($0.id) } : byFavorite
         if skipVisited && byVisited.isEmpty && !byFavorite.isEmpty { return "去过的都抽过了" }
         // divergence: iOS 可单独关闭“精确位置” — 原因: 50 米距离筛选需要完整精度 — 替代方案: 明确提示精确定位
         if radiusKm != nil && here == nil { return "要按距离抽，需要允许精确定位" }
         let located = byVisited.filter { $0.latitude != nil && $0.longitude != nil }
         if radiusKm != nil && located.isEmpty && !byVisited.isEmpty { return "这些地点还没能定位，暂时不能按距离抽" }
-        if radiusKm != nil && pool.isEmpty { return fromFavorites ? "这个范围内还没有我们喜欢的地址" : "这个范围内还没有地点" }
+        if radiusKm != nil && pool.isEmpty { return pickingFavorites ? "这个范围内还没有我们喜欢的地址" : "这个范围内还没有地点" }
         return ""
     }
 
@@ -710,6 +724,7 @@ struct OutingPlayView: View {
             if let liked = try? await repository.favoriteOutingPlaces() {
                 favoriteIds = Set(liked.map(\.id))
             }
+            if !canPickFavorites { fromFavorites = false }
             invite = try await repository.currentOuting()?.takeIfPending
         } catch {
             notice = (error as? LocalizedError)?.errorDescription ?? "加载失败"
@@ -991,7 +1006,7 @@ private struct OutingHistoryView: View {
                     Text("邀请记录")
                         .font(.system(size: 28, weight: .semibold, design: .serif))
                         .foregroundStyle(mood.accent.opacity(0.92))
-                    Text("对方答应或拒绝，都会留在这里")
+                    Text("等对方回应，和已经答应的，会留在这里")
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(mood.stone)
                 }
@@ -1007,7 +1022,7 @@ private struct OutingHistoryView: View {
                     .foregroundStyle(mood.stone)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if items.isEmpty {
-                Text("还没有邀请记录")
+                Text("还没有待确认或已成行的记录")
                     .font(.system(size: 15))
                     .foregroundStyle(mood.stone)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1027,7 +1042,7 @@ private struct OutingHistoryView: View {
         .background(mood.background.ignoresSafeArea())
         .task {
             do {
-                items = try await repository.outingHistory()
+                items = try await repository.outingHistory().filter { $0.status == "pending" || $0.status == "accepted" }
                 failed = false
             } catch {
                 failed = true

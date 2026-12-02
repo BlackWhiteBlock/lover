@@ -50,6 +50,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -83,7 +84,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -160,7 +160,9 @@ fun OutingScreen(
     val inCity = places.filter { it.city == DRAW_CITY }
     val byCategory = if (category.isBlank()) inCity else inCity.filter { it.category == category }
     val cityFavorites = inCity.filter { it.id in favorites }
-    val byFavorite = if (fromFavorites) byCategory.filter { it.id in favorites } else byCategory
+    val canPickFavorites = cityFavorites.size >= 2
+    val pickingFavorites = fromFavorites && canPickFavorites
+    val byFavorite = if (pickingFavorites) byCategory.filter { it.id in favorites } else byCategory
     val byVisited = if (skipVisited) byFavorite.filter { it.id !in visited } else byFavorite
     val located = byVisited.filter { it.latitude != null && it.longitude != null }
     val pool = when {
@@ -172,13 +174,13 @@ fun OutingScreen(
     }
     val filterNote = when {
         invite != null -> null
-        fromFavorites && cityFavorites.isEmpty() -> "这座城市还没有我们喜欢的地址"
+        pickingFavorites && cityFavorites.isEmpty() -> "这座城市还没有我们喜欢的地址"
         category.isNotBlank() && byCategory.isEmpty() -> "这一类还没有地点"
-        fromFavorites && byFavorite.isEmpty() && byCategory.isNotEmpty() -> "这一类还没有我们喜欢的地址"
+        pickingFavorites && byFavorite.isEmpty() && byCategory.isNotEmpty() -> "这一类还没有我们喜欢的地址"
         skipVisited && byVisited.isEmpty() && byFavorite.isNotEmpty() -> "去过的都抽过了"
         radiusKm != null && here == null -> "要按距离抽，需要允许定位"
         radiusKm != null && located.isEmpty() && byVisited.isNotEmpty() -> "这些地点还没能定位，暂时不能按距离抽"
-        radiusKm != null && pool.isEmpty() -> if (fromFavorites) "这个范围内还没有我们喜欢的地址" else "这个范围内还没有地点"
+        radiusKm != null && pool.isEmpty() -> if (pickingFavorites) "这个范围内还没有我们喜欢的地址" else "这个范围内还没有地点"
         else -> null
     }
     val drawnPlace = pool.firstOrNull { it.id == drawn }
@@ -224,6 +226,9 @@ fun OutingScreen(
     }
 
     LaunchedEffect(Unit) { viewModel.load() }
+    LaunchedEffect(canPickFavorites) {
+        if (!canPickFavorites) fromFavorites = false
+    }
     LaunchedEffect(pool.map { it.id }, drawn) {
         if (drawn != null && pool.none { it.id == drawn }) drawn = null
     }
@@ -256,12 +261,9 @@ fun OutingScreen(
                 Text("去哪玩", style = MaterialTheme.typography.headlineMedium, color = mood.accent.copy(alpha = 0.92f))
                 Text("WHERE NEXT", style = MaterialTheme.typography.labelSmall, color = mood.stone)
             }
-            TextButton(onClick = { showFavorites = true }) {
-                Text("喜欢", color = mood.stone, style = MaterialTheme.typography.bodyMedium)
-            }
-            TextButton(onClick = { showHistory = true }) {
-                Text("记录", color = mood.stone, style = MaterialTheme.typography.bodyMedium)
-            }
+            PageEntry("喜欢", onClick = { showFavorites = true })
+            Spacer(modifier = Modifier.width(8.dp))
+            PageEntry("记录", onClick = { showHistory = true })
         }
         Spacer(modifier = Modifier.height(4.dp))
         Row(
@@ -333,6 +335,28 @@ fun OutingScreen(
                     onClick = { showDistance = true },
                 )
             }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (canPickFavorites) {
+                    FilterChoice(
+                        label = "从我们喜欢的地址中挑选",
+                        checked = fromFavorites,
+                        onClick = { fromFavorites = !fromFavorites },
+                    )
+                }
+                FilterChoice(
+                    label = "去个陌生的地方约会",
+                    checked = skipVisited,
+                    onClick = {
+                        skipVisited = !skipVisited
+                        if (skipVisited) showSkipHint = true
+                    },
+                )
+            }
             if (!filterNote.isNullOrBlank()) {
                 Text(
                     filterNote,
@@ -401,13 +425,6 @@ fun OutingScreen(
                 meetTime = meetTime,
                 onMeetDate = { meetDate = it },
                 onMeetTime = { meetTime = it },
-                skipVisited = skipVisited,
-                onSkipVisited = { checked ->
-                    skipVisited = checked
-                    if (checked) showSkipHint = true
-                },
-                fromFavorites = fromFavorites,
-                onFromFavorites = { fromFavorites = it },
                 onDraw = {
                     val pick = pickPlace(pool, seen)
                     drawn = pick?.place?.id
@@ -556,10 +573,6 @@ private fun DrawStage(
     meetTime: String,
     onMeetDate: (String) -> Unit,
     onMeetTime: (String) -> Unit,
-    skipVisited: Boolean,
-    onSkipVisited: (Boolean) -> Unit,
-    fromFavorites: Boolean,
-    onFromFavorites: (Boolean) -> Unit,
     onDraw: () -> Unit,
     onInvite: () -> Unit,
 ) {
@@ -568,8 +581,6 @@ private fun DrawStage(
     Spacer(modifier = Modifier.height(18.dp))
     if (place == null) {
         RoseButton("去哪玩", enabled = enabled, onClick = onDraw)
-        FavoritePlaceCheck(checked = fromFavorites, onCheckedChange = onFromFavorites)
-        StrangePlaceCheck(checked = skipVisited, onCheckedChange = onSkipVisited)
     } else {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -611,45 +622,49 @@ private fun DrawStage(
         TextButton(onClick = onDraw, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
             Text("换一个", color = mood.stone)
         }
-        FavoritePlaceCheck(checked = fromFavorites, onCheckedChange = onFromFavorites)
-        StrangePlaceCheck(checked = skipVisited, onCheckedChange = onSkipVisited)
     }
 }
 
 @Composable
-private fun FavoritePlaceCheck(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    SoftCheck("从我们喜欢的地址中挑选", checked, onCheckedChange)
+private fun PageEntry(label: String, onClick: () -> Unit) {
+    val mood = LocalMood.current
+    Text(
+        label,
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White)
+            .border(1.dp, mood.softOutline, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        color = mood.accent,
+        style = MaterialTheme.typography.labelLarge,
+    )
 }
 
 @Composable
-private fun StrangePlaceCheck(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    SoftCheck("去个陌生的地方约会", checked, onCheckedChange)
-}
-
-@Composable
-private fun SoftCheck(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+private fun FilterChoice(label: String, checked: Boolean, onClick: () -> Unit) {
     val mood = LocalMood.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 2.dp),
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (checked) mood.blush else Color.White)
+            .border(1.dp, mood.softOutline, RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
     ) {
-        Checkbox(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            modifier = Modifier.scale(0.8f),
-            colors = CheckboxDefaults.colors(
-                checkedColor = mood.soft,
-                uncheckedColor = mood.stone.copy(alpha = 0.45f),
-                checkmarkColor = Color.White,
-            ),
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(if (checked) mood.soft else mood.softOutline),
         )
         Text(
             label,
-            color = mood.stone,
-            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(start = 10.dp),
+            color = if (checked) mood.accent else mood.stone,
+            style = MaterialTheme.typography.bodyMedium,
         )
     }
 }
@@ -1340,6 +1355,7 @@ private fun OutingHistoryScreen(
 ) {
     val mood = LocalMood.current
     var items by remember { mutableStateOf<List<OutingHistoryItem>>(emptyList()) }
+    val kept = items.filter { it.status == "pending" || it.status == "accepted" }
     var ready by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
@@ -1365,7 +1381,7 @@ private fun OutingHistoryScreen(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text("邀请记录", style = MaterialTheme.typography.headlineMedium, color = mood.accent.copy(alpha = 0.92f))
-                Text("对方答应或拒绝，都会留在这里", style = MaterialTheme.typography.labelSmall, color = mood.stone)
+                Text("等对方回应，和已经答应的，会留在这里", style = MaterialTheme.typography.labelSmall, color = mood.stone)
             }
         }
         when {
@@ -1378,8 +1394,8 @@ private fun OutingHistoryScreen(
                 textAlign = TextAlign.Center,
                 color = mood.stone,
             )
-            items.isEmpty() -> Text(
-                "还没有邀请记录",
+            kept.isEmpty() -> Text(
+                "还没有待确认或已成行的记录",
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 48.dp),
@@ -1393,7 +1409,7 @@ private fun OutingHistoryScreen(
                     .padding(top = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                items.forEach { item -> OutingHistoryCard(item) }
+                kept.forEach { item -> OutingHistoryCard(item) }
                 Spacer(Modifier.height(24.dp))
             }
         }

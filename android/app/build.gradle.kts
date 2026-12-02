@@ -13,6 +13,12 @@ import java.util.Properties
 
 if (file("agconnect-services.json").exists()) {
     apply(plugin = "com.huawei.agconnect")
+    // 调试包名是 com.loverlyy.app.debug，配置文件登记的是正式包名。离线推送只认正式包，调试构建跳过这份校验。
+    tasks.configureEach {
+        if (name.contains("DebugAGCPlugin")) {
+            enabled = false
+        }
+    }
 }
 
 val loverApiBaseUrl = providers.gradleProperty("LOVER_API_BASE_URL")

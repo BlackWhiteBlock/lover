@@ -5,6 +5,8 @@ buildscript {
         maven { url = uri("https://developer.huawei.com/repo/") }
     }
     dependencies {
+        // 华为 agcp 只认 buildscript classpath 里的 Android Gradle 插件，不认上面的 plugins {}。
+        classpath("com.android.tools.build:gradle:8.9.1")
         classpath("com.huawei.agconnect:agcp:1.9.1.301")
     }
 }
