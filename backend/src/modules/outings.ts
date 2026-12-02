@@ -327,18 +327,25 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
     const result = await db.query<{
       id: string;
       mediaItemId: string;
+      placeId: string;
       placeName: string;
       blurb: string;
+      note: string;
       area: string;
       address: string;
       city: string;
       mediaDate: string;
+      meetAt: Date | string | null;
       caption: string;
       assetCount: number;
+      imageKey: string | null;
+      imageMime: string | null;
     }>(
-      `select i.id, m.id as "mediaItemId", p.id as "placeId", p.name as "placeName", p.blurb, p.area, p.address, p.city,
-              m.media_date as "mediaDate", m.caption,
-              (select count(*)::int from media_item_assets a where a.media_item_id = m.id) as "assetCount"
+      `select i.id, m.id as "mediaItemId", p.id as "placeId", p.name as "placeName", p.blurb, p.note,
+              p.area, p.address, p.city,
+              m.media_date as "mediaDate", i.meet_at as "meetAt", m.caption,
+              (select count(*)::int from media_item_assets a where a.media_item_id = m.id) as "assetCount",
+              ${placeImageColumns}
        from outing_invites i
        join outing_places p on p.id = i.place_id
        join media_items m on m.id = i.media_item_id
@@ -346,10 +353,31 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
          and i.status = 'accepted'
          and m.origin = 'outing'
          and m.outing_completed_at is null
-       order by i.resolved_at desc nulls last, i.created_at desc`,
+       order by i.meet_at asc nulls last, i.created_at desc`,
       [link.id],
     );
-    return { items: result.rows };
+    return {
+      items: await Promise.all(result.rows.map(async (row) => ({
+        id: row.id,
+        mediaItemId: row.mediaItemId,
+        placeId: row.placeId,
+        placeName: row.placeName,
+        blurb: row.blurb ?? '',
+        note: row.note ?? '',
+        area: row.area ?? '',
+        address: row.address ?? '',
+        city: row.city,
+        mediaDate: row.mediaDate,
+        meetAt: isoOrNull(row.meetAt),
+        caption: row.caption ?? '',
+        assetCount: row.assetCount,
+        imageUrl: await signOutingPlaceImage(context, {
+          id: row.placeId,
+          imageKey: row.imageKey,
+          imageMime: row.imageMime,
+        }),
+      }))),
+    };
   });
 
   app.post('/api/outings/here', { preHandler: auth }, async (request) => {

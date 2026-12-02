@@ -116,6 +116,7 @@ import com.lover.app.core.model.OutingCompleteResult
 import com.lover.app.core.model.OutingHistoryItem
 import com.lover.app.core.model.OutingInvite
 import com.lover.app.core.model.OutingPlace
+import com.lover.app.core.model.PendingOutingMemory
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -235,6 +236,9 @@ fun OutingScreen(
     }
 
     val mood = LocalMood.current
+    val upcoming = state.pendingOutingMemories.sortedBy { planSortKey(it) }
+    var composing by rememberSaveable { mutableStateOf(false) }
+    val showDraw = invite == null && (upcoming.isEmpty() || composing)
     var showHistory by remember { mutableStateOf(false) }
     var showFavorites by remember { mutableStateOf(false) }
     if (showHistory) {
@@ -318,7 +322,17 @@ fun OutingScreen(
             )
         }
         Spacer(modifier = Modifier.height(12.dp))
-        if (invite == null) {
+        if (invite == null && upcoming.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                upcoming.forEach { memory ->
+                    AgreedPlanCard(place = planPlace(memory, places), whenText = planWhen(memory))
+                }
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+            PlanAction(text = if (composing) "收起" else "新建要约", onClick = { composing = !composing })
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+        if (showDraw) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -415,7 +429,7 @@ fun OutingScreen(
             )
         }
         when {
-            invite == null -> DrawStage(
+            showDraw -> DrawStage(
                 place = drawnPlace,
                 distance = distanceLabel(here, drawnPlace),
                 busy = busy,
@@ -436,13 +450,13 @@ fun OutingScreen(
                     viewModel.invite(id, recordMemory, meetAtIso(meetDate, meetTime))
                 },
             )
-            invite.role == "recipient" -> RespondStage(
+            invite != null && invite.role == "recipient" -> RespondStage(
                 invite = invite,
                 busy = busy,
                 onAccept = { viewModel.accept(invite.id) },
                 onDecline = { viewModel.decline(invite.id) },
             )
-            else -> WaitingStage(
+            invite != null -> WaitingStage(
                 invite = invite,
                 busy = busy,
                 onCancel = { viewModel.cancel(invite.id) },
@@ -832,6 +846,128 @@ private fun PlaceCard(place: OutingPlace?, idle: String, distance: String? = nul
 }
 
 @Composable
+private fun AgreedPlanCard(place: OutingPlace, whenText: String) {
+    val mood = LocalMood.current
+    var showNote by remember(place.id) { mutableStateOf(false) }
+    val detail = listOf(whenText, place.area).filter { it.isNotBlank() }.joinToString(" · ")
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(232.dp)
+            .clip(RoundedCornerShape(34.dp)),
+    ) {
+        val remote = place.imageUrl?.takeIf { it.isNotBlank() }
+        if (remote != null) {
+            AsyncImage(
+                model = signedMediaImageRequest(LocalContext.current, remote),
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+        } else {
+            Image(
+                painter = painterResource(outingBackdrop()),
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.Black.copy(alpha = 0.08f),
+                            Color(0xFF4A2A32).copy(alpha = 0.72f),
+                        ),
+                    ),
+                ),
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 22.dp, end = 22.dp, bottom = 20.dp),
+        ) {
+            Text("约定好了", color = Color.White.copy(alpha = 0.82f), style = MaterialTheme.typography.labelSmall)
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                place.name,
+                color = Color.White,
+                style = MaterialTheme.typography.headlineMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (detail.isNotBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(detail, color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.bodyMedium)
+            }
+            if (place.address.isNotBlank()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    place.address,
+                    color = Color.White.copy(alpha = 0.74f),
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (place.note.isNotBlank()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(14.dp)
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xEBFFFCFB))
+                    .clickable { showNote = true },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.Info,
+                    contentDescription = "注意事项",
+                    tint = Color(0xFFB84F66),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+    if (showNote && place.note.isNotBlank()) {
+        AlertDialog(
+            onDismissRequest = { showNote = false },
+            shape = RoundedCornerShape(28.dp),
+            containerColor = mood.background,
+            title = { Text("注意事项", color = mood.accent) },
+            text = { Text(place.note, color = mood.stone) },
+            confirmButton = {
+                TextButton(onClick = { showNote = false }) {
+                    Text("知道了", color = mood.soft)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun PlanAction(text: String, onClick: () -> Unit) {
+    val mood = LocalMood.current
+    Text(
+        text,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(28.dp))
+            .background(Color.White)
+            .border(1.dp, mood.softOutline, RoundedCornerShape(28.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 14.dp),
+        color = mood.accent,
+        style = MaterialTheme.typography.titleMedium,
+        textAlign = TextAlign.Center,
+    )
+}
+
+@Composable
 private fun RoseButton(text: String, enabled: Boolean, onClick: () -> Unit) {
     val mood = LocalMood.current
     Button(
@@ -1135,6 +1271,32 @@ private fun meetAtIso(date: String, time: String): String {
     val minute = parts.getOrNull(1)?.toIntOrNull() ?: 0
     return ZonedDateTime.of(localDate, java.time.LocalTime.of(hour, minute), ZoneId.of("Asia/Shanghai"))
         .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+}
+
+private fun planSortKey(memory: PendingOutingMemory): String {
+    val meet = memory.meetAt?.takeIf { it.isNotBlank() }
+    return meet ?: memory.mediaDate
+}
+
+private fun planPlace(memory: PendingOutingMemory, catalog: List<OutingPlace>): OutingPlace {
+    val matched = catalog.firstOrNull { it.city == memory.city && it.name == memory.placeName }
+    return OutingPlace(
+        id = memory.placeId.ifBlank { matched?.id ?: memory.id },
+        city = memory.city,
+        name = memory.placeName,
+        blurb = memory.blurb.ifBlank { matched?.blurb.orEmpty() },
+        note = memory.note.ifBlank { matched?.note.orEmpty() },
+        area = memory.area.ifBlank { matched?.area.orEmpty() },
+        address = memory.address.ifBlank { matched?.address.orEmpty() },
+        category = matched?.category.orEmpty(),
+        imageUrl = memory.imageUrl?.takeIf { it.isNotBlank() } ?: matched?.imageUrl,
+    )
+}
+
+private fun planWhen(memory: PendingOutingMemory): String {
+    formatMeetAt(memory.meetAt)?.let { return it }
+    val parsed = runCatching { LocalDate.parse(memory.mediaDate.take(10)) }.getOrNull()
+    return if (parsed != null) "${parsed.monthValue}月${parsed.dayOfMonth}日" else memory.mediaDate
 }
 
 private fun formatMeetAt(iso: String?): String? {

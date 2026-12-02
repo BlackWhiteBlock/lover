@@ -67,6 +67,16 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Lover"
         android:usesCleartextTraffic="${usesCleartextTraffic}">
+        <service
+            android:name=".core.push.LoverPushService"
+            android:enabled="true"
+            android:exported="false"
+            android:process=":pushcore">
+            <intent-filter>
+                <action android:name="cn.jiguang.user.service.action" />
+            </intent-filter>
+        </service>
+
         <receiver
             android:name=".core.push.LoverPushReceiver"
             android:enabled="true"

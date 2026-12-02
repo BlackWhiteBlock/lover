@@ -258,6 +258,7 @@ export class AppViewModel {
       await this.repository.restoreSession()
       await this.refreshMediaUnreadBadge()
       await this.refreshLetterUnreadBadge()
+      this.uploadPushDevice()
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error))
       if (isUnauthorized(err) || !this.tokenStore.snapshot.accessToken) {
@@ -406,12 +407,14 @@ export class AppViewModel {
   async login(phone: string, code: string): Promise<void> {
     await this.repository.login(phone, code)
     this.letterHistoryFilter = 'all'
+    this.uploadPushDevice()
     this.bumpUi()
   }
 
   async loginWithPnvsToken(loginToken: string): Promise<void> {
     await this.repository.loginWithPnvsToken(loginToken)
     this.letterHistoryFilter = 'all'
+    this.uploadPushDevice()
     this.bumpUi()
   }
 

@@ -765,28 +765,36 @@ export class OutingInvite {
 export class PendingOutingMemory {
   id: string = ''
   mediaItemId: string = ''
+  placeId: string = ''
   placeName: string = ''
   blurb: string = ''
+  note: string = ''
   area: string = ''
   address: string = ''
   city: string = '南京'
   mediaDate: string = ''
+  meetAt: string = ''
   caption: string = ''
   assetCount: number = 0
+  imageUrl: string = ''
 
   static fromJson(json: JsonMap): PendingOutingMemory {
     const obj = json as JsonObject
     const item = new PendingOutingMemory()
     item.id = (obj.id as string) ?? ''
     item.mediaItemId = (obj.mediaItemId as string) ?? ''
+    item.placeId = (obj.placeId as string) ?? ''
     item.placeName = (obj.placeName as string) ?? ''
     item.blurb = (obj.blurb as string) ?? ''
+    item.note = (obj.note as string) ?? ''
     item.area = (obj.area as string) ?? ''
     item.address = (obj.address as string) ?? ''
     item.city = (obj.city as string) ?? '南京'
     item.mediaDate = (obj.mediaDate as string) ?? ''
+    item.meetAt = (obj.meetAt as string) ?? ''
     item.caption = (obj.caption as string) ?? ''
     item.assetCount = (obj.assetCount as number) ?? 0
+    item.imageUrl = (obj.imageUrl as string) ?? ''
     return item
   }
 }

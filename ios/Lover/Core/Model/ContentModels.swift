@@ -210,21 +210,38 @@ struct Letter: Decodable, Equatable, Identifiable {
 struct PendingOutingMemory: Decodable, Equatable, Identifiable {
     var id: String
     var mediaItemId: String
+    var placeId: String = ""
     var placeName: String
+    var blurb: String = ""
+    var note: String = ""
+    var area: String = ""
+    var address: String = ""
+    var city: String = "南京"
     var caption: String
     var mediaDate: String
+    var meetAt: String?
+    var imageUrl: String?
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = c.flex(String.self, .id) ?? ""
         mediaItemId = c.flex(String.self, .mediaItemId) ?? ""
+        placeId = c.flex(String.self, .placeId) ?? ""
         placeName = c.flex(String.self, .placeName) ?? ""
+        blurb = c.flex(String.self, .blurb) ?? ""
+        note = c.flex(String.self, .note) ?? ""
+        area = c.flex(String.self, .area) ?? ""
+        address = c.flex(String.self, .address) ?? ""
+        city = c.flex(String.self, .city) ?? "南京"
         caption = c.flex(String.self, .caption) ?? ""
         mediaDate = c.flex(String.self, .mediaDate) ?? ""
+        meetAt = c.flex(String.self, .meetAt)
+        imageUrl = c.flex(String.self, .imageUrl)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, mediaItemId, placeName, caption, mediaDate
+        case id, mediaItemId, placeId, placeName, blurb, note, area, address, city
+        case caption, mediaDate, meetAt, imageUrl
     }
 }
 

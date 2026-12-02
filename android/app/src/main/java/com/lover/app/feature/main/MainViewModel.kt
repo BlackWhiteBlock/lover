@@ -91,6 +91,15 @@ class MainViewModel @Inject constructor(
                 }
             }
         }
+        // 登录写进内存时页面通常已经在前台，不会再走一次 ON_RESUME。
+        viewModelScope.launch {
+            repository.state
+                .map { it.accessToken != null }
+                .distinctUntilChanged()
+                .collect { loggedIn ->
+                    if (loggedIn) registerPushIfLoggedIn()
+                }
+        }
         viewModelScope.launch {
             val loaded = repository.state.first { it.sessionLoaded }
             if (loaded.accessToken != null) {
@@ -155,13 +164,23 @@ class MainViewModel @Inject constructor(
         runCatching { repository.refreshAll() }
         refreshMediaUnreadBadge()
         refreshLetterUnreadBadge()
-        runCatching {
-            val registrationId = LoverPush.registrationId(appContext)
-            repository.registerPushDevice(registrationId)
-        }.onFailure { error ->
-            android.util.Log.i("LoverPush", "登记请求失败 ${error.message}")
-        }
+        registerPushIfLoggedIn()
         surfacePartnerNotices()
+    }
+
+    private var pushRegisterJob: Job? = null
+
+    private fun registerPushIfLoggedIn() {
+        if (repository.state.value.accessToken == null) return
+        if (pushRegisterJob?.isActive == true) return
+        pushRegisterJob = viewModelScope.launch {
+            runCatching {
+                val registrationId = LoverPush.registrationId(appContext)
+                repository.registerPushDevice(registrationId)
+            }.onFailure { error ->
+                android.util.Log.i("LoverPush", "登记请求失败 ${error.message}")
+            }
+        }
     }
 
     private suspend fun surfacePartnerNotices() {

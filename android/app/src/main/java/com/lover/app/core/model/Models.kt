@@ -549,14 +549,18 @@ data class OutingCompleteResult(
 data class PendingOutingMemory(
     val id: String,
     val mediaItemId: String,
+    val placeId: String = "",
     val placeName: String,
     val blurb: String = "",
+    val note: String = "",
     val area: String = "",
     val address: String = "",
     val city: String = "南京",
     val mediaDate: String = "",
+    val meetAt: String? = null,
     val caption: String = "",
     val assetCount: Int = 0,
+    val imageUrl: String? = null,
 )
 
 @Serializable

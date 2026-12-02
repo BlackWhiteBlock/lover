@@ -200,6 +200,7 @@ struct OutingPlayView: View {
     @State private var showFavorites = false
     @State private var showNote = false
     @State private var noteText = ""
+    @State private var composing = false
     private let locator = OnceLocation()
 
     var body: some View {
@@ -210,7 +211,25 @@ struct OutingPlayView: View {
             VStack(alignment: .leading, spacing: 12) {
                 header
                 cityRow
-                if invite == nil {
+                if invite == nil && !upcomingPlans.isEmpty {
+                    ForEach(upcomingPlans) { item in
+                        agreedPlanCard(item)
+                    }
+                    Button(composing ? "收起" : "新建要约") {
+                        composing.toggle()
+                    }
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(mood.accent)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 28, style: .continuous)
+                            .stroke(mood.softOutline, lineWidth: 1)
+                    )
+                    .buttonStyle(.plain)
+                }
+                if showDraw {
                     HStack(spacing: 10) {
                         choiceField("类型", value: category.isEmpty ? "全部" : category) {
                             openSheet = .category
@@ -239,15 +258,17 @@ struct OutingPlayView: View {
                             .foregroundStyle(mood.stone)
                     }
                 }
-                placeCard(drawn ?? invite?.place, idle: invite == nil && drawn == nil ? "今天去哪儿" : "")
-                    .padding(.top, invite == nil ? 8 : 0)
-                if let whenText = OutingClock.label(invite?.meetAt) {
-                    Text(whenText)
-                        .font(.system(size: 22, weight: .medium, design: .serif))
-                        .foregroundStyle(mood.accent)
-                        .frame(maxWidth: .infinity)
+                if invite != nil || showDraw {
+                    placeCard(drawn ?? invite?.place, idle: invite == nil && drawn == nil ? "今天去哪儿" : "")
+                        .padding(.top, invite == nil ? 8 : 0)
+                    if let whenText = OutingClock.label(invite?.meetAt) {
+                        Text(whenText)
+                            .font(.system(size: 22, weight: .medium, design: .serif))
+                            .foregroundStyle(mood.accent)
+                            .frame(maxWidth: .infinity)
+                    }
+                    actions(drawn: drawn, enabled: !pool.isEmpty && !busy)
                 }
-                actions(drawn: drawn, enabled: !pool.isEmpty && !busy)
             }
             .padding(.horizontal, 22)
             .padding(.bottom, 28)
@@ -471,9 +492,105 @@ struct OutingPlayView: View {
         }
     }
 
+    private var upcomingPlans: [PendingOutingMemory] {
+        repository.session.pendingOutingMemories.sorted { lhs, rhs in
+            let left = (lhs.meetAt?.isEmpty == false ? lhs.meetAt : nil) ?? lhs.mediaDate
+            let right = (rhs.meetAt?.isEmpty == false ? rhs.meetAt : nil) ?? rhs.mediaDate
+            return left < right
+        }
+    }
+
+    private var showDraw: Bool {
+        invite == nil && (upcomingPlans.isEmpty || composing)
+    }
+
+    private func planPlace(_ item: PendingOutingMemory) -> OutingPlaceDTO {
+        let matched = places.first { $0.city == item.city && $0.name == item.placeName }
+        return OutingPlaceDTO(
+            id: item.placeId.isEmpty ? (matched?.id ?? item.id) : item.placeId,
+            city: item.city,
+            name: item.placeName,
+            blurb: item.blurb.isEmpty ? (matched?.blurb ?? "") : item.blurb,
+            note: item.note.isEmpty ? matched?.note : item.note,
+            area: item.area.isEmpty ? (matched?.area ?? "") : item.area,
+            address: item.address.isEmpty ? (matched?.address ?? "") : item.address,
+            category: matched?.category ?? "",
+            imageUrl: (item.imageUrl?.isEmpty == false ? item.imageUrl : nil) ?? matched?.imageUrl
+        )
+    }
+
+    private func planWhen(_ item: PendingOutingMemory) -> String {
+        if let label = OutingClock.label(item.meetAt), !label.isEmpty { return label }
+        let raw = String(item.mediaDate.prefix(10))
+        let parts = raw.split(separator: "-")
+        if parts.count == 3, let month = Int(parts[1]), let day = Int(parts[2]), month > 0, day > 0 {
+            return "\(month)月\(day)日"
+        }
+        return item.mediaDate
+    }
+
+    private func agreedPlanCard(_ item: PendingOutingMemory) -> some View {
+        let place = planPlace(item)
+        let whenText = planWhen(item)
+        let detail = [whenText, place.area].filter { !$0.isEmpty }.joined(separator: " · ")
+        return ZStack(alignment: .bottomLeading) {
+            Color(hex: 0x4A2A32)
+            if let url = place.imageUrl, !url.isEmpty {
+                RemoteImage(urlString: url)
+            }
+            LinearGradient(
+                colors: [Color.black.opacity(0.08), Color(hex: 0x4A2A32).opacity(0.72)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            VStack(alignment: .leading, spacing: 6) {
+                Text("约定好了")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.82))
+                Text(place.name)
+                    .font(.system(size: 28, weight: .semibold, design: .serif))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                if !detail.isEmpty {
+                    Text(detail)
+                        .font(.system(size: 16))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .lineLimit(1)
+                }
+                if !place.address.isEmpty {
+                    Text(place.address)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.74))
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 22)
+            .padding(.bottom, 20)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 232)
+        .overlay(alignment: .topTrailing) {
+            if !(place.note ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Button {
+                    noteText = place.note ?? ""
+                    showNote = true
+                } label: {
+                    Image(systemName: "info")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Color(hex: 0xB84F66))
+                        .frame(width: 32, height: 32)
+                        .background(Color(hex: 0xFFFCFB).opacity(0.92), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .padding(14)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
+    }
+
     @ViewBuilder
     private func actions(drawn: OutingPlaceDTO?, enabled: Bool) -> some View {
-        if invite == nil {
+        if showDraw {
             if drawn == nil {
             roseButton("去哪玩", enabled: enabled) { pickNext() }
             } else {
@@ -605,6 +722,9 @@ struct OutingPlayView: View {
         ZStack {
             RoundedRectangle(cornerRadius: 34, style: .continuous)
                 .fill(Color(hex: 0x4A2A32))
+            if let url = place?.imageUrl, !url.isEmpty {
+                RemoteImage(urlString: url)
+            }
             LinearGradient(
                 colors: [Color.black.opacity(0.12), Color(hex: 0x4A2A32).opacity(0.46)],
                 startPoint: .top,
