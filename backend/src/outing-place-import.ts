@@ -7,7 +7,7 @@ import { ensureOutingCityArea } from './outing-cities.js';
 import { assertSafeObjectKey } from './storage/object-key.js';
 
 const MAX_ZIP_BYTES = 200 * 1024 * 1024;
-const MAX_ROWS = 200;
+const MAX_ROWS = 250;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const COLUMNS = ['城市', '地点', '类型', '区域', '地址', '一句话', '排序', '上架', '图片'] as const;
 const NOTE_COLUMN = '备注';
@@ -215,7 +215,7 @@ async function parsePlaceImportZip(zip: Buffer) {
     const note = noteColumn ? cellText(line.getCell(noteColumn)) : '';
     if (COLUMNS.every((name) => !values[name]) && !note) continue;
     rows.push(readRow(index, values, images, note));
-    if (rows.length > MAX_ROWS) throw badRequest('TOO_MANY_ROWS', '一次最多导入 200 个地点');
+    if (rows.length > MAX_ROWS) throw badRequest('TOO_MANY_ROWS', '一次最多导入 250 个地点');
   }
   return { rows };
 }

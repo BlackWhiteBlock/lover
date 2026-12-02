@@ -268,13 +268,13 @@ test('a zip without the workbook is rejected', async () => {
   );
 });
 
-test('more than 200 places is rejected', async () => {
-  const rows = Array.from({ length: 201 }, (_, index) => [
+test('more than 250 places is rejected', async () => {
+  const rows = Array.from({ length: 251 }, (_, index) => [
     '苏州', `地点${index}`, '园林', '姑苏区', '', '一句话', '', '', 'a.png',
   ]);
   const zip = await zipOf(await workbookBuffer(rows), { 'a.png': png });
   await assert.rejects(
     () => previewPlaceImport(memoryDb().db as never, zip),
-    (error: unknown) => error instanceof AppError && /200/.test(error.message),
+    (error: unknown) => error instanceof AppError && /250/.test(error.message),
   );
 });
