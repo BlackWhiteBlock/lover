@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 
 import {
   Button,
@@ -8,6 +8,7 @@ import {
   Image,
   Input,
   InputNumber,
+  Textarea,
   Modal,
   Select,
   Space,
@@ -54,11 +55,20 @@ const form = reactive<OutingPlace>({
   address: '',
   area: '',
   blurb: '',
+  note: '',
   category: '经典必游',
   city: '南京',
   name: '',
   sortOrder: 1,
 });
+const filters = reactive({
+  area: undefined as string | undefined,
+  category: undefined as string | undefined,
+  city: undefined as string | undefined,
+  name: '',
+});
+const page = ref(1);
+const pageSize = ref(20);
 
 const cityOptions = computed(() =>
   cities.value.map((item) => ({ label: item.city, value: item.city })),
@@ -72,6 +82,43 @@ const categoryOptions = computed(() => {
   if (form.category && !names.includes(form.category)) names.unshift(form.category);
   return names.map((item) => ({ label: item, value: item }));
 });
+const filterCityOptions = computed(() => {
+  const names = new Set(cities.value.map((item) => item.city));
+  for (const item of items.value) names.add(item.city);
+  return [...names].map((city) => ({ label: city, value: city }));
+});
+const filterCategoryOptions = computed(() => {
+  const names = categories.value.map((item) => item.name);
+  for (const item of items.value) {
+    if (item.category && !names.includes(item.category)) names.push(item.category);
+  }
+  return names.map((name) => ({ label: name, value: name }));
+});
+const filterAreaOptions = computed(() => {
+  const names = new Set<string>();
+  const city = filters.city;
+  if (city) {
+    for (const area of cities.value.find((item) => item.city === city)?.areas ?? []) names.add(area);
+  } else {
+    for (const item of cities.value) {
+      for (const area of item.areas) names.add(area);
+    }
+  }
+  for (const item of items.value) {
+    if (item.area && (!city || item.city === city)) names.add(item.area);
+  }
+  return [...names].map((area) => ({ label: area, value: area }));
+});
+const filteredItems = computed(() => {
+  const keyword = filters.name.trim().toLowerCase();
+  return items.value.filter((item) => {
+    if (filters.city && item.city !== filters.city) return false;
+    if (filters.category && item.category !== filters.category) return false;
+    if (filters.area && item.area !== filters.area) return false;
+    if (keyword && !item.name.toLowerCase().includes(keyword)) return false;
+    return true;
+  });
+});
 
 const columns = [
   { key: 'image', title: '当前背景', width: 112 },
@@ -82,6 +129,7 @@ const columns = [
   { dataIndex: 'address', title: '地址' },
   { key: 'located', title: '坐标', width: 88 },
   { dataIndex: 'blurb', title: '一句话' },
+  { key: 'note', title: '备注', width: 72 },
   { dataIndex: 'sortOrder', title: '排序' },
   { dataIndex: 'active', key: 'active', title: '上架' },
   { key: 'action', title: '操作' },
@@ -104,6 +152,28 @@ function onCityChange(city: unknown) {
   if (!areas.includes(form.area)) form.area = '';
 }
 
+function onFilterCity() {
+  if (filters.area && !filterAreaOptions.value.some((item) => item.value === filters.area)) {
+    filters.area = undefined;
+  }
+}
+
+function onTableChange(pager: { current?: number; pageSize?: number }) {
+  if (pager.pageSize && pager.pageSize !== pageSize.value) {
+    pageSize.value = pager.pageSize;
+    page.value = 1;
+    return;
+  }
+  page.value = pager.current || 1;
+}
+
+watch(
+  () => [filters.area, filters.category, filters.city, filters.name] as const,
+  () => {
+    page.value = 1;
+  },
+);
+
 function resetImage() {
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value);
   previewUrl.value = '';
@@ -120,6 +190,7 @@ function blank() {
   form.address = '';
   form.category = categories.value.find((item) => item.active)?.name || '';
   form.blurb = '';
+  form.note = '';
   form.sortOrder = items.value.length + 1;
   form.active = true;
   resetImage();
@@ -135,6 +206,7 @@ function edit(row: OutingPlace | Record<string, any>) {
   form.address = place.address || '';
   form.category = place.category || categories.value.find((item) => item.active)?.name || '';
   form.blurb = place.blurb;
+  form.note = place.note || '';
   form.sortOrder = place.sortOrder;
   form.active = place.active;
   resetImage();
@@ -168,6 +240,7 @@ async function save() {
     area: form.area,
     category: form.category,
     blurb: form.blurb,
+    note: form.note?.trim() || '',
     city: form.city,
     name: form.name,
     sortOrder: form.sortOrder,
@@ -286,12 +359,13 @@ function importStatusColor(status: string) {
   return 'error';
 }
 
-const placePagination = {
-  defaultPageSize: 20,
+const placePagination = computed(() => ({
+  current: page.value,
+  pageSize: pageSize.value,
   pageSizeOptions: ['10', '20', '50'],
   showSizeChanger: true,
   showTotal: (total: number) => `共 ${total} 个地点`,
-};
+}));
 
 const importColumns = [
   { dataIndex: 'row', title: '行', width: 64 },
@@ -314,11 +388,42 @@ onMounted(load);
       <Button @click="downloadTemplate">下载模板</Button>
       <Button @click="openImport">批量导入</Button>
     </Space>
+    <Space class="mb-4" wrap>
+      <Select
+        v-model:value="filters.city"
+        :options="filterCityOptions"
+        allow-clear
+        placeholder="全部城市"
+        style="width: 140px"
+        @change="onFilterCity"
+      />
+      <Select
+        v-model:value="filters.category"
+        :options="filterCategoryOptions"
+        allow-clear
+        placeholder="全部类型"
+        style="width: 140px"
+      />
+      <Select
+        v-model:value="filters.area"
+        :options="filterAreaOptions"
+        allow-clear
+        placeholder="全部区域"
+        style="width: 160px"
+      />
+      <Input
+        v-model:value="filters.name"
+        allow-clear
+        placeholder="搜索地点名称"
+        style="width: 200px"
+      />
+    </Space>
     <Table
       :columns="columns"
-      :data-source="items"
+      :data-source="filteredItems"
       :pagination="placePagination"
       row-key="id"
+      @change="onTableChange"
     >
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === 'image'">
@@ -332,6 +437,7 @@ onMounted(load);
           <span v-else class="text-xs text-stone-400">未上传</span>
         </template>
         <template v-else-if="column.key === 'located'">{{ record.latitude != null && record.longitude != null ? '已定位' : '未定位' }}</template>
+        <template v-else-if="column.key === 'note'">{{ record.note ? '有' : '—' }}</template>
         <template v-else-if="column.key === 'active'">{{ record.active ? '是' : '否' }}</template>
         <template v-else-if="column.key === 'action'">
           <Space>
@@ -368,6 +474,14 @@ onMounted(load);
           <p class="spec">保存时用城市、区域和这段地址向天地图查询坐标，不用手填经纬度。请写到路和门牌。查不到时地点仍可抽取，但不会出现在按距离的结果里。</p>
         </FormItem>
         <FormItem label="一句话"><Input v-model:value="form.blurb" /></FormItem>
+        <FormItem label="备注">
+          <Textarea
+            v-model:value="form.note"
+            :auto-size="{ minRows: 3, maxRows: 6 }"
+            :maxlength="1000"
+            placeholder="门票、闭园、预约这些注意事项。没有就留空。"
+          />
+        </FormItem>
         <FormItem label="排序"><InputNumber v-model:value="form.sortOrder" :min="0" /></FormItem>
         <FormItem label="上架"><Switch v-model:checked="form.active" /></FormItem>
         <FormItem label="卡片背景">
@@ -401,7 +515,7 @@ onMounted(load);
       @cancel="closeImport"
     >
       <p class="spec">
-        把「地点.xlsx」和 images 文件夹打成一个 zip。图片文件名用排序序号加地点名，例如 01_中山陵.jpg，序号要和这一行的排序一致，一位数前面补 0。图片列可以填这个完整文件名，也可以只填 中山陵.jpg。同一城市的同名地点会整行跳过。上架填「是」才上架，空着或「否」先下架。表格里的新类型会自动启用，新城市和新区域也会记下来。有地址的地点会在导入时向天地图查询坐标。
+        把「地点.xlsx」和 images 文件夹打成一个 zip。图片文件名用排序序号加地点名，例如 01_中山陵.jpg，序号要和这一行的排序一致，一位数前面补 0。图片列可以填这个完整文件名，也可以只填 中山陵.jpg。「备注」列写注意事项，可以空着。同一城市已有同名地点时，地点本身会跳过，但这列备注仍会写进去。上架填「是」才上架，空着或「否」先下架。表格里的新类型会自动启用，新城市和新区域也会记下来。有地址的地点会在导入时向天地图查询坐标。
       </p>
       <input
         ref="importInput"

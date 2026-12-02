@@ -57,6 +57,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -719,6 +720,7 @@ private fun PlaceCard(place: OutingPlace?, idle: String, distance: String? = nul
         },
         label = "place",
     ) { animatedPlace ->
+        var showNote by remember(animatedPlace?.id) { mutableStateOf(false) }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -790,6 +792,40 @@ private fun PlaceCard(place: OutingPlace?, idle: String, distance: String? = nul
                         Text(distance, color = Color.White.copy(alpha = 0.86f), style = MaterialTheme.typography.labelSmall)
                     }
                 }
+                if (animatedPlace.note.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(14.dp)
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xEBFFFCFB))
+                            .clickable { showNote = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Info,
+                            contentDescription = "注意事项",
+                            tint = Color(0xFFB84F66),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+            if (showNote && animatedPlace != null && animatedPlace.note.isNotBlank()) {
+                val mood = LocalMood.current
+                AlertDialog(
+                    onDismissRequest = { showNote = false },
+                    shape = RoundedCornerShape(28.dp),
+                    containerColor = mood.background,
+                    title = { Text("注意事项", color = mood.accent) },
+                    text = { Text(animatedPlace.note, color = mood.stone) },
+                    confirmButton = {
+                        TextButton(onClick = { showNote = false }) {
+                            Text("知道了", color = mood.soft)
+                        }
+                    },
+                )
             }
         }
     }

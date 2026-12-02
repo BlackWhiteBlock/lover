@@ -212,6 +212,7 @@ export interface JsonObject {
   // Outing place / invite / pending memory
   city?: string | null
   blurb?: string | null
+  note?: string | null
   area?: string | null
   address?: string | null
   category?: string | null
@@ -710,6 +711,7 @@ export class OutingPlace {
   city: string = '南京'
   name: string = ''
   blurb: string = ''
+  note: string = ''
   area: string = ''
   address: string = ''
   category: string = ''
@@ -724,6 +726,7 @@ export class OutingPlace {
     place.city = (obj.city as string) ?? '南京'
     place.name = (obj.name as string) ?? ''
     place.blurb = (obj.blurb as string) ?? ''
+    place.note = (obj.note as string) ?? ''
     place.area = (obj.area as string) ?? ''
     place.address = (obj.address as string) ?? ''
     place.category = (obj.category as string) ?? ''

@@ -34,6 +34,7 @@ type PlaceRow = {
   city: string;
   name: string;
   blurb: string;
+  note: string;
   area: string;
   address: string;
   category: string;
@@ -54,6 +55,7 @@ type InviteRow = {
   city: string;
   name: string;
   blurb: string;
+  note: string;
   area: string;
   address: string;
   category: string;
@@ -65,12 +67,13 @@ type InviteRow = {
   imageMime: string | null;
 };
 
-function placePayload(row: { placeId?: string; id?: string; city: string; name: string; blurb: string; area: string; address: string; category: string; latitude: number | null; longitude: number | null }, imageUrl: string | null) {
+function placePayload(row: { placeId?: string; id?: string; city: string; name: string; blurb: string; note?: string; area: string; address: string; category: string; latitude: number | null; longitude: number | null }, imageUrl: string | null) {
   return {
     id: row.placeId ?? row.id ?? '',
     city: row.city,
     name: row.name,
     blurb: row.blurb,
+    note: row.note ?? '',
     area: row.area,
     address: row.address,
     category: row.category,
@@ -112,7 +115,7 @@ const inviteSelect = `
   select i.id, i.initiator_id as "initiatorId", i.recipient_id as "recipientId",
          i.status, i.media_item_id as "mediaItemId", i.created_at as "createdAt",
          i.record_memory as "recordMemory", i.meet_at as "meetAt",
-         p.id as "placeId", p.city, p.name, p.blurb, p.area, p.address, p.category,
+         p.id as "placeId", p.city, p.name, p.blurb, p.note, p.area, p.address, p.category,
          p.latitude, p.longitude, ${placeImageColumns}
   from outing_invites i
   join outing_places p on p.id = i.place_id
@@ -146,7 +149,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
   app.get('/api/outing-places', { preHandler: auth }, async (request) => {
     await requireLink(context, request.user.id);
     const result = await db.query<PlaceRow>(
-      `select id, city, name, blurb, area, address, category, latitude, longitude,
+      `select id, city, name, blurb, note, area, address, category, latitude, longitude,
               image_key as "imageKey", image_mime as "imageMime"
        from outing_places
        where active
@@ -177,7 +180,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
   app.get('/api/outings/favorite-places', { preHandler: auth }, async (request) => {
     const link = await requireLink(context, request.user.id);
     const result = await db.query<PlaceRow>(
-      `select p.id, p.city, p.name, p.blurb, p.area, p.address, p.category, p.latitude, p.longitude,
+      `select p.id, p.city, p.name, p.blurb, p.note, p.area, p.address, p.category, p.latitude, p.longitude,
               p.image_key as "imageKey", p.image_mime as "imageMime"
        from outing_place_favorites f
        join outing_places p on p.id = f.place_id
@@ -308,7 +311,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
     const meetAt = new Date(input.meetAt);
     if (Number.isNaN(meetAt.getTime())) throw badRequest('MEET_AT', '请选择日期和时间');
     const place = await db.query<PlaceRow>(
-      `select id, city, name, blurb, area, address, category,
+      `select id, city, name, blurb, note, area, address, category,
               image_key as "imageKey", image_mime as "imageMime"
        from outing_places where id = $1 and active`,
       [input.placeId],
@@ -325,7 +328,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
          select i.id, i.initiator_id as "initiatorId", i.recipient_id as "recipientId",
                 i.status, i.media_item_id as "mediaItemId", i.created_at as "createdAt",
                 i.record_memory as "recordMemory", i.meet_at as "meetAt",
-                p.id as "placeId", p.city, p.name, p.blurb, p.area, p.address, p.category,
+                p.id as "placeId", p.city, p.name, p.blurb, p.note, p.area, p.address, p.category,
                 p.latitude, p.longitude, ${placeImageColumns}
          from inserted i
          join outing_places p on p.id = i.place_id`,
@@ -381,7 +384,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
           `select i.id, i.initiator_id as "initiatorId", i.recipient_id as "recipientId",
                   i.status, i.media_item_id as "mediaItemId", i.created_at as "createdAt",
                   i.record_memory as "recordMemory", i.meet_at as "meetAt",
-                  p.id as "placeId", p.city, p.name, p.blurb, p.area, p.address, p.category,
+                  p.id as "placeId", p.city, p.name, p.blurb, p.note, p.area, p.address, p.category,
                   p.latitude, p.longitude, p.name as "placeName",
                   ${placeImageColumns}
            from outing_invites i

@@ -23,10 +23,10 @@ function widePng() {
   return body;
 }
 
-async function workbookBuffer(rows: string[][]) {
+async function workbookBuffer(rows: string[][], columns?: string[]) {
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet('地点');
-  sheet.addRow(['城市', '地点', '类型', '区域', '地址', '一句话', '排序', '上架', '图片']);
+  sheet.addRow(columns ?? ['城市', '地点', '类型', '区域', '地址', '一句话', '排序', '上架', '图片']);
   for (const row of rows) sheet.addRow(row);
   return Buffer.from(await workbook.xlsx.writeBuffer());
 }
@@ -43,6 +43,7 @@ function memoryDb(existing: { city: string; name: string }[] = []) {
     ...item,
     id: randomUUID(),
     imageKey: '',
+    note: '',
     latitude: null as number | null,
     longitude: null as number | null,
   }));
@@ -67,10 +68,16 @@ function memoryDb(existing: { city: string; name: string }[] = []) {
           city: String(values[0]),
           name: String(values[1]),
           imageKey: '',
+          note: String(values[3] ?? ''),
           latitude: null,
           longitude: null,
         });
         return { rows: [{ id }], rowCount: 1 };
+      }
+      if (text.startsWith('update outing_places set note')) {
+        const place = places.find((item) => item.city === values[0] && item.name === values[1]);
+        if (place) place.note = String(values[2]);
+        return { rows: [], rowCount: place ? 1 : 0 };
       }
       if (text.startsWith('update outing_places set latitude')) {
         const place = places.find((item) => item.id === values[0]);
@@ -113,12 +120,28 @@ test('template contains the place columns and one example', async () => {
   const sheet = workbook.getWorksheet('地点');
   assert.ok(sheet);
   assert.deepEqual(
-    [1, 2, 3, 4, 5, 6, 7, 8, 9].map((column) => sheet.getRow(1).getCell(column).text),
-    ['城市', '地点', '类型', '区域', '地址', '一句话', '排序', '上架', '图片'],
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((column) => sheet.getRow(1).getCell(column).text),
+    ['城市', '地点', '类型', '区域', '地址', '一句话', '排序', '上架', '图片', '备注'],
   );
   assert.equal(sheet.getRow(2).getCell(2).text, '玄武湖');
   assert.equal(sheet.getRow(2).getCell(8).text, '');
   assert.equal(sheet.getRow(2).getCell(9).text, '01_玄武湖.jpg');
+  assert.equal(sheet.getRow(2).getCell(10).text, '景区周一闭馆，入园需要预约');
+});
+
+test('a note is stored on a new place and written onto an existing place', async () => {
+  const columns = ['城市', '地点', '类型', '区域', '地址', '一句话', '排序', '上架', '图片', '备注'];
+  const xlsx = await workbookBuffer([
+    ['南京', '中山陵', '经典必游', '玄武区', '石象路7号', '台阶很长', '1', '是', '01_中山陵.png', '周一闭馆'],
+    ['南京', '玄武湖', '经典必游', '玄武区', '', '沿湖走走', '', '', 'xuanwu.png', '周末人很多'],
+  ], columns);
+  const zip = await zipOf(xlsx, { '01_中山陵.png': widePng(), 'xuanwu.png': png });
+  const memory = memoryDb([{ city: '南京', name: '玄武湖' }]);
+  const report = await confirmPlaceImport(memory.db as never, zip, async () => {});
+  assert.equal(memory.places.find((item) => item.name === '中山陵')?.note, '周一闭馆');
+  assert.equal(memory.places.find((item) => item.name === '玄武湖')?.note, '周末人很多');
+  assert.equal(rowOf(report, '玄武湖').status, 'skip');
+  assert.match(rowOf(report, '玄武湖').message, /备注已更新/);
 });
 
 test('an image named with the sort prefix matches that row', async () => {

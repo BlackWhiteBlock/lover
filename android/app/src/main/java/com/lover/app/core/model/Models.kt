@@ -448,6 +448,7 @@ data class OutingPlace(
     val city: String = "南京",
     val name: String,
     val blurb: String = "",
+    val note: String = "",
     val area: String = "",
     val address: String = "",
     val category: String = "",

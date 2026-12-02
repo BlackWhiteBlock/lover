@@ -10,6 +10,8 @@ const MAX_ZIP_BYTES = 200 * 1024 * 1024;
 const MAX_ROWS = 200;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const COLUMNS = ['城市', '地点', '类型', '区域', '地址', '一句话', '排序', '上架', '图片'] as const;
+const NOTE_COLUMN = '备注';
+const MAX_NOTE_LENGTH = 1000;
 
 export type PlaceImportStatus = 'create' | 'skip' | 'error' | 'created' | 'image_failed';
 
@@ -21,6 +23,7 @@ export type PlaceImportRow = {
   area: string;
   address: string;
   blurb: string;
+  note: string;
   sortOrder: number;
   active: boolean;
   imageName: string;
@@ -54,8 +57,8 @@ const ASPECT = 16 / 9;
 export async function buildPlaceImportTemplate() {
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet('地点');
-  sheet.addRow([...COLUMNS]);
-  sheet.addRow(['南京', '玄武湖', '经典必游', '玄武区', '玄武巷1号', '沿湖走走', 1, '', '01_玄武湖.jpg']);
+  sheet.addRow([...COLUMNS, NOTE_COLUMN]);
+  sheet.addRow(['南京', '玄武湖', '经典必游', '玄武区', '玄武巷1号', '沿湖走走', 1, '', '01_玄武湖.jpg', '景区周一闭馆，入园需要预约']);
   sheet.getRow(1).font = { bold: true };
   sheet.columns.forEach((column) => {
     column.width = 18;
@@ -86,16 +89,29 @@ export async function confirmPlaceImport(
   const existing = await loadExistingKeys(db, parsed.rows);
   const rows = classifyRows(parsed.rows, existing);
   for (const row of rows) {
+    if (row.status === 'skip' && row.note) {
+      try {
+        await db.query(
+          `update outing_places set note = $3 where city = $1 and name = $2`,
+          [row.city, row.name, row.note],
+        );
+        row.message = '同一城市已有同名地点，备注已更新';
+      } catch {
+        row.status = 'error';
+        row.message = '备注保存失败';
+      }
+      continue;
+    }
     if (row.status !== 'create') continue;
     const draft = parsed.rows.find((item) => item.row === row.row);
     try {
       await ensureOutingCityArea(db, row.city, row.area);
       await ensureCategory(db, row.category);
       const created = await db.query<{ id: string }>(
-        `insert into outing_places(city, name, blurb, area, address, category, sort_order, active)
-         values ($1, $2, $3, $4, $5, $6, $7, $8)
+        `insert into outing_places(city, name, blurb, note, area, address, category, sort_order, active)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          returning id`,
-        [row.city, row.name, row.blurb, row.area, row.address, row.category, row.sortOrder, row.active],
+        [row.city, row.name, row.blurb, row.note, row.area, row.address, row.category, row.sortOrder, row.active],
       );
       const id = created.rows[0]?.id;
       if (!id) {
@@ -178,23 +194,25 @@ async function parsePlaceImportZip(zip: Buffer) {
   const header = new Map<string, number>();
   sheet.getRow(1).eachCell((cell, column) => {
     const name = cellText(cell);
-    if ((COLUMNS as readonly string[]).includes(name)) header.set(name, column);
+    if ((COLUMNS as readonly string[]).includes(name) || name === NOTE_COLUMN) header.set(name, column);
   });
   const missing = COLUMNS.filter((name) => !header.has(name));
   if (missing.length) throw badRequest('BAD_TEMPLATE', `表格缺少列：${missing.join('、')}`);
+  const noteColumn = header.get(NOTE_COLUMN);
   const rows: DraftRow[] = [];
   const last = Math.min(sheet.rowCount, MAX_ROWS + 50);
   for (let index = 2; index <= last; index += 1) {
     const line = sheet.getRow(index);
     const values = Object.fromEntries(COLUMNS.map((name) => [name, cellText(line.getCell(header.get(name)!))])) as Record<(typeof COLUMNS)[number], string>;
-    if (COLUMNS.every((name) => !values[name])) continue;
-    rows.push(readRow(index, values, images));
+    const note = noteColumn ? cellText(line.getCell(noteColumn)) : '';
+    if (COLUMNS.every((name) => !values[name]) && !note) continue;
+    rows.push(readRow(index, values, images, note));
     if (rows.length > MAX_ROWS) throw badRequest('TOO_MANY_ROWS', '一次最多导入 200 个地点');
   }
   return { rows };
 }
 
-function readRow(row: number, values: Record<(typeof COLUMNS)[number], string>, images: Map<string, Buffer>): DraftRow {
+function readRow(row: number, values: Record<(typeof COLUMNS)[number], string>, images: Map<string, Buffer>, note: string): DraftRow {
   const sort = readSort(values['排序'], row - 1);
   const active = readActive(values['上架']);
   const draft: DraftRow = {
@@ -205,6 +223,7 @@ function readRow(row: number, values: Record<(typeof COLUMNS)[number], string>, 
     area: values['区域'],
     address: values['地址'],
     blurb: values['一句话'],
+    note,
     sortOrder: sort.value,
     active: active.value,
     imageName: imageBaseName(values['图片']),
@@ -227,7 +246,7 @@ function readRow(row: number, values: Record<(typeof COLUMNS)[number], string>, 
   return draft;
 }
 
-function fieldProblem(row: Pick<DraftRow, 'city' | 'name' | 'category' | 'area' | 'address' | 'blurb' | 'imageName'>) {
+function fieldProblem(row: Pick<DraftRow, 'city' | 'name' | 'category' | 'area' | 'address' | 'blurb' | 'note' | 'imageName'>) {
   if (!row.city) return '请填写城市';
   if (row.city.length > 40) return '城市不能超过 40 个字';
   if (!row.name) return '请填写地点';
@@ -239,6 +258,7 @@ function fieldProblem(row: Pick<DraftRow, 'city' | 'name' | 'category' | 'area' 
   if (row.address.length > 160) return '地址不能超过 160 个字';
   if (!row.blurb) return '请填写一句话';
   if (row.blurb.length > 160) return '一句话不能超过 160 个字';
+  if (row.note.length > MAX_NOTE_LENGTH) return '备注不能超过 1000 个字';
   if (!row.imageName) return '请填写图片文件名';
   return '';
 }
@@ -384,10 +404,18 @@ function classifyRows(rows: DraftRow[], existing: Set<string>) {
     if (row.status === 'error') return published;
     const key = placeKey(row.city, row.name);
     if (existing.has(key)) {
-      return { ...published, status: 'skip' as const, message: '同一城市已有同名地点，已跳过' };
+      return {
+        ...published,
+        status: 'skip' as const,
+        message: published.note ? '同一城市已有同名地点，将更新备注' : '同一城市已有同名地点，已跳过',
+      };
     }
     if (seen.has(key)) {
-      return { ...published, status: 'skip' as const, message: '表格里同一城市已有同名地点，已跳过' };
+      return {
+        ...published,
+        status: 'skip' as const,
+        message: published.note ? '表格里同一城市已有同名地点，将更新备注' : '表格里同一城市已有同名地点，已跳过',
+      };
     }
     seen.add(key);
     return published;

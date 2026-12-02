@@ -49,6 +49,7 @@ const placeSchema = z.object({
   city: z.string().trim().min(1).max(40),
   name: z.string().trim().min(1).max(80),
   blurb: z.string().trim().min(1).max(160),
+  note: z.string().trim().max(1000).default(''),
   area: z.string().trim().min(1).max(80),
   address: z.string().trim().max(160).default(''),
   category: z.string().trim().min(1).max(40),
@@ -768,6 +769,7 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
       city: string;
       name: string;
       blurb: string;
+      note: string;
       area: string;
       address: string;
       category: string;
@@ -778,7 +780,7 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
       imageKey: string | null;
       imageMime: string | null;
     }>(
-      `select id, city, name, blurb, area, address, category, latitude, longitude,
+      `select id, city, name, blurb, note, area, address, category, latitude, longitude,
               sort_order as "sortOrder", active,
               image_key as "imageKey", image_mime as "imageMime"
        from outing_places
@@ -789,6 +791,7 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
       city: row.city,
       name: row.name,
       blurb: row.blurb,
+      note: row.note,
       area: row.area,
       address: row.address,
       category: row.category,
@@ -837,10 +840,10 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
     const input = await parsePlace(db, request.body);
     const point = await pointForPlace(context, input, null);
     const created = await db.query<{ id: string }>(
-      `insert into outing_places(city, name, blurb, area, address, category, sort_order, active, latitude, longitude)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+      `insert into outing_places(city, name, blurb, note, area, address, category, sort_order, active, latitude, longitude)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
        returning id`,
-      [input.city, input.name, input.blurb, input.area, input.address, input.category, input.sortOrder, input.active, point.latitude, point.longitude],
+      [input.city, input.name, input.blurb, input.note, input.area, input.address, input.category, input.sortOrder, input.active, point.latitude, point.longitude],
     );
     const id = created.rows[0]!.id;
     await writeAudit(db, admin.id, 'outing_place.create', 'outing_place', id, input.name);
@@ -860,10 +863,10 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
     const point = await pointForPlace(context, input, current);
     const updated = await db.query(
       `update outing_places
-       set city = $2, name = $3, blurb = $4, area = $5, address = $6, category = $7,
-           sort_order = $8, active = $9, latitude = $10, longitude = $11
+       set city = $2, name = $3, blurb = $4, note = $5, area = $6, address = $7, category = $8,
+           sort_order = $9, active = $10, latitude = $11, longitude = $12
        where id = $1`,
-      [id, input.city, input.name, input.blurb, input.area, input.address, input.category, input.sortOrder, input.active, point.latitude, point.longitude],
+      [id, input.city, input.name, input.blurb, input.note, input.area, input.address, input.category, input.sortOrder, input.active, point.latitude, point.longitude],
     );
     if (!updated.rowCount) throw notFound('地点不存在');
     await writeAudit(db, admin.id, 'outing_place.update', 'outing_place', id, input.name);

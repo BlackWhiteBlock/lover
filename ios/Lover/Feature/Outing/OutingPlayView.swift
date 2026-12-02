@@ -11,6 +11,7 @@ struct OutingPlaceDTO: Decodable, Identifiable, Equatable {
     var city: String = "南京"
     var name: String
     var blurb: String = ""
+    var note: String?
     var area: String = ""
     var address: String = ""
     var category: String = ""
@@ -187,6 +188,8 @@ struct OutingPlayView: View {
     @State private var notice = ""
     @State private var showHistory = false
     @State private var showFavorites = false
+    @State private var showNote = false
+    @State private var noteText = ""
     private let locator = OnceLocation()
 
     var body: some View {
@@ -641,7 +644,28 @@ struct OutingPlayView: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: 280)
+        .overlay(alignment: .topTrailing) {
+            if let place, !(place.note ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Button {
+                    noteText = place.note ?? ""
+                    showNote = true
+                } label: {
+                    Image(systemName: "info")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Color(hex: 0xB84F66))
+                        .frame(width: 32, height: 32)
+                        .background(Color(hex: 0xFFFCFB).opacity(0.92), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .padding(14)
+            }
+        }
         .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
+        .alert("注意事项", isPresented: $showNote) {
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text(noteText)
+        }
     }
 
     private var canPickFavorites: Bool {

@@ -492,6 +492,14 @@ struct OutingPage {
     return null
   }
 
+  private placeNote(drawnId: string, hasInvite: boolean): string {
+    const place = this.shownPlace(drawnId, hasInvite)
+    if (place === null) {
+      return ''
+    }
+    return place.note.trim()
+  }
+
   private shownField(drawnId: string, hasInvite: boolean, field: number): string {
     const place = this.shownPlace(drawnId, hasInvite)
     if (place === null) {
@@ -1191,6 +1199,25 @@ struct OutingPage {
       .width('100%')
       .padding(28)
       .alignItems(HorizontalAlign.Center)
+      if (this.placeNote(this.drawnId, this.invite !== null).length > 0) {
+        Text('i')
+          .fontSize(16)
+          .fontWeight(FontWeight.Medium)
+          .fontColor('#B84F66')
+          .width(32)
+          .height(32)
+          .textAlign(TextAlign.Center)
+          .borderRadius(16)
+          .backgroundColor('#FFFCFB')
+          .align(Alignment.TopEnd)
+          .margin({ top: 14, right: 14 })
+          .onClick(() => {
+            const note = this.placeNote(this.drawnId, this.invite !== null)
+            if (note.length > 0) {
+              AppDialog.notice('注意事项', note)
+            }
+          })
+      }
     }
     .width('100%')
     .height(280)

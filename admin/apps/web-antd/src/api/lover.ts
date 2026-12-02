@@ -176,6 +176,7 @@ export interface OutingPlace {
   area: string;
   category?: string;
   blurb: string;
+  note?: string;
   city: string;
   id?: string;
   imageUrl?: string | null;
