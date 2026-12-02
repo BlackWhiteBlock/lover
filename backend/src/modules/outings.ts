@@ -21,6 +21,10 @@ const createSchema = z.object({
   meetAt: z.string().min(1),
 }).strict();
 
+const favoriteSchema = z.object({
+  placeId: z.string().uuid(),
+}).strict();
+
 function isUniqueViolation(error: unknown) {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === '23505';
 }
@@ -170,6 +174,48 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
     return { placeIds: rows.rows.map((row) => row.placeId) };
   });
 
+  app.get('/api/outings/favorite-places', { preHandler: auth }, async (request) => {
+    const link = await requireLink(context, request.user.id);
+    const result = await db.query<PlaceRow>(
+      `select p.id, p.city, p.name, p.blurb, p.area, p.address, p.category, p.latitude, p.longitude,
+              p.image_key as "imageKey", p.image_mime as "imageMime"
+       from outing_place_favorites f
+       join outing_places p on p.id = f.place_id
+       where f.couple_link_id = $1
+       order by p.city asc, f.created_at desc`,
+      [link.id],
+    );
+    const items = await Promise.all(result.rows.map(async (row) => (
+      placePayload(row, await signOutingPlaceImage(context, row))
+    )));
+    return { items };
+  });
+
+  app.post('/api/outings/favorite-places', { preHandler: auth }, async (request) => {
+    const link = await requireLink(context, request.user.id);
+    const { placeId } = favoriteSchema.parse(request.body);
+    const finished = await db.query(
+      `select 1
+       from outing_invites i
+       join media_items m on m.id = i.media_item_id
+       where i.couple_link_id = $1
+         and i.place_id = $2
+         and i.status = 'accepted'
+         and m.origin = 'outing'
+         and m.outing_completed_at is not null
+       limit 1`,
+      [link.id, placeId],
+    );
+    if (!finished.rowCount) throw badRequest('OUTING_NOT_OURS', '先完成这次时光，再收藏这个地址');
+    await db.query(
+      `insert into outing_place_favorites(couple_link_id, place_id)
+       values ($1, $2)
+       on conflict do nothing`,
+      [link.id, placeId],
+    );
+    return { ok: true };
+  });
+
   app.get('/api/outings/history', { preHandler: auth }, async (request) => {
     const link = await requireLink(context, request.user.id);
     const rows = await db.query<{
@@ -233,7 +279,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
       caption: string;
       assetCount: number;
     }>(
-      `select i.id, m.id as "mediaItemId", p.name as "placeName", p.blurb, p.area, p.address, p.city,
+      `select i.id, m.id as "mediaItemId", p.id as "placeId", p.name as "placeName", p.blurb, p.area, p.address, p.city,
               m.media_date as "mediaDate", m.caption,
               (select count(*)::int from media_item_assets a where a.media_item_id = m.id) as "assetCount"
        from outing_invites i
@@ -397,21 +443,44 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
       recipientId: string;
       status: string;
       mediaItemId: string | null;
+      placeId: string;
+      placeName: string;
+      city: string;
+      area: string;
+      address: string;
       assetCount: number;
       completedAt: Date | null;
     }>(
       `select i.initiator_id as "initiatorId", i.recipient_id as "recipientId", i.status,
-              i.media_item_id as "mediaItemId", m.outing_completed_at as "completedAt",
+              i.media_item_id as "mediaItemId", i.place_id as "placeId",
+              p.name as "placeName", p.city, p.area, p.address,
+              m.outing_completed_at as "completedAt",
               (select count(*)::int from media_item_assets a where a.media_item_id = m.id) as "assetCount"
        from outing_invites i
        join media_items m on m.id = i.media_item_id
+       join outing_places p on p.id = i.place_id
        where i.id = $1 and i.couple_link_id = $2`,
       [id, link.id],
     );
     const row = found.rows[0];
     if (!row || row.status !== 'accepted' || !row.mediaItemId) throw notFound('邀约时光不存在');
     if (!outingRole(row.initiatorId, row.recipientId, request.user.id)) throw forbidden();
-    if (row.completedAt) return { ok: true, mediaItemId: row.mediaItemId };
+    const saved = await db.query(
+      `select 1 from outing_place_favorites where couple_link_id = $1 and place_id = $2`,
+      [link.id, row.placeId],
+    );
+    const favorited = (saved.rowCount ?? 0) > 0;
+    const done = {
+      ok: true,
+      mediaItemId: row.mediaItemId,
+      placeId: row.placeId,
+      placeName: row.placeName,
+      city: row.city,
+      area: row.area,
+      address: row.address,
+      favorited,
+    };
+    if (row.completedAt) return done;
     if (!canCompleteOuting(row.assetCount)) {
       throw badRequest('OUTING_NEEDS_MEDIA', '先补上一张照片或一段视频，再完成这次时光');
     }
@@ -420,7 +489,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
        where id = $1 and origin = 'outing' and outing_completed_at is null`,
       [row.mediaItemId],
     );
-    return { ok: true, mediaItemId: row.mediaItemId };
+    return done;
   });
 
   app.delete('/api/outings/:id', { preHandler: auth }, async (request) => {

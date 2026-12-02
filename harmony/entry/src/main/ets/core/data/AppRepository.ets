@@ -19,7 +19,7 @@ import {
   PartnerActivityEvent, JsonMap, DailyQuote,
   MediaUnreadPage, MediaUnreadSummary,
   PendingBindsResponse,
-  OutingPlace, OutingPlaceCategory, OutingInvite, OutingHistoryItem, PendingOutingMemory, MediaFileInput, MediaEditStep, HereAddress,
+  OutingPlace, OutingPlaceCategory, OutingInvite, OutingHistoryItem, PendingOutingMemory, MediaFileInput, MediaEditStep, HereAddress, OutingCompleteResult,
 } from '../model/Models'
 import type {
   SendSmsRequest, LoginRequest, OnboardingRequest,
@@ -554,6 +554,15 @@ export class AppRepository {
     return this.call(() => this.api.visitedOutingPlaces())
   }
 
+  async favoriteOutingPlaces(): Promise<OutingPlace[]> {
+    const response = await this.call(() => this.api.favoriteOutingPlaces())
+    return (response.items ?? []).map((row: JsonMap) => OutingPlace.fromJson(row))
+  }
+
+  async favoriteOutingPlace(placeId: string): Promise<void> {
+    await this.call(() => this.api.favoriteOutingPlace(placeId))
+  }
+
   async outingHistory(): Promise<OutingHistoryItem[]> {
     const response = await this.call(() => this.api.outingHistory())
     return (response.items ?? []).map((row: JsonMap) => OutingHistoryItem.fromJson(row))
@@ -585,11 +594,12 @@ export class AppRepository {
     await this.refreshOutingState(true)
   }
 
-  async completeOuting(id: string): Promise<void> {
-    await this.call(() => this.api.completeOuting(id))
+  async completeOuting(id: string): Promise<OutingCompleteResult> {
+    const done = await this.call(() => this.api.completeOuting(id))
     await this.refreshOutingState(true)
     try { await this.refreshMedia() } catch (_e) { /* gallery refresh is best-effort */ }
     try { await this.refreshHomeEssentials(false) } catch (_e) { /* home refresh is best-effort */ }
+    return done
   }
 
   async abandonOuting(id: string): Promise<void> {

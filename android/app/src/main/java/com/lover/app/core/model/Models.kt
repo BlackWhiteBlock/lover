@@ -527,6 +527,24 @@ data class CreateOutingRequest(
 data class VisitedOutingPlacesResponse(val placeIds: List<String> = emptyList())
 
 @Serializable
+data class FavoritePlacesResponse(val items: List<OutingPlace> = emptyList())
+
+@Serializable
+data class FavoritePlaceRequest(val placeId: String)
+
+@Serializable
+data class OutingCompleteResult(
+    val ok: Boolean = true,
+    val mediaItemId: String = "",
+    val placeId: String = "",
+    val placeName: String = "",
+    val city: String = "",
+    val area: String = "",
+    val address: String = "",
+    val favorited: Boolean = false,
+)
+
+@Serializable
 data class PendingOutingMemory(
     val id: String,
     val mediaItemId: String,

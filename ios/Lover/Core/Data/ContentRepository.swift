@@ -461,10 +461,19 @@ extension AppRepository {
         }
     }
 
-    func completeOuting(id: String) async throws {
-        try await api.completeOuting(id: id)
+    func completeOuting(id: String) async throws -> OutingCompleteResult {
+        let done = try await api.completeOuting(id: id)
         await refreshOutingState()
         await refreshMedia(year: mediaYear)
+        return done
+    }
+
+    func favoriteOutingPlaces() async throws -> [OutingPlaceDTO] {
+        try await api.favoriteOutingPlaces().items
+    }
+
+    func favoriteOutingPlace(placeId: String) async throws {
+        try await api.favoriteOutingPlace(placeId: placeId)
     }
 
     private func signCovers(_ items: [MediaItem]) async -> [MediaItem] {

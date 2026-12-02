@@ -31,3 +31,4 @@
 \ir migrations/023_remove_legacy_couple_invites.sql
 \ir migrations/024_relationship_concurrency_guards.sql
 \ir migrations/025_push_devices.sql
+\ir migrations/026_outing_place_favorites.sql

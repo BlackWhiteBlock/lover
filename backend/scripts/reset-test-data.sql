@@ -27,6 +27,7 @@ TRUNCATE TABLE
   media_unread_baselines,
   partner_activity_events,
   push_devices,
+  outing_place_favorites,
   outing_invites,
   outing_places,
   outing_place_categories,

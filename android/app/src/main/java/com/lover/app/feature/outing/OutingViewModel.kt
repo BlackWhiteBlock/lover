@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lover.app.core.data.AppRepository
 import com.lover.app.core.model.MediaItem
+import com.lover.app.core.model.OutingCompleteResult
 import com.lover.app.core.model.OutingPlace
 import com.lover.app.core.notice.NoticeStore
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -29,6 +30,9 @@ class OutingViewModel @Inject constructor(
     private val _visited = MutableStateFlow<Set<String>>(emptySet())
     val visited = _visited.asStateFlow()
 
+    private val _favorites = MutableStateFlow<Set<String>>(emptySet())
+    val favorites = _favorites.asStateFlow()
+
     private val _busy = MutableStateFlow(false)
     val busy = _busy.asStateFlow()
 
@@ -45,12 +49,15 @@ class OutingViewModel @Inject constructor(
             runCatching { repository.refreshOutingState() }
             runCatching { _categories.value = repository.outingPlaceCategories() }
             runCatching { _visited.value = repository.visitedOutingPlaces().toSet() }
+            runCatching { _favorites.value = repository.favoriteOutingPlaces().map { it.id }.toSet() }
             runCatching { _places.value = repository.outingPlaces() }
                 .onFailure { noticeStore.error(it.message ?: "地点加载失败") }
         }
     }
 
     suspend fun history() = repository.outingHistory()
+
+    suspend fun favorites() = repository.favoriteOutingPlaces()
 
     suspend fun describeHere(latitude: Double, longitude: Double) =
         repository.describeHere(latitude, longitude)
@@ -80,11 +87,18 @@ class OutingViewModel @Inject constructor(
         date: String,
         existingPartIds: List<String>,
         newUris: List<Uri>,
-        onDone: () -> Unit,
+        onDone: (OutingCompleteResult) -> Unit,
     ) {
         act("这次时光已完成") {
             repository.saveOutingMemory(mediaId, caption, date, existingPartIds, newUris)
-            repository.completeOuting(inviteId)
+            onDone(repository.completeOuting(inviteId))
+        }
+    }
+
+    fun keepFavorite(placeId: String, onDone: () -> Unit = {}) {
+        act("已收进我们喜欢的地址") {
+            repository.favoriteOutingPlace(placeId)
+            _favorites.value = _favorites.value + placeId
             onDone()
         }
     }

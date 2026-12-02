@@ -196,6 +196,12 @@ interface ApiService {
     @GET("api/outings/visited-places")
     suspend fun visitedOutingPlaces(): VisitedOutingPlacesResponse
 
+    @GET("api/outings/favorite-places")
+    suspend fun favoriteOutingPlaces(): FavoritePlacesResponse
+
+    @POST("api/outings/favorite-places")
+    suspend fun favoriteOutingPlace(@Body request: FavoritePlaceRequest): OkResponse
+
     @GET("api/outings/current")
     suspend fun currentOuting(): CurrentOutingResponse
 
@@ -221,7 +227,7 @@ interface ApiService {
     suspend fun declineOuting(@Path("id") id: String): OkResponse
 
     @POST("api/outings/{id}/complete")
-    suspend fun completeOuting(@Path("id") id: String): OkResponse
+    suspend fun completeOuting(@Path("id") id: String): OutingCompleteResult
 
     @DELETE("api/outings/{id}")
     suspend fun abandonOuting(@Path("id") id: String): OkResponse

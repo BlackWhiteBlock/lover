@@ -170,5 +170,6 @@ test('migration executor orders all real migrations', async () => {
     '023_remove_legacy_couple_invites.sql',
     '024_relationship_concurrency_guards.sql',
     '025_push_devices.sql',
+    '026_outing_place_favorites.sql',
   ]);
 });

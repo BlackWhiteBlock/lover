@@ -111,6 +111,7 @@ import com.lover.app.core.design.LoverTimeField
 import com.lover.app.core.design.SoftTextField
 import com.lover.app.core.media.PickGalleryImageAndVideoMultiple
 import com.lover.app.core.media.signedMediaImageRequest
+import com.lover.app.core.model.OutingCompleteResult
 import com.lover.app.core.model.OutingHistoryItem
 import com.lover.app.core.model.OutingInvite
 import com.lover.app.core.model.OutingPlace
@@ -137,12 +138,14 @@ fun OutingScreen(
     val places by viewModel.places.collectAsStateWithLifecycle()
     val categories by viewModel.categories.collectAsStateWithLifecycle()
     val visited by viewModel.visited.collectAsStateWithLifecycle()
+    val favorites by viewModel.favorites.collectAsStateWithLifecycle()
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val invite = state.currentOuting?.takeIf { it.status == "pending" }
     var drawn by remember { mutableStateOf<String?>(null) }
     var seen by remember { mutableStateOf(setOf<String>()) }
     var category by remember { mutableStateOf("") }
     var skipVisited by remember { mutableStateOf(false) }
+    var fromFavorites by remember { mutableStateOf(false) }
     var showSkipHint by remember { mutableStateOf(false) }
     var radiusKm by remember { mutableStateOf<Int?>(null) }
     var here by remember { mutableStateOf<Pair<Double, Double>?>(null) }
@@ -154,8 +157,11 @@ fun OutingScreen(
     var meetTime by remember {
         mutableStateOf("%02d:%02d".format(initialMeet.hour, initialMeet.minute))
     }
-    val byCategory = if (category.isBlank()) places else places.filter { it.category == category }
-    val byVisited = if (skipVisited) byCategory.filter { it.id !in visited } else byCategory
+    val inCity = places.filter { it.city == DRAW_CITY }
+    val byCategory = if (category.isBlank()) inCity else inCity.filter { it.category == category }
+    val cityFavorites = inCity.filter { it.id in favorites }
+    val byFavorite = if (fromFavorites) byCategory.filter { it.id in favorites } else byCategory
+    val byVisited = if (skipVisited) byFavorite.filter { it.id !in visited } else byFavorite
     val located = byVisited.filter { it.latitude != null && it.longitude != null }
     val pool = when {
         radiusKm == null -> byVisited
@@ -166,11 +172,13 @@ fun OutingScreen(
     }
     val filterNote = when {
         invite != null -> null
+        fromFavorites && cityFavorites.isEmpty() -> "这座城市还没有我们喜欢的地址"
         category.isNotBlank() && byCategory.isEmpty() -> "这一类还没有地点"
-        skipVisited && byVisited.isEmpty() && byCategory.isNotEmpty() -> "去过的都抽过了"
+        fromFavorites && byFavorite.isEmpty() && byCategory.isNotEmpty() -> "这一类还没有我们喜欢的地址"
+        skipVisited && byVisited.isEmpty() && byFavorite.isNotEmpty() -> "去过的都抽过了"
         radiusKm != null && here == null -> "要按距离抽，需要允许定位"
         radiusKm != null && located.isEmpty() && byVisited.isNotEmpty() -> "这些地点还没能定位，暂时不能按距离抽"
-        radiusKm != null && pool.isEmpty() -> "这个范围内还没有地点"
+        radiusKm != null && pool.isEmpty() -> if (fromFavorites) "这个范围内还没有我们喜欢的地址" else "这个范围内还没有地点"
         else -> null
     }
     val drawnPlace = pool.firstOrNull { it.id == drawn }
@@ -222,8 +230,13 @@ fun OutingScreen(
 
     val mood = LocalMood.current
     var showHistory by remember { mutableStateOf(false) }
+    var showFavorites by remember { mutableStateOf(false) }
     if (showHistory) {
         OutingHistoryScreen(onClose = { showHistory = false }, viewModel = viewModel)
+        return
+    }
+    if (showFavorites) {
+        FavoritePlacesScreen(onClose = { showFavorites = false }, viewModel = viewModel)
         return
     }
     Column(
@@ -243,6 +256,9 @@ fun OutingScreen(
                 Text("去哪玩", style = MaterialTheme.typography.headlineMedium, color = mood.accent.copy(alpha = 0.92f))
                 Text("WHERE NEXT", style = MaterialTheme.typography.labelSmall, color = mood.stone)
             }
+            TextButton(onClick = { showFavorites = true }) {
+                Text("喜欢", color = mood.stone, style = MaterialTheme.typography.bodyMedium)
+            }
             TextButton(onClick = { showHistory = true }) {
                 Text("记录", color = mood.stone, style = MaterialTheme.typography.bodyMedium)
             }
@@ -255,7 +271,7 @@ fun OutingScreen(
             verticalAlignment = Alignment.Bottom,
         ) {
             Text(
-                "南京",
+                DRAW_CITY,
                 modifier = Modifier.alignByBaseline(),
                 style = MaterialTheme.typography.titleLarge,
                 color = mood.accent,
@@ -390,6 +406,8 @@ fun OutingScreen(
                     skipVisited = checked
                     if (checked) showSkipHint = true
                 },
+                fromFavorites = fromFavorites,
+                onFromFavorites = { fromFavorites = it },
                 onDraw = {
                     val pick = pickPlace(pool, seen)
                     drawn = pick?.place?.id
@@ -432,6 +450,7 @@ fun OutingMemoryScreen(
     var caption by rememberSaveable(initialCaption) { mutableStateOf(initialCaption) }
     var partIds by remember { mutableStateOf(listOf<String>()) }
     var newUris by remember { mutableStateOf(listOf<String>()) }
+    var offer by remember { mutableStateOf<OutingCompleteResult?>(null) }
     val mood = LocalMood.current
     val pick = rememberLauncherForActivityResult(PickGalleryImageAndVideoMultiple()) { uris ->
         if (uris.isNotEmpty()) newUris = (newUris + uris.map { it.toString() }).distinct()
@@ -443,6 +462,18 @@ fun OutingMemoryScreen(
             if (caption.isBlank()) caption = item.caption
             if (item.mediaDate.isNotBlank()) date = item.mediaDate
         }
+    }
+
+    val kept = offer
+    if (kept != null && !kept.favorited) {
+        FavoriteOffer(
+            placeName = kept.placeName.ifBlank { placeName },
+            area = kept.area.ifBlank { area },
+            busy = busy,
+            onKeep = { viewModel.keepFavorite(kept.placeId, onClose) },
+            onSkip = onClose,
+        )
+        return
     }
 
     Column(
@@ -495,7 +526,9 @@ fun OutingMemoryScreen(
                     date = date,
                     existingPartIds = partIds,
                     newUris = newUris.map(Uri::parse),
-                    onDone = onClose,
+                    onDone = { result ->
+                        if (result.favorited || result.placeId.isBlank()) onClose() else offer = result
+                    },
                 )
             },
             enabled = !busy && (partIds.isNotEmpty() || newUris.isNotEmpty()),
@@ -525,6 +558,8 @@ private fun DrawStage(
     onMeetTime: (String) -> Unit,
     skipVisited: Boolean,
     onSkipVisited: (Boolean) -> Unit,
+    fromFavorites: Boolean,
+    onFromFavorites: (Boolean) -> Unit,
     onDraw: () -> Unit,
     onInvite: () -> Unit,
 ) {
@@ -533,6 +568,7 @@ private fun DrawStage(
     Spacer(modifier = Modifier.height(18.dp))
     if (place == null) {
         RoseButton("去哪玩", enabled = enabled, onClick = onDraw)
+        FavoritePlaceCheck(checked = fromFavorites, onCheckedChange = onFromFavorites)
         StrangePlaceCheck(checked = skipVisited, onCheckedChange = onSkipVisited)
     } else {
         Row(
@@ -575,12 +611,23 @@ private fun DrawStage(
         TextButton(onClick = onDraw, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
             Text("换一个", color = mood.stone)
         }
+        FavoritePlaceCheck(checked = fromFavorites, onCheckedChange = onFromFavorites)
         StrangePlaceCheck(checked = skipVisited, onCheckedChange = onSkipVisited)
     }
 }
 
 @Composable
+private fun FavoritePlaceCheck(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    SoftCheck("从我们喜欢的地址中挑选", checked, onCheckedChange)
+}
+
+@Composable
 private fun StrangePlaceCheck(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    SoftCheck("去个陌生的地方约会", checked, onCheckedChange)
+}
+
+@Composable
+private fun SoftCheck(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     val mood = LocalMood.current
     Row(
         modifier = Modifier
@@ -600,7 +647,7 @@ private fun StrangePlaceCheck(checked: Boolean, onCheckedChange: (Boolean) -> Un
             ),
         )
         Text(
-            "去个陌生的地方约会",
+            label,
             color = mood.stone,
             style = MaterialTheme.typography.bodySmall,
         )
@@ -1131,6 +1178,8 @@ private fun providerEnabled(manager: LocationManager, provider: String): Boolean
 private fun knownLocation(manager: LocationManager, provider: String): Location? =
     runCatching { if (providerEnabled(manager, provider)) manager.getLastKnownLocation(provider) else null }.getOrNull()
 
+private const val DRAW_CITY = "南京"
+
 private data class PlacePick(val place: OutingPlace, val seen: Set<String>)
 
 /** 这一轮里已经出现过的不再抽。符合条件的都出现过后，下一次才重新开始，允许重复。 */
@@ -1141,6 +1190,147 @@ private fun pickPlace(places: List<OutingPlace>, seen: Set<String>): PlacePick? 
     val place = source.random()
     val nextSeen = if (fresh.isEmpty()) setOf(place.id) else seen + place.id
     return PlacePick(place, nextSeen)
+}
+
+@Composable
+private fun FavoriteOffer(
+    placeName: String,
+    area: String,
+    busy: Boolean,
+    onKeep: () -> Unit,
+    onSkip: () -> Unit,
+) {
+    val mood = LocalMood.current
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(mood.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 28.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("这次去过了", style = MaterialTheme.typography.labelSmall, color = mood.soft)
+        Text(
+            placeName,
+            modifier = Modifier.padding(top = 8.dp),
+            style = MaterialTheme.typography.headlineMedium,
+            color = mood.accent,
+            textAlign = TextAlign.Center,
+        )
+        if (area.isNotBlank()) {
+            Text(
+                area,
+                modifier = Modifier.padding(top = 6.dp),
+                color = mood.stone,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        Text(
+            "要收进我们喜欢的地址吗？之后两个人都可以从这座城市的喜欢里挑选。",
+            modifier = Modifier.padding(top = 18.dp, bottom = 28.dp),
+            color = mood.stone,
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center,
+        )
+        Button(
+            onClick = onKeep,
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = mood.soft, contentColor = Color.White),
+        ) { Text("收藏我们喜欢的地址") }
+        TextButton(onClick = onSkip, enabled = !busy, modifier = Modifier.padding(top = 8.dp)) {
+            Text("先不收藏", color = mood.stone)
+        }
+    }
+}
+
+@Composable
+private fun FavoritePlacesScreen(
+    onClose: () -> Unit,
+    viewModel: OutingViewModel,
+) {
+    val mood = LocalMood.current
+    var items by remember { mutableStateOf<List<OutingPlace>>(emptyList()) }
+    var ready by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        runCatching { viewModel.favorites() }
+            .onSuccess {
+                items = it
+                failed = false
+            }
+            .onFailure { failed = true }
+        ready = true
+    }
+    val groups = items.groupBy { it.city }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(mood.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 22.dp, vertical = 8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onClose) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = mood.accent)
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text("我们喜欢的地址", style = MaterialTheme.typography.headlineMedium, color = mood.accent.copy(alpha = 0.92f))
+                Text("这一对关系一起收下的地方", style = MaterialTheme.typography.labelSmall, color = mood.stone)
+            }
+        }
+        when {
+            !ready -> Spacer(Modifier.height(24.dp))
+            failed -> Text(
+                "喜欢的地址暂时没加载出来",
+                modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
+                textAlign = TextAlign.Center,
+                color = mood.stone,
+            )
+            items.isEmpty() -> Text(
+                "还没有我们喜欢的地址",
+                modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
+                textAlign = TextAlign.Center,
+                color = mood.stone,
+            )
+            else -> Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(top = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                groups.forEach { (city, places) ->
+                    Text(city, color = mood.accent, style = MaterialTheme.typography.titleMedium)
+                    places.forEach { place ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(Color.White)
+                                .padding(16.dp),
+                        ) {
+                            Text(place.name, color = mood.accent, style = MaterialTheme.typography.titleMedium)
+                            val line = listOf(place.area, place.address).filter { it.isNotBlank() }.joinToString(" · ")
+                            if (line.isNotBlank()) {
+                                Text(
+                                    line,
+                                    modifier = Modifier.padding(top = 4.dp),
+                                    color = mood.stone,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+    }
 }
 
 @Composable

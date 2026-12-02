@@ -3,7 +3,7 @@
  * Mirror of Android's ApiService.kt (Retrofit interface).
  */
 import { HttpClient } from './HttpClient'
-import { HereQuery } from '../model/Models'
+import { FavoritePlaceBody, HereQuery } from '../model/Models'
 import type {
   SendSmsRequest, SendSmsResponse, LoginRequest, AuthResponse,
   PnvsSdkInfoResponse, PnvsLoginRequest,
@@ -21,7 +21,7 @@ import type {
   ItemPage, DailyQuote, PartnerActivityPage, MarkActivityReadRequest,
   MarkActivityReadResponse, CoupleSpace,
   MediaYearsResponse, MediaUnreadSummary, MediaUnreadPage, MarkMediaReadRequest,
-  OutingPlaceCategoryList, OutingPlacesResponse, CurrentOutingResponse, PendingOutingList, OutingInvite, CreateOutingRequest, HereAddress,
+  OutingPlaceCategoryList, OutingPlacesResponse, CurrentOutingResponse, PendingOutingList, OutingInvite, CreateOutingRequest, HereAddress, OutingCompleteResult, FavoritePlacesResponse,
   VisitedPlacesResponse, OutingHistoryResponse,
   RegisterPushRequest, UnregisterPushRequest,
 } from '../model/Models'
@@ -307,6 +307,16 @@ export class ApiService {
     return response.placeIds ?? []
   }
 
+  async favoriteOutingPlaces(): Promise<FavoritePlacesResponse> {
+    return this.http.get<FavoritePlacesResponse>('api/outings/favorite-places')
+  }
+
+  async favoriteOutingPlace(placeId: string): Promise<OkResponse> {
+    const body = new FavoritePlaceBody()
+    body.placeId = placeId
+    return this.http.post<OkResponse>('api/outings/favorite-places', body as Object)
+  }
+
   async currentOuting(): Promise<CurrentOutingResponse> {
     return this.http.get<CurrentOutingResponse>('api/outings/current')
   }
@@ -342,8 +352,8 @@ export class ApiService {
     return this.http.post<OkResponse>(`api/outings/${id}/decline`)
   }
 
-  async completeOuting(id: string): Promise<OkResponse> {
-    return this.http.post<OkResponse>(`api/outings/${id}/complete`)
+  async completeOuting(id: string): Promise<OutingCompleteResult> {
+    return this.http.post<OutingCompleteResult>(`api/outings/${id}/complete`)
   }
 
   async abandonOuting(id: string): Promise<OkResponse> {

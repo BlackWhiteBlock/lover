@@ -976,28 +976,82 @@ struct MemoryComposeSheet: View {
     @Environment(AppRepository.self) private var repository
     @Environment(NoticeCenter.self) private var notices
     var memory: PendingOutingMemory
+    @Environment(\.mood) private var mood
     @State private var caption = ""
     @State private var cells: [MediaDraftCell] = []
     @State private var busy = false
+    @State private var offer: OutingCompleteResult?
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("写下「\(memory.placeName)」的时光").font(.system(size: 22, design: .serif))
-                    MediaDraftGrid(cells: $cells)
-                    SoftField(label: "说明", text: $caption, limit: 200)
-                    Button(busy ? "保存中…" : "完成这次时光") { Task { await save() } }
+            Group {
+                if let offer, !offer.favorited {
+                    VStack(spacing: 12) {
+                        Text("这次去过了")
+                            .font(.system(size: 12))
+                            .foregroundStyle(mood.soft)
+                        Text(offer.placeName.isEmpty ? memory.placeName : offer.placeName)
+                            .font(.system(size: 28, weight: .semibold, design: .serif))
+                            .foregroundStyle(mood.accent)
+                            .multilineTextAlignment(.center)
+                        if !offer.area.isEmpty {
+                            Text(offer.area)
+                                .font(.system(size: 15))
+                                .foregroundStyle(mood.stone)
+                        }
+                        Text("要收进我们喜欢的地址吗？之后两个人都可以从这座城市的喜欢里挑选。")
+                            .font(.system(size: 15))
+                            .foregroundStyle(mood.stone)
+                            .multilineTextAlignment(.center)
+                            .padding(.top, 8)
+                        Button(busy ? "保存中…" : "收藏我们喜欢的地址") {
+                            Task { await keep(offer.placeId) }
+                        }
                         .buttonStyle(LoverPrimaryButtonStyle())
-                        .disabled(busy)
+                        .disabled(busy || offer.placeId.isEmpty)
+                        .padding(.top, 12)
+                        Button("先不收藏") { dismiss() }
+                            .font(.system(size: 15))
+                            .foregroundStyle(mood.stone)
+                            .disabled(busy)
+                    }
+                    .padding(28)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 16) {
+                            Text("写下「\(memory.placeName)」的时光").font(.system(size: 22, design: .serif))
+                            MediaDraftGrid(cells: $cells)
+                            SoftField(label: "说明", text: $caption, limit: 200)
+                            Button(busy ? "保存中…" : "完成这次时光") { Task { await save() } }
+                                .buttonStyle(LoverPrimaryButtonStyle())
+                                .disabled(busy)
+                        }
+                        .padding(20)
+                    }
                 }
-                .padding(20)
             }
-            .navigationTitle("出行回忆")
+            .background(mood.background.ignoresSafeArea())
+            .navigationTitle(offer == nil ? "出行回忆" : "我们喜欢的地址")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
+            .toolbar {
+                if offer == nil {
+                    ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                }
+            }
         }
         .onAppear { caption = memory.caption }
+    }
+
+    private func keep(_ placeId: String) async {
+        busy = true
+        defer { busy = false }
+        do {
+            try await repository.favoriteOutingPlace(placeId: placeId)
+            dismiss()
+        } catch {
+            notices.error((error as? BackendError)?.message ?? "收藏失败")
+        }
     }
 
     private func save() async {
@@ -1016,8 +1070,16 @@ struct MemoryComposeSheet: View {
                     picks: picks
                 )
             }
-            if !memory.id.isEmpty { try await repository.completeOuting(id: memory.id) }
-            dismiss()
+            if !memory.id.isEmpty {
+                let done = try await repository.completeOuting(id: memory.id)
+                if done.favorited || done.placeId.isEmpty {
+                    dismiss()
+                } else {
+                    offer = done
+                }
+            } else {
+                dismiss()
+            }
         } catch {
             notices.error((error as? BackendError)?.message ?? "保存失败")
         }

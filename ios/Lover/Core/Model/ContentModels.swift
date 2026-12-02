@@ -232,6 +232,33 @@ struct PendingOutingList: Decodable {
     var items: [PendingOutingMemory]?
 }
 
+struct OutingCompleteResult: Decodable {
+    var ok: Bool = true
+    var mediaItemId: String = ""
+    var placeId: String = ""
+    var placeName: String = ""
+    var city: String = ""
+    var area: String = ""
+    var address: String = ""
+    var favorited: Bool = false
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ok = c.flex(Bool.self, .ok) ?? true
+        mediaItemId = c.flex(String.self, .mediaItemId) ?? ""
+        placeId = c.flex(String.self, .placeId) ?? ""
+        placeName = c.flex(String.self, .placeName) ?? ""
+        city = c.flex(String.self, .city) ?? ""
+        area = c.flex(String.self, .area) ?? ""
+        address = c.flex(String.self, .address) ?? ""
+        favorited = c.flex(Bool.self, .favorited) ?? false
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case ok, mediaItemId, placeId, placeName, city, area, address, favorited
+    }
+}
+
 struct ItemPage<T: Decodable>: Decodable {
     var items: [T]
     var nextCursor: String?

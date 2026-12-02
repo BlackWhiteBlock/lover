@@ -154,8 +154,17 @@ final class APIClient {
         _ = try await sendJSON(DiscardBody.self, method: "POST", path: "api/outings/\(id)/decline", body: EmptyJSON())
     }
 
-    func completeOuting(id: String) async throws {
-        _ = try await sendJSON(DiscardBody.self, method: "POST", path: "api/outings/\(id)/complete", body: EmptyJSON())
+    func completeOuting(id: String) async throws -> OutingCompleteResult {
+        try await sendJSON(OutingCompleteResult.self, method: "POST", path: "api/outings/\(id)/complete", body: EmptyJSON())
+    }
+
+    func favoriteOutingPlaces() async throws -> FavoritePlacesPage {
+        try await send(FavoritePlacesPage.self, method: "GET", path: "api/outings/favorite-places")
+    }
+
+    func favoriteOutingPlace(placeId: String) async throws {
+        struct Body: Encodable { var placeId: String }
+        _ = try await sendJSON(DiscardBody.self, method: "POST", path: "api/outings/favorite-places", body: Body(placeId: placeId))
     }
 
     func abandonOuting(id: String) async throws {

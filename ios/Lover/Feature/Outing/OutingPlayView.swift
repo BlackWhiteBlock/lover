@@ -36,6 +36,10 @@ struct VisitedPlacesPage: Decodable {
     var placeIds: [String] = []
 }
 
+struct FavoritePlacesPage: Decodable {
+    var items: [OutingPlaceDTO] = []
+}
+
 struct OutingInviteDTO: Decodable {
     var id: String
     var status: String = "pending"
@@ -164,6 +168,8 @@ struct OutingPlayView: View {
     @State private var places: [OutingPlaceDTO] = []
     @State private var categories: [String] = []
     @State private var visited: Set<String> = []
+    @State private var favoriteIds: Set<String> = []
+    @State private var fromFavorites = false
     @State private var invite: OutingInviteDTO?
     @State private var category = ""
     @State private var skipVisited = false
@@ -180,6 +186,7 @@ struct OutingPlayView: View {
     @State private var busy = false
     @State private var notice = ""
     @State private var showHistory = false
+    @State private var showFavorites = false
     private let locator = OnceLocation()
 
     var body: some View {
@@ -240,6 +247,10 @@ struct OutingPlayView: View {
             OutingHistoryView()
                 .presentationBackground(mood.background)
         }
+        .sheet(isPresented: $showFavorites) {
+            FavoritePlacesView()
+                .presentationBackground(mood.background)
+        }
         .task { await reload() }
         .onChange(of: pool.map(\.id)) { _, ids in
             if let drawnId, !ids.contains(drawnId) { self.drawnId = nil }
@@ -265,6 +276,10 @@ struct OutingPlayView: View {
                     .foregroundStyle(mood.stone)
             }
             Spacer()
+            Button("喜欢") { showFavorites = true }
+                .font(.system(size: 15))
+                .foregroundStyle(mood.stone)
+                .buttonStyle(.plain)
             Button("记录") { showHistory = true }
                 .font(.system(size: 15))
                 .foregroundStyle(mood.stone)
@@ -437,8 +452,9 @@ struct OutingPlayView: View {
     private func actions(drawn: OutingPlaceDTO?, enabled: Bool) -> some View {
         if invite == nil {
             if drawn == nil {
-                roseButton("去哪玩", enabled: enabled) { pickNext() }
-                strangePlaceToggle
+            roseButton("去哪玩", enabled: enabled) { pickNext() }
+            favoritePlaceToggle
+            strangePlaceToggle
             } else {
                 HStack(spacing: 10) {
                     Button { clockSheet = .date } label: {
@@ -472,6 +488,7 @@ struct OutingPlayView: View {
                     .font(.system(size: 15))
                     .foregroundStyle(mood.stone)
                     .frame(maxWidth: .infinity)
+                favoritePlaceToggle
                 strangePlaceToggle
             }
         } else if invite?.role == "recipient" {
@@ -510,6 +527,24 @@ struct OutingPlayView: View {
                 .foregroundStyle(mood.stone)
                 .frame(maxWidth: .infinity)
         }
+    }
+
+    private var favoritePlaceToggle: some View {
+        Button {
+            fromFavorites.toggle()
+            keepDrawn(in: drawPool)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: fromFavorites ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 14))
+                    .foregroundStyle(fromFavorites ? mood.soft : mood.stone.opacity(0.45))
+                Text("从我们喜欢的地址中挑选")
+                    .font(.system(size: 13))
+                    .foregroundStyle(mood.stone)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.plain)
     }
 
     private var strangePlaceToggle: some View {
@@ -603,7 +638,9 @@ struct OutingPlayView: View {
 
     private var drawPool: [OutingPlaceDTO] {
         places.filter { place in
+            if place.city != "南京" { return false }
             if !category.isEmpty && place.category != category { return false }
+            if fromFavorites && !favoriteIds.contains(place.id) { return false }
             if skipVisited && visited.contains(place.id) { return false }
             if let radiusKm {
                 guard let here, let latitude = place.latitude, let longitude = place.longitude else { return false }
@@ -615,15 +652,20 @@ struct OutingPlayView: View {
 
     private func filterNote(pool: [OutingPlaceDTO]) -> String {
         guard invite == nil else { return "" }
-        let byCategory = category.isEmpty ? places : places.filter { $0.category == category }
+        let inCity = places.filter { $0.city == "南京" }
+        let cityFavorites = inCity.filter { favoriteIds.contains($0.id) }
+        if fromFavorites && cityFavorites.isEmpty { return "这座城市还没有我们喜欢的地址" }
+        let byCategory = category.isEmpty ? inCity : inCity.filter { $0.category == category }
         if !category.isEmpty && byCategory.isEmpty { return "这一类还没有地点" }
-        let byVisited = skipVisited ? byCategory.filter { !visited.contains($0.id) } : byCategory
-        if skipVisited && byVisited.isEmpty && !byCategory.isEmpty { return "去过的都抽过了" }
+        let byFavorite = fromFavorites ? byCategory.filter { favoriteIds.contains($0.id) } : byCategory
+        if fromFavorites && byFavorite.isEmpty && !byCategory.isEmpty { return "这一类还没有我们喜欢的地址" }
+        let byVisited = skipVisited ? byFavorite.filter { !visited.contains($0.id) } : byFavorite
+        if skipVisited && byVisited.isEmpty && !byFavorite.isEmpty { return "去过的都抽过了" }
         // divergence: iOS 可单独关闭“精确位置” — 原因: 50 米距离筛选需要完整精度 — 替代方案: 明确提示精确定位
         if radiusKm != nil && here == nil { return "要按距离抽，需要允许精确定位" }
         let located = byVisited.filter { $0.latitude != nil && $0.longitude != nil }
         if radiusKm != nil && located.isEmpty && !byVisited.isEmpty { return "这些地点还没能定位，暂时不能按距离抽" }
-        if radiusKm != nil && pool.isEmpty { return "这个范围内还没有地点" }
+        if radiusKm != nil && pool.isEmpty { return fromFavorites ? "这个范围内还没有我们喜欢的地址" : "这个范围内还没有地点" }
         return ""
     }
 
@@ -665,6 +707,9 @@ struct OutingPlayView: View {
             places = page.places
             categories = try await repository.outingCategories()
             visited = Set(try await repository.visitedOutingPlaces())
+            if let liked = try? await repository.favoriteOutingPlaces() {
+                favoriteIds = Set(liked.map(\.id))
+            }
             invite = try await repository.currentOuting()?.takeIfPending
         } catch {
             notice = (error as? LocalizedError)?.errorDescription ?? "加载失败"
@@ -829,6 +874,98 @@ private final class OnceLocation: NSObject, CLLocationManagerDelegate {
         manager.stopUpdatingLocation()
         continuation?.resume(returning: location)
         continuation = nil
+    }
+}
+
+private struct FavoritePlacesView: View {
+    @Environment(\.mood) private var mood
+    @Environment(\.dismiss) private var dismiss
+    @Environment(AppRepository.self) private var repository
+    @State private var items: [OutingPlaceDTO] = []
+    @State private var ready = false
+    @State private var failed = false
+
+    var body: some View {
+        let cities = Array(Set(items.map(\.city))).sorted()
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Button { dismiss() } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(mood.accent)
+                        .frame(width: 36, height: 36)
+                }
+                .buttonStyle(.plain)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("我们喜欢的地址")
+                        .font(.system(size: 28, weight: .semibold, design: .serif))
+                        .foregroundStyle(mood.accent.opacity(0.92))
+                    Text("这一对关系一起收下的地方")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(mood.stone)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            if !ready {
+                Spacer()
+            } else if failed {
+                Text("喜欢的地址暂时没加载出来")
+                    .font(.system(size: 15))
+                    .foregroundStyle(mood.stone)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 48)
+                Spacer()
+            } else if items.isEmpty {
+                Text("还没有我们喜欢的地址")
+                    .font(.system(size: 15))
+                    .foregroundStyle(mood.stone)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 48)
+                Spacer()
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(cities, id: \.self) { city in
+                            Text(city)
+                                .font(.system(size: 17, weight: .medium))
+                                .foregroundStyle(mood.accent)
+                                .padding(.top, 8)
+                            ForEach(items.filter { $0.city == city }) { place in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(place.name)
+                                        .font(.system(size: 17))
+                                        .foregroundStyle(mood.accent)
+                                    let line = [place.area, place.address].filter { !$0.isEmpty }.joined(separator: " · ")
+                                    if !line.isEmpty {
+                                        Text(line)
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(mood.stone)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(16)
+                                .background(Color.white, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 22)
+                    .padding(.top, 12)
+                    .padding(.bottom, 24)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(mood.background.ignoresSafeArea())
+        .task {
+            do {
+                items = try await repository.favoriteOutingPlaces()
+            } catch {
+                failed = true
+            }
+            ready = true
+        }
     }
 }
 

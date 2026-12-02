@@ -849,6 +849,25 @@ export interface HereAddress {
   detail?: string
 }
 
+export interface OutingCompleteResult {
+  ok?: boolean
+  mediaItemId?: string
+  placeId?: string
+  placeName?: string
+  city?: string
+  area?: string
+  address?: string
+  favorited?: boolean
+}
+
+export class FavoritePlaceBody {
+  placeId: string = ''
+}
+
+export interface FavoritePlacesResponse {
+  items?: JsonMap[]
+}
+
 export class HereQuery {
   latitude: number = 0
   longitude: number = 0

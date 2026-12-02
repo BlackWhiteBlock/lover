@@ -959,6 +959,13 @@ class AppRepository @Inject constructor(
     suspend fun visitedOutingPlaces(): List<String> =
         call { api.visitedOutingPlaces() }.placeIds
 
+    suspend fun favoriteOutingPlaces(): List<OutingPlace> =
+        call { api.favoriteOutingPlaces() }.items
+
+    suspend fun favoriteOutingPlace(placeId: String) {
+        call { api.favoriteOutingPlace(FavoritePlaceRequest(placeId)) }
+    }
+
     suspend fun outingHistory(): List<OutingHistoryItem> =
         call { api.outingHistory() }.items
 
@@ -987,11 +994,12 @@ class AppRepository @Inject constructor(
         refreshOutingState(true)
     }
 
-    suspend fun completeOuting(id: String) {
-        call { api.completeOuting(id) }
+    suspend fun completeOuting(id: String): OutingCompleteResult {
+        val done = call { api.completeOuting(id) }
         refreshOutingState(true)
         runCatching { refreshMedia() }
         runCatching { refreshHomeEssentials(fetchMe = false) }
+        return done
     }
 
     suspend fun abandonOuting(id: String) {

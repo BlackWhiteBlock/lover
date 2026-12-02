@@ -21,6 +21,13 @@ class MeetTimeValue {
   minute: number = 0
 }
 
+class FavoriteLine {
+  key: string = ''
+  heading: boolean = false
+  title: string = ''
+  detail: string = ''
+}
+
 export class OutingPageParams {
   mode: string = 'play'
   inviteId: string = ''
@@ -42,7 +49,9 @@ struct OutingPage {
   @State seenIds: string[] = []
   @State category: string = ''
   @State visitedIds: string[] = []
+  @State favoriteIds: string[] = []
   @State skipVisited: boolean = false
+  @State fromFavorites: boolean = false
   @State radiusKm: number = 0
   @State hereLat: number = 0
   @State hereLng: number = 0
@@ -63,6 +72,12 @@ struct OutingPage {
   private readonly radiusChoices: number[] = [0, 1, 3, 5, 10]
   @State invite: OutingInvite | null = null
   @State historyOpen: boolean = false
+  @State favoritesOpen: boolean = false
+  @State favoriteLines: FavoriteLine[] = []
+  @State favoritesReady: boolean = false
+  @State favoritesFailed: boolean = false
+  @State favoriteOffer: boolean = false
+  @State favoritePlaceId: string = ''
   @State records: OutingHistoryItem[] = []
   @State historyReady: boolean = false
   @State historyFailed: boolean = false
@@ -210,6 +225,14 @@ struct OutingPage {
       this.visitedIds = await this.vm.repository.visitedOutingPlaces()
     } catch (_e) { /* keep last known visited set */ }
     try {
+      const liked = await this.vm.repository.favoriteOutingPlaces()
+      const ids: string[] = []
+      for (const place of liked) {
+        ids.push(place.id)
+      }
+      this.favoriteIds = ids
+    } catch (_e) { /* keep last known favorites */ }
+    try {
       this.places = await this.vm.repository.outingPlaces()
     } catch (e) {
       this.message = e instanceof Error ? e.message : '地点加载失败'
@@ -247,7 +270,13 @@ struct OutingPage {
   private drawPool(): OutingPlace[] {
     const matched: OutingPlace[] = []
     for (const place of this.places) {
+      if (place.city !== '南京') {
+        continue
+      }
       if (this.category.length > 0 && place.category !== this.category) {
+        continue
+      }
+      if (this.fromFavorites && this.favoriteIds.indexOf(place.id) < 0) {
         continue
       }
       if (this.skipVisited && this.visitedIds.indexOf(place.id) >= 0) {
@@ -270,22 +299,44 @@ struct OutingPage {
     if (this.invite !== null) {
       return ''
     }
-    const byCategory: OutingPlace[] = []
+    const inCity: OutingPlace[] = []
     for (const place of this.places) {
+      if (place.city === '南京') {
+        inCity.push(place)
+      }
+    }
+    const byCategory: OutingPlace[] = []
+    let cityFavoriteCount = 0
+    for (const place of inCity) {
+      if (this.favoriteIds.indexOf(place.id) >= 0) {
+        cityFavoriteCount += 1
+      }
       if (this.category.length === 0 || place.category === this.category) {
         byCategory.push(place)
       }
     }
+    if (this.fromFavorites && cityFavoriteCount === 0) {
+      return '这座城市还没有我们喜欢的地址'
+    }
     if (this.category.length > 0 && byCategory.length === 0) {
       return '这一类还没有地点'
     }
-    const byVisited: OutingPlace[] = []
+    const byFavorite: OutingPlace[] = []
     for (const place of byCategory) {
+      if (!this.fromFavorites || this.favoriteIds.indexOf(place.id) >= 0) {
+        byFavorite.push(place)
+      }
+    }
+    if (this.fromFavorites && byFavorite.length === 0 && byCategory.length > 0) {
+      return '这一类还没有我们喜欢的地址'
+    }
+    const byVisited: OutingPlace[] = []
+    for (const place of byFavorite) {
       if (!this.skipVisited || this.visitedIds.indexOf(place.id) < 0) {
         byVisited.push(place)
       }
     }
-    if (this.skipVisited && byVisited.length === 0 && byCategory.length > 0) {
+    if (this.skipVisited && byVisited.length === 0 && byFavorite.length > 0) {
       return '去过的都抽过了'
     }
     if (this.radiusKm > 0 && !this.hasHere) {
@@ -301,7 +352,7 @@ struct OutingPage {
       return '这些地点还没能定位，暂时不能按距离抽'
     }
     if (this.radiusKm > 0 && this.drawPool().length === 0) {
-      return '这个范围内还没有地点'
+      return this.fromFavorites ? '这个范围内还没有我们喜欢的地址' : '这个范围内还没有地点'
     }
     return ''
   }
@@ -529,6 +580,9 @@ struct OutingPage {
       if (this.historyOpen) {
         this.historyPage()
       }
+      if (this.favoritesOpen) {
+        this.favoritesPage()
+      }
     }
     .width('100%')
     .height('100%')
@@ -565,6 +619,16 @@ struct OutingPage {
       .justifyContent(FlexAlign.Center)
       .margin({ left: 2 })
       if (this.mode !== 'memory') {
+        Text('喜欢')
+          .fontSize(FontSizes.bodyLarge)
+          .fontColor(this.mood.stone)
+          .padding({ left: 8, right: 4, top: 8, bottom: 8 })
+          .onClick(() => {
+            this.favoritesOpen = true
+            this.favoritesReady = false
+            this.favoritesFailed = false
+            void this.loadFavorites()
+          })
         Text('记录')
           .fontSize(FontSizes.bodyLarge)
           .fontColor(this.mood.stone)
@@ -693,6 +757,102 @@ struct OutingPage {
   }
 
   @Builder
+  favoritesPage() {
+    Column() {
+      Row() {
+        Row() {
+          Image($r('app.media.ic_arrow_back'))
+            .width(22)
+            .height(22)
+            .fillColor(this.mood.accent)
+        }
+        .width(40)
+        .height(40)
+        .justifyContent(FlexAlign.Center)
+        .alignItems(VerticalAlign.Center)
+        .onClick(() => {
+          this.favoritesOpen = false
+        })
+        Column() {
+          Text('我们喜欢的地址')
+            .fontSize(FontSizes.headlineMedium)
+            .fontColor(this.mood.accent)
+          Text('这一对关系一起收下的地方')
+            .fontSize(FontSizes.labelSmall)
+            .fontColor(this.mood.stone)
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+        .justifyContent(FlexAlign.Center)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+      .padding({ top: 4, bottom: 4 })
+      if (!this.favoritesReady) {
+        Column()
+          .layoutWeight(1)
+      } else if (this.favoritesFailed) {
+        Text('喜欢的地址暂时没加载出来')
+          .fontSize(FontSizes.bodyLarge)
+          .fontColor(this.mood.stone)
+          .width('100%')
+          .textAlign(TextAlign.Center)
+          .margin({ top: 48 })
+      } else if (this.favoriteLines.length === 0) {
+        Text('还没有我们喜欢的地址')
+          .fontSize(FontSizes.bodyLarge)
+          .fontColor(this.mood.stone)
+          .width('100%')
+          .textAlign(TextAlign.Center)
+          .margin({ top: 48 })
+      } else {
+        Scroll() {
+          Column({ space: 12 }) {
+            ForEach(this.favoriteLines, (line: FavoriteLine) => {
+              if (line.heading) {
+                Text(line.title)
+                  .fontSize(FontSizes.bodyLarge)
+                  .fontColor(this.mood.accent)
+                  .width('100%')
+                  .margin({ top: 8 })
+              }
+              if (!line.heading) {
+                Column() {
+                  Text(line.title)
+                    .fontSize(FontSizes.bodyLarge)
+                    .fontColor(this.mood.accent)
+                    .width('100%')
+                  if (line.detail.length > 0) {
+                    Text(line.detail)
+                      .fontSize(FontSizes.bodySmall)
+                      .fontColor(this.mood.stone)
+                      .margin({ top: 4 })
+                  }
+                }
+                .width('100%')
+                .padding(16)
+                .backgroundColor(Colors.white)
+                .borderRadius(20)
+                .alignItems(HorizontalAlign.Start)
+              }
+            }, (line: FavoriteLine) => line.key)
+          }
+          .width('100%')
+          .padding({ top: 12, bottom: 24 })
+        }
+        .layoutWeight(1)
+        .align(Alignment.Top)
+        .scrollBar(BarState.Off)
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .padding({ left: 22, right: 22 })
+    .backgroundColor(this.mood.background)
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
   playBody() {
     Scroll() {
       Column({ space: 12 }) {
@@ -777,6 +937,7 @@ struct OutingPage {
         if (this.invite === null) {
           if (this.drawnId.length === 0) {
             this.roseButton('去哪玩', () => { this.pickNext() })
+            this.FavoritePlaceCheck()
             this.StrangePlaceCheck()
           } else {
             Row({ space: 10 }) {
@@ -838,6 +999,7 @@ struct OutingPage {
               .width('100%')
               .textAlign(TextAlign.Center)
               .onClick(() => { this.pickNext() })
+            this.FavoritePlaceCheck()
             this.StrangePlaceCheck()
           }
         } else if (this.inviteRole() === 'recipient') {
@@ -882,6 +1044,9 @@ struct OutingPage {
 
   @Builder
   memoryBody() {
+    if (this.favoriteOffer) {
+      this.favoriteOfferBody()
+    } else {
     Column({ space: 12 }) {
       Text(this.placeName)
         .fontSize(FontSizes.headlineMedium)
@@ -922,6 +1087,7 @@ struct OutingPage {
         })
     }
     .width('100%')
+    }
   }
 
   @Builder
@@ -1221,6 +1387,69 @@ struct OutingPage {
   }
 
   @Builder
+  favoriteOfferBody() {
+    Column({ space: 12 }) {
+      Text('这次去过了')
+        .fontSize(FontSizes.labelSmall)
+        .fontColor(this.mood.soft)
+        .width('100%')
+        .textAlign(TextAlign.Center)
+        .margin({ top: 48 })
+      Text(this.placeName)
+        .fontSize(FontSizes.headlineMedium)
+        .fontColor(this.mood.accent)
+        .width('100%')
+        .textAlign(TextAlign.Center)
+      if (this.area.length > 0) {
+        Text(this.area)
+          .fontSize(FontSizes.bodyMedium)
+          .fontColor(this.mood.stone)
+          .width('100%')
+          .textAlign(TextAlign.Center)
+      }
+      Text('要收进我们喜欢的地址吗？之后两个人都可以从这座城市的喜欢里挑选。')
+        .fontSize(FontSizes.bodyMedium)
+        .fontColor(this.mood.stone)
+        .width('100%')
+        .textAlign(TextAlign.Center)
+        .margin({ top: 8, bottom: 12 })
+      this.roseButton('收藏我们喜欢的地址', () => {
+        void this.run(async () => {
+          await this.vm.repository.favoriteOutingPlace(this.favoritePlaceId)
+          AppNav.back()
+        }, '已收进我们喜欢的地址')
+      })
+      Text('先不收藏')
+        .fontColor(this.mood.stone)
+        .width('100%')
+        .textAlign(TextAlign.Center)
+        .onClick(() => { AppNav.back() })
+    }
+    .width('100%')
+  }
+
+  @Builder
+  FavoritePlaceCheck() {
+    Row() {
+      Checkbox()
+        .select(this.fromFavorites)
+        .selectedColor(this.mood.soft)
+        .shape(CheckBoxShape.ROUNDED_SQUARE)
+        .width(18)
+        .height(18)
+        .onChange((value: boolean) => { this.onFromFavorites(value) })
+      Text('从我们喜欢的地址中挑选')
+        .fontSize(FontSizes.bodySmall)
+        .fontColor(this.mood.stone)
+        .margin({ left: 4 })
+    }
+    .width('100%')
+    .justifyContent(FlexAlign.Center)
+    .alignItems(VerticalAlign.Center)
+    .margin({ top: 2 })
+  }
+
+  @Builder
   StrangePlaceCheck() {
     Row() {
       Checkbox()
@@ -1239,6 +1468,11 @@ struct OutingPage {
     .justifyContent(FlexAlign.Center)
     .alignItems(VerticalAlign.Center)
     .margin({ top: 2 })
+  }
+
+  private onFromFavorites(value: boolean): void {
+    this.fromFavorites = value
+    this.ensureDrawnStillValid()
   }
 
   private onSkipVisited(value: boolean): void {
@@ -1320,6 +1554,41 @@ struct OutingPage {
     this.newCount = inputs.length
   }
 
+  private async loadFavorites(): Promise<void> {
+    try {
+      const places = await this.vm.repository.favoriteOutingPlaces()
+      const lines: FavoriteLine[] = []
+      let city = ''
+      for (const place of places) {
+        if (place.city !== city) {
+          city = place.city
+          const heading = new FavoriteLine()
+          heading.key = `city-${city}`
+          heading.heading = true
+          heading.title = city
+          lines.push(heading)
+        }
+        const line = new FavoriteLine()
+        line.key = place.id
+        line.title = place.name
+        const bits: string[] = []
+        if (place.area.length > 0) {
+          bits.push(place.area)
+        }
+        if (place.address.length > 0) {
+          bits.push(place.address)
+        }
+        line.detail = bits.join(' · ')
+        lines.push(line)
+      }
+      this.favoriteLines = lines
+      this.favoritesFailed = false
+    } catch (_e) {
+      this.favoritesFailed = true
+    }
+    this.favoritesReady = true
+  }
+
   private async finish(): Promise<void> {
     if (this.partIds.length === 0 && this.files.length === 0) {
       this.message = '先补上一张照片或一段视频'
@@ -1327,8 +1596,20 @@ struct OutingPage {
     }
     await this.run(async () => {
       await this.vm.repository.saveOutingMemory(this.mediaId, this.caption, this.date, this.partIds, this.files)
-      await this.vm.repository.completeOuting(this.inviteId)
-      AppNav.back()
+      const done = await this.vm.repository.completeOuting(this.inviteId)
+      const placeId = done.placeId ?? ''
+      if (done.favorited === true || placeId.length === 0) {
+        AppNav.back()
+        return
+      }
+      this.favoritePlaceId = placeId
+      if ((done.placeName ?? '').length > 0) {
+        this.placeName = done.placeName ?? this.placeName
+      }
+      if ((done.area ?? '').length > 0) {
+        this.area = done.area ?? this.area
+      }
+      this.favoriteOffer = true
     }, '这次时光已完成')
   }
 }
