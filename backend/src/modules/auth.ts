@@ -254,12 +254,15 @@ export function registerAuth(app: FastifyInstance, context: AppContext) {
       throw forbidden('账号已停用');
     }
     const nextRefresh = signRefresh(context, claims.sub, claims.sid);
+    // 使用中续期：每次刷新成功，会话再延长一个刷新周期。连续 30 天没有任何请求才会过期。
     const rotated = await db.query(
-      `update auth_sessions set refresh_token_hash = $4, last_used_at = now()
+      `update auth_sessions
+       set refresh_token_hash = $4, last_used_at = now(),
+           expires_at = now() + make_interval(days => $5)
        where id = $1 and user_id = $2 and refresh_token_hash = $3
          and revoked_at is null and expires_at > now()
        returning id`,
-      [claims.sid, claims.sub, tokenHash(refreshToken), tokenHash(nextRefresh)],
+      [claims.sid, claims.sub, tokenHash(refreshToken), tokenHash(nextRefresh), context.config.jwt.refreshTtlDays],
     );
     if (!rotated.rowCount) throw unauthorized('会话已失效');
     return tokens(context, claims.sub, claims.sid, nextRefresh);
