@@ -188,7 +188,9 @@ async function textOf(entry: ZipEntry) {
 async function inflate(entry: ZipEntry) {
   if (entry.method === 0) return entry.compressed;
   if (entry.method !== 8) throw new Error('压缩包无法打开');
-  const stream = new Blob([entry.compressed]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  const copy = new ArrayBuffer(entry.compressed.byteLength);
+  new Uint8Array(copy).set(entry.compressed);
+  const stream = new Blob([copy]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
