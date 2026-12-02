@@ -46,7 +46,7 @@ const picked = ref<File | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 const cities = ref<OutingCity[]>([]);
 const categories = ref<OutingPlaceCategory[]>([]);
-type ImportPhase = 'done' | 'failed' | 'importing' | 'uploading' | 'waiting';
+type ImportPhase = 'done' | 'failed' | 'importing' | 'ready' | 'uploading' | 'waiting';
 
 interface ImportTask {
   done: number;
@@ -300,12 +300,17 @@ const focusedImport = computed(() =>
   importQueue.value.find((task) => task.id === focusedImportId.value) ?? null,
 );
 
+const readyImportCount = computed(() =>
+  importQueue.value.filter((task) => task.phase === 'ready').length,
+);
+
 const importHeadline = computed(() => {
   const tasks = importQueue.value;
   if (!tasks.length) return '';
   const finished = tasks.filter((task) => task.phase === 'done' || task.phase === 'failed').length;
   const current = tasks.find((task) => task.phase === 'uploading' || task.phase === 'importing');
   if (current) return `正在处理 ${finished + 1} / ${tasks.length}：${current.name}`;
+  if (readyImportCount.value > 0) return `已添加 ${readyImportCount.value} 个压缩包，点开始导入后再上传`;
   const failed = tasks.filter((task) => task.phase === 'failed').length;
   return failed
     ? `这一批已结束，${tasks.length - failed} 个完成，${failed} 个失败`
@@ -351,6 +356,10 @@ function importErrorText(error: unknown) {
   return data?.error?.message || (error instanceof Error ? error.message : '') || '导入失败';
 }
 
+function pickImportFiles() {
+  importInput.value?.click();
+}
+
 function onImportFiles(event: Event) {
   const input = event.target as HTMLInputElement;
   const files = [...(input.files ?? [])];
@@ -363,7 +372,7 @@ function onImportFiles(event: Event) {
       id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
       file,
       name: file.name,
-      phase: 'waiting',
+      phase: 'ready',
       uploadPercent: 0,
       done: 0,
       total: 0,
@@ -371,7 +380,26 @@ function onImportFiles(event: Event) {
       report: null,
     });
   }
+}
+
+function removeImportTask(task: ImportTask) {
+  if (task.phase !== 'ready') return;
+  importQueue.value = importQueue.value.filter((item) => item.id !== task.id);
+  if (focusedImportId.value === task.id) focusedImportId.value = '';
+}
+
+function startImport() {
+  if (importRunning.value || readyImportCount.value === 0) return;
+  for (const task of importQueue.value) {
+    if (task.phase === 'ready') task.phase = 'waiting';
+  }
   void pumpImportQueue();
+}
+
+function fileSizeText(size: number) {
+  if (size >= 1024 * 1024) return `${(size / 1024 / 1024).toFixed(1)} MB`;
+  if (size >= 1024) return `${Math.round(size / 1024)} KB`;
+  return `${size} B`;
 }
 
 async function pumpImportQueue() {
@@ -441,7 +469,8 @@ function taskProgressStatus(task: ImportTask) {
 }
 
 function taskPhaseText(task: ImportTask) {
-  if (task.phase === 'waiting') return '待导入';
+  if (task.phase === 'ready') return '待导入';
+  if (task.phase === 'waiting') return '排队中';
   if (task.phase === 'uploading') return '正在上传';
   if (task.phase === 'importing') return '正在导入';
   if (task.phase === 'done') return '已完成';
@@ -451,11 +480,12 @@ function taskPhaseText(task: ImportTask) {
 function taskPhaseColor(task: ImportTask) {
   if (task.phase === 'done') return 'success';
   if (task.phase === 'failed') return 'error';
-  if (task.phase === 'waiting') return 'default';
+  if (task.phase === 'waiting' || task.phase === 'ready') return 'default';
   return 'processing';
 }
 
 function taskHint(task: ImportTask) {
+  if (task.phase === 'ready') return `${fileSizeText(task.file.size)}，还没上传`;
   if (task.phase === 'waiting') return '排队中，前面的压缩包导入完会自动开始';
   if (task.phase === 'uploading') return '正在把压缩包传到服务器';
   if (task.phase === 'importing') {
@@ -646,8 +676,9 @@ onMounted(load);
       @update:open="(open) => { if (!open) closeImport(); }"
     >
       <p class="spec">
-        每个城市一个 zip。可以一次选中多个，选中后按顺序自动导入，不用逐个确认。每个包里仍是「地点.xlsx」和 images 文件夹。图片文件名用排序序号加地点名，例如 01_中山陵.jpg。同一城市已有同名地点时会跳过，备注仍会更新。
+        每个城市一个 zip。可以分几次添加，添加后先显示在下面，不会马上上传。全部加好后点「开始导入」，再按顺序一个一个执行。每个包里仍是「地点.xlsx」和 images 文件夹。同一城市已有同名地点时会跳过，备注仍会更新。
       </p>
+      <Button class="import-add" @click="pickImportFiles">添加压缩包</Button>
       <input
         ref="importInput"
         accept=".zip,application/zip"
@@ -665,9 +696,13 @@ onMounted(load);
       >
         <div class="import-task-head">
           <span class="import-task-name">{{ task.name }}</span>
-          <Tag :color="taskPhaseColor(task)">{{ taskPhaseText(task) }}</Tag>
+          <Space>
+            <Tag :color="taskPhaseColor(task)">{{ taskPhaseText(task) }}</Tag>
+            <Button v-if="task.phase === 'ready'" type="link" @click.stop="removeImportTask(task)">移除</Button>
+          </Space>
         </div>
         <Progress
+          v-if="task.phase !== 'ready'"
           :percent="taskPercent(task)"
           :show-info="task.phase !== 'waiting'"
           :status="taskProgressStatus(task)"
@@ -690,8 +725,16 @@ onMounted(load);
         </template>
       </Table>
       <Space class="import-actions">
-        <Button :disabled="importBusy" type="primary" @click="closeImport">
-          {{ importBusy ? '导入进行中' : '完成' }}
+        <Button :disabled="importBusy" @click="closeImport">
+          {{ importBusy ? '导入进行中' : '关闭' }}
+        </Button>
+        <Button
+          :disabled="readyImportCount === 0 || importRunning"
+          :loading="importRunning"
+          type="primary"
+          @click="startImport"
+        >
+          开始导入
         </Button>
       </Space>
     </Modal>
@@ -706,9 +749,12 @@ onMounted(load);
   line-height: 1.6;
 }
 
-.import-file {
+.import-add {
   margin-bottom: 16px;
-  color: hsl(var(--foreground));
+}
+
+.import-file {
+  display: none;
 }
 
 .import-headline {
