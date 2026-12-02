@@ -10,23 +10,25 @@ import {
   InputNumber,
   Textarea,
   Modal,
+  Progress,
   Select,
   Space,
   Switch,
   Table,
   Tag,
+  Tooltip,
   message,
 } from 'ant-design-vue';
 
 import {
-  confirmPlaceImport,
   createPlace,
   deletePlace,
   downloadPlaceImportTemplate,
+  getPlaceImportJob,
   listOutingCities,
   listPlaceCategories,
   listPlaces,
-  previewPlaceImport,
+  startPlaceImport,
   updatePlace,
   uploadPlaceImage,
   type OutingCity,
@@ -44,12 +46,25 @@ const picked = ref<File | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 const cities = ref<OutingCity[]>([]);
 const categories = ref<OutingPlaceCategory[]>([]);
+type ImportPhase = 'done' | 'failed' | 'importing' | 'uploading' | 'waiting';
+
+interface ImportTask {
+  done: number;
+  error: string;
+  file: File;
+  id: string;
+  name: string;
+  phase: ImportPhase;
+  report: PlaceImportReport | null;
+  total: number;
+  uploadPercent: number;
+}
+
 const importOpen = ref(false);
-const importFile = ref<File | null>(null);
 const importInput = ref<HTMLInputElement | null>(null);
-const importReport = ref<PlaceImportReport | null>(null);
-const importConfirmed = ref(false);
-const importing = ref(false);
+const importQueue = ref<ImportTask[]>([]);
+const focusedImportId = ref('');
+const importRunning = ref(false);
 const form = reactive<OutingPlace>({
   active: true,
   address: '',
@@ -275,19 +290,44 @@ async function remove(row: OutingPlace | Record<string, any>) {
   await load();
 }
 
+const importBusy = computed(() =>
+  importQueue.value.some((task) =>
+    task.phase === 'waiting' || task.phase === 'uploading' || task.phase === 'importing',
+  ),
+);
+
+const focusedImport = computed(() =>
+  importQueue.value.find((task) => task.id === focusedImportId.value) ?? null,
+);
+
+const importHeadline = computed(() => {
+  const tasks = importQueue.value;
+  if (!tasks.length) return '';
+  const finished = tasks.filter((task) => task.phase === 'done' || task.phase === 'failed').length;
+  const current = tasks.find((task) => task.phase === 'uploading' || task.phase === 'importing');
+  if (current) return `正在处理 ${finished + 1} / ${tasks.length}：${current.name}`;
+  const failed = tasks.filter((task) => task.phase === 'failed').length;
+  return failed
+    ? `这一批已结束，${tasks.length - failed} 个完成，${failed} 个失败`
+    : `这一批已结束，共 ${tasks.length} 个压缩包`;
+});
+
 function resetImport() {
-  importFile.value = null;
-  importReport.value = null;
-  importConfirmed.value = false;
+  importQueue.value = [];
+  focusedImportId.value = '';
   if (importInput.value) importInput.value.value = '';
 }
 
 function openImport() {
-  resetImport();
+  if (!importBusy.value) resetImport();
   importOpen.value = true;
 }
 
 function closeImport() {
+  if (importBusy.value) {
+    message.warning('这一批还在导入，请等它完成');
+    return;
+  }
   importOpen.value = false;
   resetImport();
 }
@@ -302,46 +342,129 @@ async function downloadTemplate() {
   URL.revokeObjectURL(url);
 }
 
-async function onImportFile(event: Event) {
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function importErrorText(error: unknown) {
+  const data = (error as { response?: { data?: { error?: { message?: string } } } })?.response?.data;
+  return data?.error?.message || (error instanceof Error ? error.message : '') || '导入失败';
+}
+
+function onImportFiles(event: Event) {
   const input = event.target as HTMLInputElement;
-  const file = input.files?.[0];
-  if (!file) return;
-  if (!file.name.toLowerCase().endsWith('.zip')) {
-    message.warning('请上传 zip 压缩包');
-    input.value = '';
-    return;
+  const files = [...(input.files ?? [])];
+  input.value = '';
+  const zips = files.filter((file) => file.name.toLowerCase().endsWith('.zip'));
+  if (zips.length !== files.length) message.warning('只接收 zip 压缩包');
+  if (!zips.length) return;
+  for (const file of zips) {
+    importQueue.value.push({
+      id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      file,
+      name: file.name,
+      phase: 'waiting',
+      uploadPercent: 0,
+      done: 0,
+      total: 0,
+      error: '',
+      report: null,
+    });
   }
-  importFile.value = file;
-  importReport.value = null;
-  importConfirmed.value = false;
-  importing.value = true;
+  void pumpImportQueue();
+}
+
+async function pumpImportQueue() {
+  if (importRunning.value) return;
+  importRunning.value = true;
   try {
-    importReport.value = await previewPlaceImport(file);
-  } catch {
-    importFile.value = null;
-    if (importInput.value) importInput.value.value = '';
+    let task = importQueue.value.find((item) => item.phase === 'waiting');
+    while (task) {
+      await runImportTask(task);
+      task = importQueue.value.find((item) => item.phase === 'waiting');
+    }
+    if (importQueue.value.some((item) => item.phase === 'done')) await load();
   } finally {
-    importing.value = false;
+    importRunning.value = false;
+    if (importQueue.value.some((item) => item.phase === 'waiting')) void pumpImportQueue();
   }
 }
 
-async function runImport() {
-  if (!importFile.value || importing.value || importConfirmed.value) return;
-  importing.value = true;
+async function runImportTask(task: ImportTask) {
+  focusedImportId.value = task.id;
+  task.phase = 'uploading';
+  task.error = '';
   try {
-    importReport.value = await confirmPlaceImport(importFile.value);
-    importConfirmed.value = true;
-    const summary = importReport.value.summary;
-    const saved = summary.created + summary.imageFailed;
-    message.success(
-      summary.imageFailed
-        ? `已写入 ${saved} 个地点，其中 ${summary.imageFailed} 个图片没有传上去`
-        : `已导入 ${saved} 个地点`,
-    );
-    await load();
-  } finally {
-    importing.value = false;
+    const started = await startPlaceImport(task.file, (percent) => {
+      task.uploadPercent = percent;
+    });
+    task.phase = 'importing';
+    task.uploadPercent = 100;
+    while (task.phase === 'importing') {
+      const job = await getPlaceImportJob(started.id);
+      task.done = job.done;
+      task.total = job.total;
+      if (job.status === 'done' && job.report) {
+        task.report = job.report;
+        task.phase = 'done';
+        task.done = job.report.rows.length;
+        task.total = job.report.rows.length;
+        break;
+      }
+      if (job.status === 'failed') {
+        task.phase = 'failed';
+        task.error = job.error || '导入失败';
+        break;
+      }
+      await sleep(800);
+    }
+  } catch (error) {
+    task.phase = 'failed';
+    task.error = importErrorText(error);
   }
+}
+
+function taskPercent(task: ImportTask) {
+  if (task.phase === 'done' || task.phase === 'failed') return 100;
+  if (task.phase === 'uploading') return task.uploadPercent;
+  if (task.phase === 'importing' && task.total > 0) {
+    return Math.min(99, Math.round((task.done / task.total) * 100));
+  }
+  return 0;
+}
+
+function taskProgressStatus(task: ImportTask) {
+  if (task.phase === 'failed') return 'exception';
+  if (task.phase === 'done') return 'success';
+  if (task.phase === 'waiting') return 'normal';
+  return 'active';
+}
+
+function taskPhaseText(task: ImportTask) {
+  if (task.phase === 'waiting') return '待导入';
+  if (task.phase === 'uploading') return '正在上传';
+  if (task.phase === 'importing') return '正在导入';
+  if (task.phase === 'done') return '已完成';
+  return '失败';
+}
+
+function taskPhaseColor(task: ImportTask) {
+  if (task.phase === 'done') return 'success';
+  if (task.phase === 'failed') return 'error';
+  if (task.phase === 'waiting') return 'default';
+  return 'processing';
+}
+
+function taskHint(task: ImportTask) {
+  if (task.phase === 'waiting') return '排队中，前面的压缩包导入完会自动开始';
+  if (task.phase === 'uploading') return '正在把压缩包传到服务器';
+  if (task.phase === 'importing') {
+    return task.total > 0 ? `正在写入 ${task.done} / ${task.total}` : '正在打开压缩包';
+  }
+  if (task.phase === 'failed') return task.error || '导入失败';
+  const summary = task.report?.summary;
+  if (!summary) return '已完成';
+  return `新增 ${summary.created}，跳过 ${summary.skip}，失败 ${summary.error}，图片失败 ${summary.imageFailed}`;
 }
 
 function importStatusText(status: string) {
@@ -437,7 +560,13 @@ onMounted(load);
           <span v-else class="text-xs text-stone-400">未上传</span>
         </template>
         <template v-else-if="column.key === 'located'">{{ record.latitude != null && record.longitude != null ? '已定位' : '未定位' }}</template>
-        <template v-else-if="column.key === 'note'">{{ record.note ? '有' : '—' }}</template>
+        <template v-else-if="column.key === 'note'">
+          <Tooltip v-if="record.note" :overlay-inner-style="{ maxWidth: '360px', whiteSpace: 'pre-wrap' }">
+            <template #title>{{ record.note }}</template>
+            <span class="note-mark">有</span>
+          </Tooltip>
+          <span v-else>—</span>
+        </template>
         <template v-else-if="column.key === 'active'">{{ record.active ? '是' : '否' }}</template>
         <template v-else-if="column.key === 'action'">
           <Space>
@@ -507,36 +636,48 @@ onMounted(load);
       </Form>
     </Modal>
     <Modal
-      v-model:open="importOpen"
-      :confirm-loading="importing"
+      :closable="!importBusy"
       :footer="null"
+      :keyboard="!importBusy"
+      :mask-closable="false"
+      :open="importOpen"
       :width="960"
       title="批量导入"
-      @cancel="closeImport"
+      @update:open="(open) => { if (!open) closeImport(); }"
     >
       <p class="spec">
-        把「地点.xlsx」和 images 文件夹打成一个 zip。图片文件名用排序序号加地点名，例如 01_中山陵.jpg，序号要和这一行的排序一致，一位数前面补 0。图片列可以填这个完整文件名，也可以只填 中山陵.jpg。「备注」列写注意事项，可以空着。同一城市已有同名地点时，地点本身会跳过，但这列备注仍会写进去。上架填「是」才上架，空着或「否」先下架。表格里的新类型会自动启用，新城市和新区域也会记下来。有地址的地点会在导入时向天地图查询坐标。
+        每个城市一个 zip。可以一次选中多个，选中后按顺序自动导入，不用逐个确认。每个包里仍是「地点.xlsx」和 images 文件夹。图片文件名用排序序号加地点名，例如 01_中山陵.jpg。同一城市已有同名地点时会跳过，备注仍会更新。
       </p>
       <input
         ref="importInput"
         accept=".zip,application/zip"
         class="mb-4"
+        multiple
         type="file"
-        @change="onImportFile"
+        @change="onImportFiles"
       />
-      <p v-if="importReport" class="spec">
-        <template v-if="importConfirmed">
-          已导入 {{ importReport.summary.created }} 行，跳过 {{ importReport.summary.skip }} 行，失败 {{ importReport.summary.error }} 行，图片失败 {{ importReport.summary.imageFailed }} 行。
-        </template>
-        <template v-else>
-          将新增 {{ importReport.summary.create }} 行，将跳过 {{ importReport.summary.skip }} 行，失败 {{ importReport.summary.error }} 行。确认后才会写入。
-        </template>
-      </p>
+      <p v-if="importHeadline" class="import-headline">{{ importHeadline }}</p>
+      <div
+        v-for="task in importQueue"
+        :key="task.id"
+        :class="['import-task', task.phase, { focused: task.id === focusedImportId }]"
+        @click="focusedImportId = task.id"
+      >
+        <div class="import-task-head">
+          <span class="import-task-name">{{ task.name }}</span>
+          <Tag :color="taskPhaseColor(task)">{{ taskPhaseText(task) }}</Tag>
+        </div>
+        <Progress
+          :percent="taskPercent(task)"
+          :show-info="task.phase !== 'waiting'"
+          :status="taskProgressStatus(task)"
+        />
+        <p class="spec">{{ taskHint(task) }}</p>
+      </div>
       <Table
-        v-if="importReport"
+        v-if="focusedImport?.report"
         :columns="importColumns"
-        :data-source="importReport.rows"
-        :loading="importing"
+        :data-source="focusedImport.report.rows"
         :pagination="{ pageSize: 8 }"
         row-key="row"
         size="small"
@@ -549,15 +690,8 @@ onMounted(load);
         </template>
       </Table>
       <Space class="import-actions">
-        <Button @click="closeImport">{{ importConfirmed ? '完成' : '取消' }}</Button>
-        <Button
-          v-if="!importConfirmed"
-          :disabled="importing || !importReport || importReport.summary.create === 0"
-          :loading="importing"
-          type="primary"
-          @click="runImport"
-        >
-          确认导入
+        <Button :disabled="importBusy" type="primary" @click="closeImport">
+          {{ importBusy ? '导入进行中' : '完成' }}
         </Button>
       </Space>
     </Modal>
@@ -570,6 +704,53 @@ onMounted(load);
   color: #857a78;
   font-size: 13px;
   line-height: 1.6;
+}
+
+.import-headline {
+  margin: 0 0 12px;
+  color: #b84f66;
+  font-size: 14px;
+}
+
+.import-task {
+  margin-bottom: 12px;
+  padding: 12px 14px 4px;
+  border: 1px solid #f0e6e2;
+  border-radius: 12px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.import-task.uploading,
+.import-task.importing,
+.import-task.focused {
+  border-color: #e88998;
+  background: #fff8f7;
+}
+
+.import-task.waiting {
+  opacity: 0.72;
+}
+
+.import-task-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.import-task-name {
+  overflow: hidden;
+  color: #4a2a32;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-mark {
+  color: #b84f66;
+  text-decoration: underline dotted;
+  cursor: help;
 }
 
 .import-actions {

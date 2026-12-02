@@ -835,6 +835,78 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
     return result;
   });
 
+  const importJobs = new Map<string, {
+    createdAt: number;
+    done: number;
+    error: string | null;
+    id: string;
+    report: Awaited<ReturnType<typeof confirmPlaceImport>> | null;
+    status: 'done' | 'failed' | 'running';
+    total: number;
+  }>();
+
+  app.post('/api/admin/outing-places/import-jobs', auth, async (request) => {
+    const admin = requireAdmin(request);
+    const cutoff = Date.now() - 60 * 60 * 1000;
+    for (const [jobId, job] of importJobs) {
+      if (job.createdAt < cutoff) importJobs.delete(jobId);
+    }
+    const zip = await readImportZip(request);
+    const id = randomBytes(16).toString('hex');
+    const job = {
+      id,
+      status: 'running' as const,
+      done: 0,
+      total: 0,
+      report: null,
+      error: null,
+      createdAt: Date.now(),
+    };
+    importJobs.set(id, job);
+    void confirmPlaceImport(
+      db,
+      zip,
+      (objectKey, body, mime) => putStoredObject(context.config, objectKey, body, mime),
+      (city, area, address) => geocodePlaceAddress(context.config, city, area, address),
+      (done, total) => {
+        job.done = done;
+        job.total = total;
+      },
+    ).then(async (result) => {
+      job.status = 'done';
+      job.report = result;
+      job.done = result.rows.length;
+      job.total = result.rows.length;
+      await writeAudit(
+        db,
+        admin.id,
+        'outing_place.import',
+        'outing_place',
+        'batch',
+        `新增 ${result.summary.created}，跳过 ${result.summary.skip}，失败 ${result.summary.error}，图片失败 ${result.summary.imageFailed}`,
+      ).catch(() => {});
+    }).catch((error: unknown) => {
+      job.status = 'failed';
+      job.error = error instanceof Error && error.message ? error.message : '导入失败';
+    });
+    return { id };
+  });
+
+  app.get('/api/admin/outing-places/import-jobs/:id', auth, async (request) => {
+    requireAdmin(request);
+    const { id } = z.object({ id: z.string().regex(/^[a-f0-9]{32}$/) }).parse(request.params);
+    const job = importJobs.get(id);
+    if (!job) throw notFound('导入任务不存在或已过期');
+    return {
+      id: job.id,
+      status: job.status,
+      done: job.done,
+      total: job.total,
+      error: job.error,
+      report: job.status === 'done' ? job.report : null,
+    };
+  });
+
   app.post('/api/admin/outing-places', auth, async (request, reply) => {
     const admin = requireAdmin(request);
     const input = await parsePlace(db, request.body);

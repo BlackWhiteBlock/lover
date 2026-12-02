@@ -84,11 +84,15 @@ export async function confirmPlaceImport(
   zip: Buffer,
   storeImage: (objectKey: string, body: Buffer, mime: string) => Promise<void>,
   locate?: PlaceLocator,
+  onProgress?: (done: number, total: number) => void,
 ): Promise<PlaceImportReport> {
   const parsed = await parsePlaceImportZip(zip);
   const existing = await loadExistingKeys(db, parsed.rows);
   const rows = classifyRows(parsed.rows, existing);
+  onProgress?.(0, rows.length);
+  let finished = 0;
   for (const row of rows) {
+    try {
     if (row.status === 'skip' && row.note) {
       try {
         await db.query(
@@ -160,6 +164,10 @@ export async function confirmPlaceImport(
     } catch {
       row.status = 'error';
       row.message = '地点保存失败';
+    }
+    } finally {
+      finished += 1;
+      onProgress?.(finished, rows.length);
     }
   }
   return report(rows);

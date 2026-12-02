@@ -334,6 +334,36 @@ export function confirmPlaceImport(file: File) {
   );
 }
 
+export interface PlaceImportJob {
+  done: number;
+  error: string | null;
+  id: string;
+  report: PlaceImportReport | null;
+  status: 'done' | 'failed' | 'running';
+  total: number;
+}
+
+export function startPlaceImport(
+  file: File,
+  onUploadProgress?: (percent: number) => void,
+) {
+  return requestClient.upload<{ id: string }>(
+    '/admin/outing-places/import-jobs',
+    { file },
+    {
+      timeout: 300_000,
+      onUploadProgress(event) {
+        if (!onUploadProgress || !event.total) return;
+        onUploadProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
+      },
+    },
+  );
+}
+
+export function getPlaceImportJob(id: string) {
+  return requestClient.get<PlaceImportJob>(`/admin/outing-places/import-jobs/${id}`);
+}
+
 export function listOutings(params: {
   limit: number;
   offset: number;

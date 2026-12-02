@@ -129,6 +129,8 @@ export const additionalOpenApiPaths = {
   },
   '/api/admin/outing-places/import-preview': ok('预览地点导入', 'post'),
   '/api/admin/outing-places/import': ok('确认地点导入', 'post'),
+  '/api/admin/outing-places/import-jobs': ok('开始地点导入任务', 'post'),
+  '/api/admin/outing-places/import-jobs/{id}': ok('查询地点导入进度'),
   '/api/admin/outing-places/{id}': withId('更新或删除地点', ['post', 'delete']),
   '/api/admin/outing-places/{id}/image': withId('更新地点图片', ['post']),
   '/api/admin/outings': ok('出行邀约列表'),
