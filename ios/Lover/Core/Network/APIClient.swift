@@ -108,6 +108,10 @@ final class APIClient {
         try await send(OutingPlacesPage.self, method: "GET", path: "api/outing-places")
     }
 
+    func outingCities() async throws -> OutingCitiesPage {
+        try await send(OutingCitiesPage.self, method: "GET", path: "api/outing-cities")
+    }
+
     func outingCategories() async throws -> OutingCategoryPage {
         try await send(OutingCategoryPage.self, method: "GET", path: "api/outing-place-categories")
     }

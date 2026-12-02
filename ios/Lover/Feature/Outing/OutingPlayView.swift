@@ -25,6 +25,10 @@ struct OutingPlacesPage: Decodable {
     var places: [OutingPlaceDTO] = []
 }
 
+struct OutingCitiesPage: Decodable {
+    var cities: [String] = []
+}
+
 struct OutingCategoryItem: Decodable {
     var name: String = ""
 }
@@ -168,6 +172,7 @@ private enum ClockSheet: String, Identifiable {
 private enum FilterKind: String, Identifiable {
     case category
     case distance
+    case city
     var id: String { rawValue }
 }
 
@@ -183,6 +188,8 @@ struct OutingPlayView: View {
     @State private var fromFavorites = false
     @State private var invite: OutingInviteDTO?
     @State private var category = ""
+    @State private var city = "南京"
+    @State private var cities: [String] = []
     @State private var skipVisited = false
     @State private var showSkipHint = false
     @State private var radiusKm: Int?
@@ -335,9 +342,21 @@ struct OutingPlayView: View {
     private var cityRow: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .lastTextBaseline) {
-                Text("南京")
-                    .font(.system(size: 22, weight: .regular, design: .serif))
-                    .foregroundStyle(mood.accent)
+                Button {
+                    if !cityChoices.isEmpty { openSheet = .city }
+                } label: {
+                    HStack(alignment: .lastTextBaseline, spacing: 2) {
+                        Text(city)
+                            .font(.system(size: 22, weight: .regular, design: .serif))
+                            .foregroundStyle(mood.accent)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(mood.soft)
+                            .padding(.bottom, 3)
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(cityChoices.isEmpty)
                 if !hereDetail.isEmpty {
                     MarqueeText(text: hereDetail, color: mood.stone)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -431,11 +450,21 @@ struct OutingPlayView: View {
     private func choiceSheet(_ kind: FilterKind) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text(kind == .category ? "类型" : "距离")
+                Text(kind == .category ? "类型" : kind == .distance ? "距离" : "选择城市")
                     .font(.system(size: 22, weight: .medium, design: .serif))
                     .foregroundStyle(mood.accent)
                     .padding(.bottom, 8)
-                if kind == .category {
+                if kind == .city {
+                    ForEach(cityChoices, id: \.self) { item in
+                        optionRow(item, selected: city == item) {
+                            if item != city { hereDetail = "" }
+                            city = item
+                            if !canPickFavorites { fromFavorites = false }
+                            keepDrawn(in: drawPool)
+                            openSheet = nil
+                        }
+                    }
+                } else if kind == .category {
                     optionRow("全部", selected: category.isEmpty) {
                         category = ""
                         keepDrawn(in: drawPool)
@@ -799,14 +828,14 @@ struct OutingPlayView: View {
     }
 
     private var canPickFavorites: Bool {
-        places.filter { $0.city == "南京" && favoriteIds.contains($0.id) }.count >= 2
+        places.filter { $0.city == city && favoriteIds.contains($0.id) }.count >= 2
     }
 
     private var pickingFavorites: Bool { fromFavorites && canPickFavorites }
 
     private var drawPool: [OutingPlaceDTO] {
         places.filter { place in
-            if place.city != "南京" { return false }
+            if place.city != city { return false }
             if !category.isEmpty && place.category != category { return false }
             if pickingFavorites && !favoriteIds.contains(place.id) { return false }
             if skipVisited && visited.contains(place.id) { return false }
@@ -820,7 +849,7 @@ struct OutingPlayView: View {
 
     private func filterNote(pool: [OutingPlaceDTO]) -> String {
         guard invite == nil else { return "" }
-        let inCity = places.filter { $0.city == "南京" }
+        let inCity = places.filter { $0.city == city }
         let cityFavorites = inCity.filter { favoriteIds.contains($0.id) }
         if pickingFavorites && cityFavorites.isEmpty { return "这座城市还没有我们喜欢的地址" }
         let byCategory = category.isEmpty ? inCity : inCity.filter { $0.category == category }
@@ -873,6 +902,8 @@ struct OutingPlayView: View {
         do {
             let page = try await repository.outingPlaces()
             places = page.places
+            cities = (try? await repository.outingCities()) ?? []
+            keepSelectedCity()
             categories = try await repository.outingCategories()
             visited = Set(try await repository.visitedOutingPlaces())
             if let liked = try? await repository.favoriteOutingPlaces() {
@@ -912,6 +943,43 @@ struct OutingPlayView: View {
             longitude: location.coordinate.longitude
         )
         hereDetail = described?.detail ?? ""
+        let located = described?.city ?? ""
+        if let matched = matchCity(located) {
+            city = matched
+            if !canPickFavorites { fromFavorites = false }
+            keepDrawn(in: drawPool)
+        } else if !located.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            notice = "\(bareCityName(located))还没有可去的地点"
+        }
+    }
+
+    private var cityChoices: [String] {
+        if !cities.isEmpty { return cities }
+        var names: [String] = []
+        for place in places where !place.city.isEmpty && !names.contains(place.city) {
+            names.append(place.city)
+        }
+        return names
+    }
+
+    private func keepSelectedCity() {
+        let choices = cityChoices
+        guard !choices.isEmpty, !choices.contains(city) else { return }
+        city = choices[0]
+    }
+
+    private func bareCityName(_ name: String) -> String {
+        let text = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasSuffix("地区"), text.count > 2 { return String(text.dropLast(2)) }
+        if text.hasSuffix("市") || text.hasSuffix("州") || text.hasSuffix("盟") { return String(text.dropLast()) }
+        return text
+    }
+
+    private func matchCity(_ located: String) -> String? {
+        let raw = located.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return nil }
+        let bare = bareCityName(raw)
+        return cityChoices.first { $0 == raw || $0 == bare || raw.hasPrefix($0) || bare.hasPrefix($0) }
     }
 
     private func run(_ success: String, _ work: () async throws -> Void) async {

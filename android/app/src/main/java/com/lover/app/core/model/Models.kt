@@ -476,6 +476,9 @@ data class OutingPlacesResponse(
 )
 
 @Serializable
+data class OutingCitiesResponse(val cities: List<String> = emptyList())
+
+@Serializable
 data class OutingInvite(
     val id: String,
     val status: String = "pending",

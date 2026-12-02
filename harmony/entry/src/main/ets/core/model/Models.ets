@@ -819,6 +819,10 @@ export interface OutingPlacesResponse {
   places: JsonMap[]
 }
 
+export interface OutingCitiesResponse {
+  cities?: string[]
+}
+
 export interface CurrentOutingResponse {
   invite: JsonMap | null
 }

@@ -190,6 +190,9 @@ interface ApiService {
     @GET("api/outing-place-categories")
     suspend fun outingPlaceCategories(): OutingPlaceCategoriesResponse
 
+    @GET("api/outing-cities")
+    suspend fun outingCities(): OutingCitiesResponse
+
     @GET("api/outing-places")
     suspend fun outingPlaces(): OutingPlacesResponse
 

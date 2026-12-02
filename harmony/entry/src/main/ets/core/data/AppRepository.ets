@@ -533,6 +533,11 @@ export class AppRepository {
     })
   }
 
+  async outingCities(): Promise<string[]> {
+    const response = await this.call(() => this.api.outingCities())
+    return response.cities ?? []
+  }
+
   async outingPlaces(): Promise<OutingPlace[]> {
     const response = await this.call(() => this.api.outingPlaces())
     return (response.places ?? []).map((row) => OutingPlace.fromJson(row))

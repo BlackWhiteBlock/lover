@@ -21,7 +21,7 @@ import type {
   ItemPage, DailyQuote, PartnerActivityPage, MarkActivityReadRequest,
   MarkActivityReadResponse, CoupleSpace,
   MediaYearsResponse, MediaUnreadSummary, MediaUnreadPage, MarkMediaReadRequest,
-  OutingPlaceCategoryList, OutingPlacesResponse, CurrentOutingResponse, PendingOutingList, OutingInvite, CreateOutingRequest, HereAddress, OutingCompleteResult, FavoritePlacesResponse,
+  OutingPlaceCategoryList, OutingPlacesResponse, OutingCitiesResponse, CurrentOutingResponse, PendingOutingList, OutingInvite, CreateOutingRequest, HereAddress, OutingCompleteResult, FavoritePlacesResponse,
   VisitedPlacesResponse, OutingHistoryResponse,
   RegisterPushRequest, UnregisterPushRequest,
 } from '../model/Models'
@@ -296,6 +296,10 @@ export class ApiService {
 
   async outingPlaceCategories(): Promise<OutingPlaceCategoryList> {
     return this.http.get<OutingPlaceCategoryList>('api/outing-place-categories')
+  }
+
+  async outingCities(): Promise<OutingCitiesResponse> {
+    return this.http.get<OutingCitiesResponse>('api/outing-cities')
   }
 
   async outingPlaces(): Promise<OutingPlacesResponse> {

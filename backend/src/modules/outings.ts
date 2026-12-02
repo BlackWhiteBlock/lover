@@ -200,6 +200,19 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
     return { items: rows.rows };
   });
 
+  app.get('/api/outing-cities', { preHandler: auth }, async (request) => {
+    await requireLink(context, request.user.id);
+    const rows = await db.query<{ city: string }>(
+      `select c.name as city
+       from outing_cities c
+       where exists (
+         select 1 from outing_places p where p.city = c.name and p.active
+       )
+       order by c.sort_order asc, c.name asc`,
+    );
+    return { cities: rows.rows.map((row) => row.city) };
+  });
+
   app.get('/api/outing-places', { preHandler: auth }, async (request) => {
     await requireLink(context, request.user.id);
     const result = await db.query<PlaceRow>(

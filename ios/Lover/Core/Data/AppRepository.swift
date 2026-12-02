@@ -207,6 +207,10 @@ final class AppRepository {
         try await api.outingPlaces()
     }
 
+    func outingCities() async throws -> [String] {
+        try await api.outingCities().cities.filter { !$0.isEmpty }
+    }
+
     func outingCategories() async throws -> [String] {
         try await api.outingCategories().items.map(\.name).filter { !$0.isEmpty }
     }

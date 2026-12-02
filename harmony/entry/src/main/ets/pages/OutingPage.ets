@@ -48,6 +48,9 @@ struct OutingPage {
   @State drawnId: string = ''
   @State seenIds: string[] = []
   @State category: string = ''
+  @State city: string = '南京'
+  @State cities: string[] = []
+  @State cityOpen: boolean = false
   @State visitedIds: string[] = []
   @State favoriteIds: string[] = []
   @State skipVisited: boolean = false
@@ -180,7 +183,7 @@ struct OutingPage {
   private canPickFavorites(): boolean {
     let count = 0
     for (const place of this.places) {
-      if (place.city === '南京' && this.favoriteIds.indexOf(place.id) >= 0) {
+      if (place.city === this.city && this.favoriteIds.indexOf(place.id) >= 0) {
         count += 1
       }
     }
@@ -258,9 +261,16 @@ struct OutingPage {
       }
     } catch (_e) { /* keep last known favorites */ }
     try {
+      this.cities = await this.vm.repository.outingCities()
+    } catch (_e) { /* 城市接口失败时，用地点里出现过的城市 */ }
+    try {
       this.places = await this.vm.repository.outingPlaces()
     } catch (e) {
       this.message = e instanceof Error ? e.message : '地点加载失败'
+    }
+    this.syncCities()
+    if (!this.canPickFavorites()) {
+      this.fromFavorites = false
     }
   }
 
@@ -295,7 +305,7 @@ struct OutingPage {
   private drawPool(): OutingPlace[] {
     const matched: OutingPlace[] = []
     for (const place of this.places) {
-      if (place.city !== '南京') {
+      if (place.city !== this.city) {
         continue
       }
       if (this.category.length > 0 && place.category !== this.category) {
@@ -326,7 +336,7 @@ struct OutingPage {
     }
     const inCity: OutingPlace[] = []
     for (const place of this.places) {
-      if (place.city === '南京') {
+      if (place.city === this.city) {
         inCity.push(place)
       }
     }
@@ -556,7 +566,20 @@ struct OutingPage {
         return
       }
       const described = await this.vm.repository.describeHere(location.latitude, location.longitude)
+      this.hereLat = location.latitude
+      this.hereLng = location.longitude
+      this.hasHere = true
       this.hereDetail = described.detail ?? ''
+      const matched = this.matchCity(described.city ?? '')
+      if (matched.length > 0) {
+        this.city = matched
+        if (!this.canPickFavorites()) {
+          this.fromFavorites = false
+        }
+        this.ensureDrawnStillValid()
+      } else if ((described.city ?? '').length > 0) {
+        this.message = `${this.bareCity(described.city ?? '')}还没有可去的地点`
+      }
     } catch (_e) {
       this.hereDetail = ''
     }
@@ -607,7 +630,7 @@ struct OutingPage {
       .padding({ left: 22, right: 22 })
       .backgroundColor(this.mood.background)
 
-      if (this.categoryOpen || this.distanceOpen || this.dateOpen || this.timeOpen) {
+      if (this.cityOpen || this.categoryOpen || this.distanceOpen || this.dateOpen || this.timeOpen) {
         this.sheetOverlay()
       }
       if (this.historyOpen) {
@@ -897,29 +920,41 @@ struct OutingPage {
     Scroll() {
       Column({ space: 12 }) {
         Row() {
+          Row() {
             Row() {
-              Text('南京')
+              Text(this.city)
                 .fontSize(FontSizes.titleLarge)
                 .fontColor(this.mood.accent)
-              if (this.hereDetail.length > 0) {
-                Text(this.hereDetail)
-                  .fontSize(10)
-                  .fontColor(this.mood.stone)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.MARQUEE })
-                  .margin({ left: 6 })
-                  .layoutWeight(1)
-              }
+              Text('▾')
+                .fontSize(14)
+                .fontColor(this.mood.soft)
+                .margin({ left: 2, bottom: 2 })
             }
-            .layoutWeight(1)
             .alignItems(VerticalAlign.Bottom)
-            .padding({ left: 12 })
-            Text('使用当前位置')
-              .fontSize(FontSizes.bodyMedium)
-              .fontColor(this.mood.soft)
-              .padding({ left: 10, right: 2, top: 6, bottom: 6 })
-              .onClick(() => { void this.useLocation() })
+            .onClick(() => {
+              if (this.cityChoices().length > 0) {
+                this.openSheet('city')
+              }
+            })
+            if (this.hereDetail.length > 0) {
+              Text(this.hereDetail)
+                .fontSize(10)
+                .fontColor(this.mood.stone)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.MARQUEE })
+                .margin({ left: 6 })
+                .layoutWeight(1)
+            }
           }
+          .layoutWeight(1)
+          .alignItems(VerticalAlign.Bottom)
+          .padding({ left: 12 })
+          Text('使用当前位置')
+            .fontSize(FontSizes.bodyMedium)
+            .fontColor(this.mood.soft)
+            .padding({ left: 10, right: 2, top: 6, bottom: 6 })
+            .onClick(() => { void this.useLocation() })
+        }
           .width('100%')
           .justifyContent(FlexAlign.SpaceBetween)
           .alignItems(VerticalAlign.Bottom)
@@ -1271,7 +1306,9 @@ struct OutingPage {
         .width('100%')
         .justifyContent(FlexAlign.Center)
         .padding({ top: 12, bottom: 4 })
-        if (this.categoryOpen) {
+        if (this.cityOpen) {
+          this.CitySheet()
+        } else if (this.categoryOpen) {
           this.CategorySheet()
         } else if (this.distanceOpen) {
           this.DistanceSheet()
@@ -1381,6 +1418,53 @@ struct OutingPage {
         this.meetTime = this.clockText(this.pickHour, this.pickMinute)
         this.closeSheets()
       })
+    }
+    .width('100%')
+    .padding({ left: 22, right: 22, bottom: 28 })
+  }
+
+  @Builder
+  CitySheet() {
+    Column() {
+      Text('选择城市')
+        .fontSize(FontSizes.titleLarge)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.mood.accent)
+        .width('100%')
+        .margin({ bottom: 8 })
+      Scroll() {
+        Column() {
+          ForEach(this.cities, (item: string) => {
+            Row() {
+              Text(item)
+                .fontSize(FontSizes.bodyLarge)
+                .fontWeight(this.city === item ? FontWeight.Medium : FontWeight.Normal)
+                .fontColor(this.city === item ? this.mood.accent : this.mood.stone)
+                .layoutWeight(1)
+              if (this.city === item) {
+                Column().width(8).height(8).borderRadius(4).backgroundColor(this.mood.soft)
+              }
+            }
+            .width('100%')
+            .padding({ top: 12, bottom: 12 })
+            .onClick(() => {
+              if (item !== this.city) {
+                this.hereDetail = ''
+              }
+              this.city = item
+              if (!this.canPickFavorites()) {
+                this.fromFavorites = false
+              }
+              this.ensureDrawnStillValid()
+              this.closeSheets()
+            })
+          }, (item: string) => item)
+        }
+        .width('100%')
+      }
+      .width('100%')
+      .align(Alignment.Top)
+      .constraintSize({ maxHeight: 360 })
     }
     .width('100%')
     .padding({ left: 22, right: 22, bottom: 28 })
@@ -1557,6 +1641,7 @@ struct OutingPage {
   }
 
   private openSheet(which: string): void {
+    this.cityOpen = which === 'city'
     this.categoryOpen = which === 'category'
     this.distanceOpen = which === 'distance'
     this.dateOpen = which === 'date'
@@ -1564,10 +1649,55 @@ struct OutingPage {
   }
 
   private closeSheets(): void {
+    this.cityOpen = false
     this.categoryOpen = false
     this.distanceOpen = false
     this.dateOpen = false
     this.timeOpen = false
+  }
+
+  private cityChoices(): string[] {
+    return this.cities
+  }
+
+  private syncCities(): void {
+    if (this.cities.length === 0) {
+      const names: string[] = []
+      for (const place of this.places) {
+        if (place.city.length > 0 && names.indexOf(place.city) < 0) {
+          names.push(place.city)
+        }
+      }
+      this.cities = names
+    }
+    if (this.cities.length > 0 && this.cities.indexOf(this.city) < 0) {
+      this.city = this.cities[0]
+    }
+  }
+
+  private bareCity(name: string): string {
+    let text = name.trim()
+    if (text.endsWith('地区') && text.length > 2) {
+      return text.substring(0, text.length - 2)
+    }
+    if (text.endsWith('市') || text.endsWith('州') || text.endsWith('盟')) {
+      return text.substring(0, text.length - 1)
+    }
+    return text
+  }
+
+  private matchCity(located: string): string {
+    const raw = located.trim()
+    if (raw.length === 0) {
+      return ''
+    }
+    const bare = this.bareCity(raw)
+    for (const city of this.cityChoices()) {
+      if (city === raw || city === bare || raw.startsWith(city) || bare.startsWith(city)) {
+        return city
+      }
+    }
+    return ''
   }
 
   @Builder

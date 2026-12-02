@@ -20,6 +20,22 @@ test('Tianditu reverse geocode keeps the street and drops the city name', () => 
   assert.deepEqual(parsed, { city: '南京市', detail: '玄武区梅园新村街道长江路292号' });
 });
 
+test('a municipality uses the province when Tianditu returns 市辖区', () => {
+  const parsed = parseTiandituAddress({
+    status: '0',
+    result: {
+      formatted_address: '北京市东城区东长安街',
+      addressComponent: {
+        province: '北京市',
+        city: '市辖区',
+        county: '东城区',
+        road: '东长安街',
+      },
+    },
+  });
+  assert.deepEqual(parsed, { city: '北京市', detail: '东城区东长安街' });
+});
+
 test('a failed Tianditu response does not invent an address', () => {
   assert.equal(parseTiandituAddress({ status: '1', msg: 'error' }), null);
   assert.equal(parseTiandituAddress(null), null);

@@ -24,6 +24,9 @@ class OutingViewModel @Inject constructor(
     private val _places = MutableStateFlow<List<OutingPlace>>(emptyList())
     val places = _places.asStateFlow()
 
+    private val _cities = MutableStateFlow<List<String>>(emptyList())
+    val cities = _cities.asStateFlow()
+
     private val _categories = MutableStateFlow<List<String>>(emptyList())
     val categories = _categories.asStateFlow()
 
@@ -48,6 +51,7 @@ class OutingViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching { repository.refreshOutingState() }
             runCatching { _categories.value = repository.outingPlaceCategories() }
+            runCatching { _cities.value = repository.outingCities() }
             runCatching { _visited.value = repository.visitedOutingPlaces().toSet() }
             runCatching { _favorites.value = repository.favoriteOutingPlaces().map { it.id }.toSet() }
             runCatching { _places.value = repository.outingPlaces() }
@@ -58,6 +62,8 @@ class OutingViewModel @Inject constructor(
     suspend fun history() = repository.outingHistory()
 
     suspend fun favorites() = repository.favoriteOutingPlaces()
+
+    fun info(text: String) = noticeStore.info(text)
 
     suspend fun describeHere(latitude: Double, longitude: Double) =
         repository.describeHere(latitude, longitude)

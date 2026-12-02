@@ -33,15 +33,16 @@ export function parseTiandituAddress(body: unknown): HereAddress | null {
   const town = textOf(part.town);
   const road = textOf(part.road);
   const number = textOf(part.address);
+  const named = !city || city === '市辖区' ? province : city;
   const pieces = [county, town, road, number].filter((item, index, all) => item.length > 0 && all.indexOf(item) === index);
   let detail = pieces.join('');
   if (!detail) detail = textOf((result as { formatted_address?: unknown }).formatted_address);
-  for (const prefix of [province, city, '南京市', '南京']) {
+  for (const prefix of [province, city, named, '南京市', '南京']) {
     if (prefix && detail.startsWith(prefix)) detail = detail.slice(prefix.length);
   }
   detail = detail.replace(/\s+/g, '');
   if (!detail) return null;
-  return { city, detail };
+  return { city: named, detail };
 }
 
 export async function reverseGeocodeHere(

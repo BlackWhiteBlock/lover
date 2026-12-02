@@ -58,6 +58,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -138,6 +139,7 @@ fun OutingScreen(
 ) {
     val state by viewModel.data.collectAsStateWithLifecycle()
     val places by viewModel.places.collectAsStateWithLifecycle()
+    val loadedCities by viewModel.cities.collectAsStateWithLifecycle()
     val categories by viewModel.categories.collectAsStateWithLifecycle()
     val visited by viewModel.visited.collectAsStateWithLifecycle()
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
@@ -154,12 +156,15 @@ fun OutingScreen(
     var recordMemory by remember { mutableStateOf(true) }
     var showCategory by remember { mutableStateOf(false) }
     var showDistance by remember { mutableStateOf(false) }
+    var showCity by remember { mutableStateOf(false) }
+    var city by rememberSaveable { mutableStateOf("南京") }
     val initialMeet = remember { nextShanghaiHour() }
     var meetDate by remember { mutableStateOf(initialMeet.toLocalDate().toString()) }
     var meetTime by remember {
         mutableStateOf("%02d:%02d".format(initialMeet.hour, initialMeet.minute))
     }
-    val inCity = places.filter { it.city == DRAW_CITY }
+    val cityChoices = loadedCities.ifEmpty { places.map { it.city }.filter { it.isNotBlank() }.distinct() }
+    val inCity = places.filter { it.city == city }
     val byCategory = if (category.isBlank()) inCity else inCity.filter { it.category == category }
     val cityFavorites = inCity.filter { it.id in favorites }
     val canPickFavorites = cityFavorites.size >= 2
@@ -199,7 +204,14 @@ fun OutingScreen(
             val described = runCatching {
                 viewModel.describeHere(location.latitude, location.longitude)
             }.getOrNull()
+            here = location.latitude to location.longitude
             hereDetail = described?.detail.orEmpty()
+            val locatedCity = described?.city.orEmpty()
+            val matched = matchOutingCity(locatedCity, cityChoices)
+            if (matched != null) city = matched
+            else if (locatedCity.isNotBlank()) {
+                viewModel.info("${bareCityName(locatedCity)}还没有可去的地点")
+            }
         }
     }
     val addressPermission = rememberLauncherForActivityResult(
@@ -228,6 +240,9 @@ fun OutingScreen(
     }
 
     LaunchedEffect(Unit) { viewModel.load() }
+    LaunchedEffect(cityChoices) {
+        if (cityChoices.isNotEmpty() && city !in cityChoices) city = cityChoices.first()
+    }
     LaunchedEffect(canPickFavorites) {
         if (!canPickFavorites) fromFavorites = false
     }
@@ -277,12 +292,27 @@ fun OutingScreen(
                 .padding(start = 12.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
-            Text(
-                DRAW_CITY,
-                modifier = Modifier.alignByBaseline(),
-                style = MaterialTheme.typography.titleLarge,
-                color = mood.accent,
-            )
+            Row(
+                modifier = Modifier
+                    .alignByBaseline()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(enabled = cityChoices.isNotEmpty()) { showCity = true },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    city,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = mood.accent,
+                )
+                Icon(
+                    Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = "选择城市",
+                    tint = mood.soft,
+                    modifier = Modifier
+                        .padding(start = 2.dp)
+                        .size(22.dp),
+                )
+            }
             if (hereDetail.isNotBlank()) {
                 Text(
                     hereDetail,
@@ -381,6 +411,19 @@ fun OutingScreen(
                 )
             }
             Spacer(modifier = Modifier.height(20.dp))
+        }
+        if (showCity && cityChoices.isNotEmpty()) {
+            ChoiceSheet(
+                title = "选择城市",
+                labels = cityChoices,
+                selected = city,
+                onPick = { label ->
+                    if (label != city) hereDetail = ""
+                    city = label
+                    showCity = false
+                },
+                onDismiss = { showCity = false },
+            )
         }
         if (showCategory) {
             ChoiceSheet(
@@ -1391,7 +1434,21 @@ private fun providerEnabled(manager: LocationManager, provider: String): Boolean
 private fun knownLocation(manager: LocationManager, provider: String): Location? =
     runCatching { if (providerEnabled(manager, provider)) manager.getLastKnownLocation(provider) else null }.getOrNull()
 
-private const val DRAW_CITY = "南京"
+private fun matchOutingCity(located: String, cities: List<String>): String? {
+    val raw = located.trim()
+    if (raw.isEmpty()) return null
+    val bare = bareCityName(raw)
+    return cities.firstOrNull { it == raw || it == bare || raw.startsWith(it) || bare.startsWith(it) }
+}
+
+private fun bareCityName(name: String): String {
+    val trimmed = name.trim()
+    return when {
+        trimmed.endsWith("地区") && trimmed.length > 2 -> trimmed.removeSuffix("地区")
+        trimmed.endsWith("市") || trimmed.endsWith("州") || trimmed.endsWith("盟") -> trimmed.dropLast(1)
+        else -> trimmed
+    }
+}
 
 private data class PlacePick(val place: OutingPlace, val seen: Set<String>)
 

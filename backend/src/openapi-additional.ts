@@ -60,6 +60,7 @@ export const additionalOpenApiPaths = {
     },
   },
   '/api/outing-place-categories': ok('出行地点分类'),
+  '/api/outing-cities': ok('可去的城市'),
   '/api/outing-places': ok('可选出行地点'),
   '/api/outings/visited-places': ok('已去过地点'),
   '/api/outings/favorite-places': {
