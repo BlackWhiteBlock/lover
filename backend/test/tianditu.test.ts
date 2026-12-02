@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseTiandituAddress } from '../src/tianditu.js';
+import { parseTiandituAddress, parseTiandituPoint, placeGeocodeKeyword } from '../src/tianditu.js';
 
 test('Tianditu reverse geocode keeps the street and drops the city name', () => {
   const parsed = parseTiandituAddress({
@@ -23,4 +23,19 @@ test('Tianditu reverse geocode keeps the street and drops the city name', () => 
 test('a failed Tianditu response does not invent an address', () => {
   assert.equal(parseTiandituAddress({ status: '1', msg: 'error' }), null);
   assert.equal(parseTiandituAddress(null), null);
+});
+
+test('place geocode keyword keeps one city name', () => {
+  assert.equal(placeGeocodeKeyword('南京', '玄武区', '长江路 292 号'), '南京市玄武区长江路292号');
+  assert.equal(placeGeocodeKeyword('南京', '玄武区', '南京市玄武区长江路292号'), '南京市玄武区长江路292号');
+  assert.equal(placeGeocodeKeyword('南京', '玄武区', ''), '');
+});
+
+test('Tianditu geocode keeps a finite coordinate pair', () => {
+  assert.deepEqual(parseTiandituPoint({
+    status: '0',
+    location: { lon: '118.796877', lat: '32.060255', level: '门址' },
+  }), { latitude: 32.060255, longitude: 118.796877 });
+  assert.equal(parseTiandituPoint({ status: '101', location: {} }), null);
+  assert.equal(parseTiandituPoint({ status: '0', location: { lon: 'x', lat: '32' } }), null);
 });

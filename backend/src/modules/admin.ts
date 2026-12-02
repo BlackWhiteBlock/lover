@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { lovingDays, userCalendarDate } from '../domain.js';
 import { badRequest, conflict, notFound, unauthorized } from '../errors.js';
 import { hasOutingCityArea, listOutingCities } from '../outing-cities.js';
+import { geocodePlaceAddress } from '../tianditu.js';
 import { putStoredObject, saveOutingPlaceImage, signOutingPlaceImage } from '../outing-place-image.js';
 import { buildPlaceImportTemplate, confirmPlaceImport, previewPlaceImport } from '../outing-place-import.js';
 import { createStorageProvider } from '../storage/provider.js';
@@ -53,8 +54,6 @@ const placeSchema = z.object({
   category: z.string().trim().min(1).max(40),
   sortOrder: z.number().int().min(0).max(10000),
   active: z.boolean(),
-  latitude: z.number().finite().gte(-90).lte(90).nullable().optional(),
-  longitude: z.number().finite().gte(-180).lte(180).nullable().optional(),
 }).strict();
 
 const categorySchema = z.object({
@@ -89,14 +88,30 @@ async function parsePlace(db: AppContext['db'], body: unknown) {
   return input;
 }
 
-function resolvePlacePoint(
-  input: { latitude?: number | null; longitude?: number | null },
+type StoredPlacePoint = {
+  city: string;
+  area: string;
+  address: string;
+  latitude: number | null;
+  longitude: number | null;
+};
+
+async function pointForPlace(
+  context: AppContext,
+  input: { city: string; area: string; address: string },
+  current: StoredPlacePoint | null,
 ) {
-  const hasLatitude = input.latitude != null;
-  const hasLongitude = input.longitude != null;
-  if (hasLatitude !== hasLongitude) throw badRequest('COORDINATES', '纬度和经度要一起填');
-  if (hasLatitude && hasLongitude) return { latitude: input.latitude!, longitude: input.longitude! };
-  return { latitude: null, longitude: null };
+  const address = input.address.trim();
+  if (!address) return { latitude: null, longitude: null };
+  const kept = current
+    && current.city === input.city
+    && current.area === input.area
+    && current.address === address
+    && current.latitude != null
+    && current.longitude != null;
+  if (kept) return { latitude: current.latitude, longitude: current.longitude };
+  const located = await geocodePlaceAddress(context.config, input.city, input.area, address).catch(() => null);
+  return located ?? { latitude: null, longitude: null };
 }
 
 const quoteSchema = z.object({
@@ -804,6 +819,7 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
       db,
       await readImportZip(request),
       (objectKey, body, mime) => putStoredObject(context.config, objectKey, body, mime),
+      (city, area, address) => geocodePlaceAddress(context.config, city, area, address),
     );
     await writeAudit(
       db,
@@ -819,7 +835,7 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
   app.post('/api/admin/outing-places', auth, async (request, reply) => {
     const admin = requireAdmin(request);
     const input = await parsePlace(db, request.body);
-    const point = resolvePlacePoint(input);
+    const point = await pointForPlace(context, input, null);
     const created = await db.query<{ id: string }>(
       `insert into outing_places(city, name, blurb, area, address, category, sort_order, active, latitude, longitude)
        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
@@ -835,7 +851,13 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
     const admin = requireAdmin(request);
     const { id } = uuidParams.parse(request.params);
     const input = await parsePlace(db, request.body);
-    const point = resolvePlacePoint(input);
+    const existing = await db.query<StoredPlacePoint>(
+      `select city, area, address, latitude, longitude from outing_places where id = $1`,
+      [id],
+    );
+    const current = existing.rows[0];
+    if (!current) throw notFound('地点不存在');
+    const point = await pointForPlace(context, input, current);
     const updated = await db.query(
       `update outing_places
        set city = $2, name = $3, blurb = $4, area = $5, address = $6, category = $7,

@@ -1,5 +1,6 @@
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
+import { fillOutingPlaceCoordinates } from './fill-outing-place-coordinates.js';
 import { seedOutingPlaceImages } from './seed-outing-place-images.js';
 
 const config = loadConfig();
@@ -29,5 +30,12 @@ if (!process.exitCode) {
     })
     .catch((error) => {
       app.log.error(error, 'outing place image seed failed');
+    });
+  void fillOutingPlaceCoordinates(config)
+    .then((filled) => {
+      if (filled) app.log.info({ filled }, 'outing place coordinates filled');
+    })
+    .catch((error) => {
+      app.log.error(error, 'outing place coordinate fill failed');
     });
 }

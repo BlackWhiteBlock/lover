@@ -49,11 +49,7 @@ const importInput = ref<HTMLInputElement | null>(null);
 const importReport = ref<PlaceImportReport | null>(null);
 const importConfirmed = ref(false);
 const importing = ref(false);
-type PlaceForm = Omit<OutingPlace, 'latitude' | 'longitude'> & {
-  latitude?: number;
-  longitude?: number;
-};
-const form = reactive<PlaceForm>({
+const form = reactive<OutingPlace>({
   active: true,
   address: '',
   area: '',
@@ -84,6 +80,7 @@ const columns = [
   { dataIndex: 'category', title: '类型' },
   { dataIndex: 'area', title: '区域' },
   { dataIndex: 'address', title: '地址' },
+  { key: 'located', title: '坐标', width: 88 },
   { dataIndex: 'blurb', title: '一句话' },
   { dataIndex: 'sortOrder', title: '排序' },
   { dataIndex: 'active', key: 'active', title: '上架' },
@@ -125,8 +122,6 @@ function blank() {
   form.blurb = '';
   form.sortOrder = items.value.length + 1;
   form.active = true;
-  form.latitude = undefined;
-  form.longitude = undefined;
   resetImage();
   open.value = true;
 }
@@ -142,8 +137,6 @@ function edit(row: OutingPlace | Record<string, any>) {
   form.blurb = place.blurb;
   form.sortOrder = place.sortOrder;
   form.active = place.active;
-  form.latitude = place.latitude ?? undefined;
-  form.longitude = place.longitude ?? undefined;
   resetImage();
   currentImage.value = place.imageUrl || '';
   open.value = true;
@@ -176,17 +169,13 @@ async function save() {
     category: form.category,
     blurb: form.blurb,
     city: form.city,
-    latitude: form.latitude ?? null,
-    longitude: form.longitude ?? null,
     name: form.name,
     sortOrder: form.sortOrder,
   };
   let id = editingId.value;
-  if (id) {
-    await updatePlace(id, body);
-  } else {
-    const created = await createPlace(body);
-    id = created.id || '';
+  const saved = id ? await updatePlace(id, body) : await createPlace(body);
+  if (!id) {
+    id = saved.id || '';
     editingId.value = id;
   }
   if (picked.value && id) {
@@ -196,7 +185,11 @@ async function save() {
     previewUrl.value = '';
     picked.value = null;
   }
-  message.success('已保存');
+  if ((body.address || '').trim() && saved.latitude == null) {
+    message.warning('地点已保存，但这个地址没有查到坐标，按距离抽时不会出现');
+  } else {
+    message.success('已保存');
+  }
   open.value = false;
   await load();
 }
@@ -326,6 +319,7 @@ onMounted(load);
           />
           <span v-else class="text-xs text-stone-400">未上传</span>
         </template>
+        <template v-else-if="column.key === 'located'">{{ record.latitude != null && record.longitude != null ? '已定位' : '未定位' }}</template>
         <template v-else-if="column.key === 'active'">{{ record.active ? '是' : '否' }}</template>
         <template v-else-if="column.key === 'action'">
           <Space>
@@ -358,13 +352,8 @@ onMounted(load);
           />
         </FormItem>
         <FormItem label="地址">
-          <Input v-model:value="form.address" placeholder="例如：玄武巷 1 号" />
-        </FormItem>
-        <FormItem label="纬度">
-          <InputNumber v-model:value="form.latitude" :step="0.000001" placeholder="与经度一起填，用手机同一套坐标" style="width: 100%" />
-        </FormItem>
-        <FormItem label="经度">
-          <InputNumber v-model:value="form.longitude" :step="0.000001" placeholder="与纬度一起填，用手机同一套坐标" style="width: 100%" />
+          <Input v-model:value="form.address" placeholder="例如：长江路 292 号" />
+          <p class="spec">保存时用城市、区域和这段地址向天地图查询坐标，不用手填经纬度。请写到路和门牌。查不到时地点仍可抽取，但不会出现在按距离的结果里。</p>
         </FormItem>
         <FormItem label="一句话"><Input v-model:value="form.blurb" /></FormItem>
         <FormItem label="排序"><InputNumber v-model:value="form.sortOrder" :min="0" /></FormItem>
@@ -400,7 +389,7 @@ onMounted(load);
       @cancel="closeImport"
     >
       <p class="spec">
-        把「地点.xlsx」和 images 文件夹打成一个 zip。图片列填文件名，例如 玄武湖.jpg。同一城市的同名地点会整行跳过。上架填「是」才上架，空着或「否」先下架。表格里的新类型会自动启用，新城市和新区域也会记下来。
+        把「地点.xlsx」和 images 文件夹打成一个 zip。图片列填文件名，例如 玄武湖.jpg。同一城市的同名地点会整行跳过。上架填「是」才上架，空着或「否」先下架。表格里的新类型会自动启用，新城市和新区域也会记下来。有地址的地点会在导入时向天地图查询坐标。
       </p>
       <input
         ref="importInput"

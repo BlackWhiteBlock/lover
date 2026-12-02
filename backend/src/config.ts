@@ -53,7 +53,7 @@ const envSchema = z.object({
   // 极光。Master Secret 只留在服务器。空着则不发推送。
   JPUSH_APP_KEY: z.string().default(''),
   JPUSH_MASTER_SECRET: z.string().default(''),
-  // 天地图服务器端 Key。只把这一次定位换成街道文字，不保存坐标。空着则不显示街道。
+  // 天地图服务器端 Key。逆地理编码不保存用户坐标；地理编码把景点地址写成坐标。空着则跳过。
   TIANDITU_TK: z.string().default(''),
 });
 

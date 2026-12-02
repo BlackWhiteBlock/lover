@@ -5,6 +5,11 @@ export type HereAddress = {
   detail: string;
 };
 
+export type PlacePoint = {
+  latitude: number;
+  longitude: number;
+};
+
 function textOf(value: unknown) {
   if (typeof value !== 'string') return '';
   const trimmed = value.trim();
@@ -53,4 +58,49 @@ export async function reverseGeocodeHere(
   const response = await fetch(url, { signal: AbortSignal.timeout(5000) });
   if (!response.ok) return null;
   return parseTiandituAddress(await response.json());
+}
+
+/** 城市、区域、地址拼成天地图地理编码用的国内地址。地址本身已含城市时不再重复。 */
+export function placeGeocodeKeyword(city: string, area: string, address: string) {
+  const street = address.trim().replace(/\s+/g, '');
+  if (!street) return '';
+  const cityName = city.trim();
+  const cityLabel = /(?:市|州|盟)$|地区$/.test(cityName) ? cityName : `${cityName}市`;
+  const district = area.trim();
+  if (street.startsWith(cityLabel) || (cityName.length > 0 && street.startsWith(cityName))) return street;
+  if (district.length > 0 && street.startsWith(district)) return `${cityLabel}${street}`;
+  return `${cityLabel}${district}${street}`;
+}
+
+export function parseTiandituPoint(body: unknown): PlacePoint | null {
+  if (!body || typeof body !== 'object') return null;
+  if (textOf((body as { status?: unknown }).status) !== '0') return null;
+  const location = (body as { location?: unknown }).location;
+  if (!location || typeof location !== 'object') return null;
+  const latitude = Number((location as { lat?: unknown }).lat);
+  const longitude = Number((location as { lon?: unknown }).lon);
+  if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90) return null;
+  if (!Number.isFinite(longitude) || longitude < -180 || longitude > 180) return null;
+  return {
+    latitude: Math.round(latitude * 1e6) / 1e6,
+    longitude: Math.round(longitude * 1e6) / 1e6,
+  };
+}
+
+/** 把景点地址换成坐标。钥匙为空、地址为空或查询失败时返回 null，不抛错。 */
+export async function geocodePlaceAddress(
+  config: Config,
+  city: string,
+  area: string,
+  address: string,
+): Promise<PlacePoint | null> {
+  const keyWord = placeGeocodeKeyword(city, area, address);
+  const tk = config.tianditu.tk;
+  if (!tk || !keyWord) return null;
+  const url = new URL('https://api.tianditu.gov.cn/geocoder');
+  url.searchParams.set('ds', JSON.stringify({ keyWord }));
+  url.searchParams.set('tk', tk);
+  const response = await fetch(url, { signal: AbortSignal.timeout(5000) });
+  if (!response.ok) return null;
+  return parseTiandituPoint(await response.json());
 }

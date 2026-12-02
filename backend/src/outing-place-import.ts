@@ -70,10 +70,17 @@ export async function previewPlaceImport(db: Database, zip: Buffer): Promise<Pla
   return report(classifyRows(parsed.rows, existing));
 }
 
+export type PlaceLocator = (
+  city: string,
+  area: string,
+  address: string,
+) => Promise<{ latitude: number; longitude: number } | null>;
+
 export async function confirmPlaceImport(
   db: Database,
   zip: Buffer,
   storeImage: (objectKey: string, body: Buffer, mime: string) => Promise<void>,
+  locate?: PlaceLocator,
 ): Promise<PlaceImportReport> {
   const parsed = await parsePlaceImportZip(zip);
   const existing = await loadExistingKeys(db, parsed.rows);
@@ -122,6 +129,17 @@ export async function confirmPlaceImport(
       } else {
         row.status = 'created';
         row.message = draft?.image?.warning ? `已导入。${draft.image.warning}` : '已导入';
+      }
+      if (locate && row.address.trim()) {
+        const point = await locate(row.city, row.area, row.address).catch(() => null);
+        if (point) {
+          await db.query(
+            `update outing_places set latitude = $2, longitude = $3 where id = $1`,
+            [id, point.latitude, point.longitude],
+          );
+        } else {
+          row.message = `${row.message}，地址未查到坐标`;
+        }
       }
     } catch {
       row.status = 'error';

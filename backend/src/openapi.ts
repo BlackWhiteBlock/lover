@@ -449,13 +449,13 @@ export const openApiDocument = {
       },
     },
     '/legal/privacy': {
-      get: { tags: ['Legal'], summary: '隐私政策占位页', responses: { '200': {
+      get: { tags: ['Legal'], summary: '隐私政策', responses: { '200': {
         description: 'HTML',
         content: { 'text/html': { schema: { type: 'string' } } },
       } } },
     },
     '/legal/terms': {
-      get: { tags: ['Legal'], summary: '用户协议占位页', responses: { '200': {
+      get: { tags: ['Legal'], summary: '用户协议', responses: { '200': {
         description: 'HTML',
         content: { 'text/html': { schema: { type: 'string' } } },
       } } },

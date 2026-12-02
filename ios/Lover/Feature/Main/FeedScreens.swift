@@ -589,7 +589,7 @@ struct ProfilePage: View {
                         openExternal(AppConfig.apiBaseURL.appendingPathComponent("legal").appendingPathComponent("privacy"))
                     }
                     settingRow(systemImage: "bubble.left", title: "意见反馈", detail: "帮助我们做得更好") {
-                        openExternal(URL(string: "mailto:support@loverlyy.space?subject=Lover%20%E6%84%8F%E8%A7%81%E5%8F%8D%E9%A6%88")!)
+                        openExternal(URL(string: "mailto:zhouzhuheyuan@zzhysmart.cn?subject=Lover%20%E6%84%8F%E8%A7%81%E5%8F%8D%E9%A6%88")!)
                     }
                     settingRow(systemImage: "info.circle", title: "版本信息", detail: "版本 \(versionName)") {
                         showVersion = true

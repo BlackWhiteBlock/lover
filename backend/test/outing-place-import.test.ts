@@ -39,7 +39,13 @@ async function zipOf(xlsx: Buffer, images: Record<string, Buffer> = {}, folder =
 }
 
 function memoryDb(existing: { city: string; name: string }[] = []) {
-  const places = existing.map((item) => ({ ...item, id: randomUUID(), imageKey: '' }));
+  const places = existing.map((item) => ({
+    ...item,
+    id: randomUUID(),
+    imageKey: '',
+    latitude: null as number | null,
+    longitude: null as number | null,
+  }));
   let stored = 0;
   const db = {
     places,
@@ -61,8 +67,18 @@ function memoryDb(existing: { city: string; name: string }[] = []) {
           city: String(values[0]),
           name: String(values[1]),
           imageKey: '',
+          latitude: null,
+          longitude: null,
         });
         return { rows: [{ id }], rowCount: 1 };
+      }
+      if (text.startsWith('update outing_places set latitude')) {
+        const place = places.find((item) => item.id === values[0]);
+        if (place) {
+          place.latitude = Number(values[1]);
+          place.longitude = Number(values[2]);
+        }
+        return { rows: [], rowCount: place ? 1 : 0 };
       }
       if (text.startsWith('update outing_places set image_key')) {
         const place = places.find((item) => item.id === values[0]);
@@ -181,6 +197,23 @@ test('confirm writes new places, skips existing names, and keeps the place when 
   assert.equal(report.summary.created, 1);
   assert.equal(report.summary.imageFailed, 1);
   assert.equal(report.summary.skip, 1);
+});
+
+test('confirm stores a coordinate when the address can be located', async () => {
+  const xlsx = await workbookBuffer([
+    ['南京', '美龄宫', '经典必游', '玄武区', '中山陵园内', '林荫很安静', '3', '是', 'meiling.png'],
+    ['南京', '没有门牌', '经典必游', '玄武区', '某条路', '只是试试', '', '', 'none.png'],
+  ]);
+  const zip = await zipOf(xlsx, { 'meiling.png': png, 'none.png': png });
+  const memory = memoryDb();
+  const report = await confirmPlaceImport(memory.db as never, zip, async () => {}, async (_city, _area, address) => {
+    if (address === '中山陵园内') return { latitude: 32.042, longitude: 118.848 };
+    return null;
+  });
+  const located = memory.places.find((item) => item.name === '美龄宫');
+  assert.equal(located?.latitude, 32.042);
+  assert.equal(located?.longitude, 118.848);
+  assert.match(rowOf(report, '没有门牌').message, /地址未查到坐标/);
 });
 
 test('a zip without the workbook is rejected', async () => {
