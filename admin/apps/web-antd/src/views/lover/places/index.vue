@@ -37,6 +37,8 @@ import {
   type PlaceImportReport,
 } from '#/api/lover';
 
+import { readZipCity } from './read-zip-city';
+
 const items = ref<OutingPlace[]>([]);
 const open = ref(false);
 const editingId = ref('');
@@ -49,6 +51,8 @@ const categories = ref<OutingPlaceCategory[]>([]);
 type ImportPhase = 'done' | 'failed' | 'importing' | 'ready' | 'uploading' | 'waiting';
 
 interface ImportTask {
+  city: string;
+  cityState: 'found' | 'missing' | 'pending';
   done: number;
   error: string;
   file: File;
@@ -309,7 +313,7 @@ const importHeadline = computed(() => {
   if (!tasks.length) return '';
   const finished = tasks.filter((task) => task.phase === 'done' || task.phase === 'failed').length;
   const current = tasks.find((task) => task.phase === 'uploading' || task.phase === 'importing');
-  if (current) return `正在处理 ${finished + 1} / ${tasks.length}：${current.name}`;
+  if (current) return `正在处理 ${finished + 1} / ${tasks.length}：${taskTitle(current)}`;
   if (readyImportCount.value > 0) return `已添加 ${readyImportCount.value} 个压缩包，点开始导入后再上传`;
   const failed = tasks.filter((task) => task.phase === 'failed').length;
   return failed
@@ -372,6 +376,8 @@ function onImportFiles(event: Event) {
       id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
       file,
       name: file.name,
+      city: '',
+      cityState: 'pending',
       phase: 'ready',
       uploadPercent: 0,
       done: 0,
@@ -379,6 +385,19 @@ function onImportFiles(event: Event) {
       error: '',
       report: null,
     });
+  }
+  for (const task of importQueue.value) {
+    if (task.cityState === 'pending') void readTaskCity(task);
+  }
+}
+
+async function readTaskCity(task: ImportTask) {
+  try {
+    task.city = await readZipCity(task.file);
+    task.cityState = task.city ? 'found' : 'missing';
+  } catch {
+    task.city = '';
+    task.cityState = 'missing';
   }
 }
 
@@ -484,17 +503,29 @@ function taskPhaseColor(task: ImportTask) {
   return 'processing';
 }
 
+function taskTitle(task: ImportTask) {
+  if (task.city) return task.city;
+  if (task.cityState === 'pending') return '正在识别城市';
+  return task.name;
+}
+
 function taskHint(task: ImportTask) {
-  if (task.phase === 'ready') return `${fileSizeText(task.file.size)}，还没上传`;
-  if (task.phase === 'waiting') return '排队中，前面的压缩包导入完会自动开始';
-  if (task.phase === 'uploading') return '正在把压缩包传到服务器';
-  if (task.phase === 'importing') {
-    return task.total > 0 ? `正在写入 ${task.done} / ${task.total}` : '正在打开压缩包';
+  const file = task.city ? task.name : '';
+  if (task.phase === 'ready') {
+    return [file, fileSizeText(task.file.size), '还没上传'].filter(Boolean).join(' · ');
   }
-  if (task.phase === 'failed') return task.error || '导入失败';
+  if (task.phase === 'waiting') return [file, '排队中，前面的压缩包导入完会自动开始'].filter(Boolean).join(' · ');
+  if (task.phase === 'uploading') return [file, '正在把压缩包传到服务器'].filter(Boolean).join(' · ');
+  if (task.phase === 'importing') {
+    const progress = task.total > 0 ? `正在写入 ${task.done} / ${task.total}` : '正在打开压缩包';
+    return [file, progress].filter(Boolean).join(' · ');
+  }
+  if (task.phase === 'failed') return [file, task.error || '导入失败'].filter(Boolean).join(' · ');
   const summary = task.report?.summary;
-  if (!summary) return '已完成';
-  return `新增 ${summary.created}，跳过 ${summary.skip}，失败 ${summary.error}，图片失败 ${summary.imageFailed}`;
+  const result = summary
+    ? `新增 ${summary.created}，跳过 ${summary.skip}，失败 ${summary.error}，图片失败 ${summary.imageFailed}`
+    : '已完成';
+  return [file, result].filter(Boolean).join(' · ');
 }
 
 function importStatusText(status: string) {
@@ -695,7 +726,7 @@ onMounted(load);
         @click="focusedImportId = task.id"
       >
         <div class="import-task-head">
-          <span class="import-task-name">{{ task.name }}</span>
+          <span class="import-task-name">{{ taskTitle(task) }}</span>
           <Space>
             <Tag :color="taskPhaseColor(task)">{{ taskPhaseText(task) }}</Tag>
             <Button v-if="task.phase === 'ready'" type="link" @click.stop="removeImportTask(task)">移除</Button>
