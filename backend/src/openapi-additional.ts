@@ -165,7 +165,8 @@ export const additionalOpenApiPaths = {
       responses: { '201': json },
     },
   },
-  '/api/admin/feedback': ok('查询官网寄来的意见'),
+  '/api/admin/feedback': ok('查询寄来的意见'),
+  '/api/admin/feedback/{id}/status': withId('更新工单状态', ['post']),
   '/api/admin/quotes': {
     ...ok('每日寄语列表'),
     ...ok('创建每日寄语', 'post'),

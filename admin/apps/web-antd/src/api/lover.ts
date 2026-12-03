@@ -419,6 +419,8 @@ export interface LegalLinks {
   termsUrl: string;
 }
 
+export type FeedbackStatus = 'handled' | 'replied' | 'seen' | 'unhandled' | 'unreplied' | 'unseen';
+
 export interface FeedbackTicket {
   contact: string;
   createdAt: string;
@@ -426,12 +428,17 @@ export interface FeedbackTicket {
   message: string;
   name: string;
   source: 'app' | 'website';
+  status: FeedbackStatus;
 }
 
 export function listFeedback(q?: string) {
   return requestClient.get<{ items: FeedbackTicket[] }>('/admin/feedback', {
     params: q ? { q } : {},
   });
+}
+
+export function updateFeedbackStatus(id: string, status: FeedbackStatus) {
+  return requestClient.post<FeedbackTicket>(`/admin/feedback/${id}/status`, { status });
 }
 
 export function getLegalLinks() {

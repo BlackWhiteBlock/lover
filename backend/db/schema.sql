@@ -38,3 +38,4 @@
 \ir migrations/030_legal_links.sql
 \ir migrations/031_feedback_tickets.sql
 \ir migrations/032_feedback_source.sql
+\ir migrations/033_feedback_status.sql

@@ -48,8 +48,8 @@ android {
         applicationId = "com.loverlyy.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.9.0"
+        versionCode = 2
+        versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
         buildConfigField("String", "API_BASE_URL", "\"${loverApiBaseUrl.get()}\"")
@@ -109,11 +109,12 @@ fun Project.publishNamedReleaseApk() {
     val targetName = "lover_install_release_V$version.apk"
     val gradleOut = layout.buildDirectory.dir("outputs/apk/release").get().asFile
     val studioOut = layout.projectDirectory.dir("release").asFile
-    val source = sequenceOf(gradleOut, studioOut)
-        .filter { it.isDirectory }
-        .flatMap { dir -> dir.listFiles()?.asSequence().orEmpty() }
-        .filter { it.isFile && it.extension.equals("apk", ignoreCase = true) && it.name != targetName }
-        .firstOrNull()
+    // 只复制这次构建产出的 app-release.apk。旧的 lover_install_release_V*.apk 不能当来源，
+    // 否则文件名会变成新版本，包内版本号仍是上一次的。
+    val source = listOf(gradleOut, studioOut)
+        .map { File(it, "app-release.apk") }
+        .filter { it.isFile }
+        .maxByOrNull { it.lastModified() }
         ?: return
     listOf(gradleOut, studioOut).forEach { dir ->
         dir.mkdirs()

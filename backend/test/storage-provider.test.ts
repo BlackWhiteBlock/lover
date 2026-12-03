@@ -177,5 +177,6 @@ test('migration executor orders all real migrations', async () => {
     '030_legal_links.sql',
     '031_feedback_tickets.sql',
     '032_feedback_source.sql',
+    '033_feedback_status.sql',
   ]);
 });

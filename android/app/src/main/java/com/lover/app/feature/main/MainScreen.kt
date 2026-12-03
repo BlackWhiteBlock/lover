@@ -45,6 +45,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Article
+import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -189,10 +191,6 @@ fun MainScreen(
                 ?: state.couple?.pendingIncomingBinds.orEmpty().firstOrNull { it.id.isNotBlank() }
         }
     }
-    val showBindPrompt = incomingBind != null &&
-        tab != MainTab.PROFILE &&
-        incomingBind.id !in postponedBindIds
-
     val mood = LocalMood.current
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
@@ -545,18 +543,19 @@ fun MainScreen(
             )
         }
 
-        if (showBindPrompt && incomingBind != null) {
+        val bindRequest = incomingBind
+        if (bindRequest != null && tab != MainTab.PROFILE && bindRequest.id !in postponedBindIds) {
             IncomingBindDialog(
-                inviterLabel = bindInviterLabel(incomingBind.requesterNickname, incomingBind.requesterPhone),
+                inviterLabel = bindInviterLabel(bindRequest.requesterNickname, bindRequest.requesterPhone),
                 onGoNow = {
-                    if (incomingBind.id !in postponedBindIds) {
-                        postponedBindIds = postponedBindIds + incomingBind.id
+                    if (bindRequest.id !in postponedBindIds) {
+                        postponedBindIds = postponedBindIds + bindRequest.id
                     }
                     viewModel.selectTab(MainTab.PROFILE)
                 },
                 onLater = {
-                    if (incomingBind.id !in postponedBindIds) {
-                        postponedBindIds = postponedBindIds + incomingBind.id
+                    if (bindRequest.id !in postponedBindIds) {
+                        postponedBindIds = postponedBindIds + bindRequest.id
                     }
                 },
             )
@@ -1891,7 +1890,7 @@ private fun ProfilePage(
         }
         item { Spacer(Modifier.height(20.dp)); Text("关于 Lover", style = MaterialTheme.typography.titleLarge) }
         item {
-            SettingRow(Icons.Rounded.Article, "用户协议", "查看用户协议") {
+            SettingRow(Icons.AutoMirrored.Rounded.Article, "用户协议", "查看用户协议") {
                 documentTitle = "用户协议"
                 documentUrl = termsUrl
             }
@@ -1903,7 +1902,7 @@ private fun ProfilePage(
             }
         }
         item {
-            SettingRow(Icons.Rounded.Chat, "意见反馈", "帮助我们做得更好") {
+            SettingRow(Icons.AutoMirrored.Rounded.Chat, "意见反馈", "帮助我们做得更好") {
                 showFeedback = true
             }
         }
