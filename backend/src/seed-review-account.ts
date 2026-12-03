@@ -1,11 +1,14 @@
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import type { PoolClient } from 'pg';
 import type { Config } from './config.js';
 import { createDatabase, type Database } from './db.js';
 import { putStoredObject } from './outing-place-image.js';
 import { REVIEW_PARTNER_PHONE, REVIEW_PHONE } from './review-account.js';
-import { reviewPortrait } from './review-portrait.js';
 import { createStorageProvider } from './storage/provider.js';
 import { assertSafeObjectKey } from './storage/object-key.js';
+
+const REVIEW_IMAGE_DIR = path.resolve(process.cwd(), 'assets/review');
 
 const LOVER_ID = '01890000-0001-4000-8000-000000000001';
 const PARTNER_ID = '01890000-0002-4000-8000-000000000002';
@@ -16,10 +19,10 @@ const LINK_ID = '01890000-00aa-4000-8000-000000000021';
 const TOGETHER = '2024-05-20';
 
 const PORTRAITS = [
-  { id: '01890000-00aa-4000-8000-000000000301', assetId: '01890000-00aa-4000-8000-000000000401', partId: '01890000-00aa-4000-8000-000000000501', caption: '国庆那天，走了很久', date: '2026-10-02', by: 'lover' as const },
-  { id: '01890000-00aa-4000-8000-000000000302', assetId: '01890000-00aa-4000-8000-000000000402', partId: '01890000-00aa-4000-8000-000000000502', caption: '两周年，什么都没买，只是在一起', date: '2026-05-20', by: 'partner' as const },
-  { id: '01890000-00aa-4000-8000-000000000303', assetId: '01890000-00aa-4000-8000-000000000403', partId: '01890000-00aa-4000-8000-000000000503', caption: '平安夜的晚饭', date: '2025-12-24', by: 'lover' as const },
-  { id: '01890000-00aa-4000-8000-000000000304', assetId: '01890000-00aa-4000-8000-000000000404', partId: '01890000-00aa-4000-8000-000000000504', caption: '生日，风很轻', date: '2025-06-01', by: 'partner' as const },
+  { id: '01890000-00aa-4000-8000-000000000301', assetId: '01890000-00aa-4000-8000-000000000401', partId: '01890000-00aa-4000-8000-000000000501', file: 'walk.jpg', caption: '国庆那天，走了很久', date: '2026-10-02', by: 'lover' as const },
+  { id: '01890000-00aa-4000-8000-000000000302', assetId: '01890000-00aa-4000-8000-000000000402', partId: '01890000-00aa-4000-8000-000000000502', file: 'together.jpg', caption: '两周年，什么都没买，只是在一起', date: '2026-05-20', by: 'partner' as const },
+  { id: '01890000-00aa-4000-8000-000000000303', assetId: '01890000-00aa-4000-8000-000000000403', partId: '01890000-00aa-4000-8000-000000000503', file: 'dinner.jpg', caption: '平安夜的晚饭', date: '2025-12-24', by: 'lover' as const },
+  { id: '01890000-00aa-4000-8000-000000000304', assetId: '01890000-00aa-4000-8000-000000000404', partId: '01890000-00aa-4000-8000-000000000504', file: 'birthday.jpg', caption: '生日，风很轻', date: '2025-06-01', by: 'partner' as const },
 ];
 
 type DemoUser = { id: string; personalSpaceId: string };
@@ -44,21 +47,32 @@ export async function seedReviewAccount(config: Config) {
       personalName: '我的小宇宙',
     });
     const link = await ensureLink(db, lover, partner);
-    const images = PORTRAITS.map((item, index) => ({ ...item, body: reviewPortrait(index) }));
-    for (const [index, image] of images.entries()) {
-      const key = assertSafeObjectKey(`couples/${link.spaceId}/images/2026-05/review-0${index + 1}.png`);
+    const images = await Promise.all(PORTRAITS.map(async (item) => ({
+      ...item,
+      body: await readFile(path.join(REVIEW_IMAGE_DIR, item.file)),
+    })));
+    for (const image of images) {
+      const key = assertSafeObjectKey(`couples/${link.spaceId}/images/2026-05/review-${image.file}`);
       await ensureObject(config, key, image.body);
     }
     await db.transaction(async (client) => {
-      for (const [index, image] of images.entries()) {
-        const key = `couples/${link.spaceId}/images/2026-05/review-0${index + 1}.png`;
+      for (const image of images) {
+        const key = `couples/${link.spaceId}/images/2026-05/review-${image.file}`;
         const ownerId = image.by === 'lover' ? lover.id : partner.id;
         await client.query(
           `insert into media_assets(
              id, space_id, owner_id, provider, bucket, object_key, mime_type,
              expected_size, size_bytes, status, completed_at
-           ) values ($1,$2,$3,$4,$5,$6,'image/png',$7,$7,'ready', now())
-           on conflict (id) do nothing`,
+           ) values ($1,$2,$3,$4,$5,$6,'image/jpeg',$7,$7,'ready', now())
+           on conflict (id) do update set
+             object_key = excluded.object_key,
+             mime_type = excluded.mime_type,
+             expected_size = excluded.expected_size,
+             size_bytes = excluded.size_bytes,
+             provider = excluded.provider,
+             bucket = excluded.bucket,
+             status = 'ready',
+             completed_at = now()`,
           [
             image.assetId,
             link.spaceId,

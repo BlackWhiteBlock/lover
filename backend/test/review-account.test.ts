@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import test from 'node:test';
-import { inflateSync } from 'node:zlib';
 import { isReviewCode, isReviewPhone, REVIEW_CODE, REVIEW_PHONE } from '../src/review-account.js';
-import { reviewPortrait } from '../src/review-portrait.js';
+
+const REVIEW_PHOTOS = ['walk.jpg', 'together.jpg', 'dinner.jpg', 'birthday.jpg'];
 
 test('review code only unlocks the review phone', () => {
   assert.equal(isReviewPhone(REVIEW_PHONE), true);
@@ -15,15 +17,11 @@ test('review code only unlocks the review phone', () => {
   assert.equal(REVIEW_CODE, '261203');
 });
 
-test('review portraits are png images', () => {
-  for (let index = 0; index < 4; index += 1) {
-    const png = reviewPortrait(index);
-    assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
-    assert.ok(png.length > 500);
-    const idatLengthOffset = 33;
-    const idatLength = png.readUInt32BE(idatLengthOffset);
-    const idat = png.subarray(idatLengthOffset + 8, idatLengthOffset + 8 + idatLength);
-    const raw = inflateSync(idat);
-    assert.equal(raw.length, (480 * 3 + 1) * 640);
+test('review photos are real jpeg files', async () => {
+  for (const file of REVIEW_PHOTOS) {
+    const bytes = await readFile(path.resolve('assets/review', file));
+    assert.equal(bytes[0], 0xff);
+    assert.equal(bytes[1], 0xd8);
+    assert.ok(bytes.length > 20_000, file);
   }
 });
