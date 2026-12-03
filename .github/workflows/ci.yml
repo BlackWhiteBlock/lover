@@ -64,3 +64,39 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run check:type
       - run: pnpm run build:antd
+
+  # 测试只在上面两个任务里跑。推到 main 且动了后端或管理后台时，再调用部署。
+  deploy-gate:
+    name: Decide whether to deploy
+    needs: [backend, admin]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      should_deploy: ${{ steps.check.outputs.should_deploy }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - id: check
+        run: |
+          set -euo pipefail
+          before="${{ github.event.before }}"
+          after="${{ github.sha }}"
+          if [ "$before" = "0000000000000000000000000000000000000000" ]; then
+            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch --no-tags --depth=1 origin "$before"
+          files="$(git diff --name-only "$before" "$after")"
+          if printf '%s\n' "$files" | grep -Eq '^(backend/|admin/|\.github/workflows/backend-deploy\.yml$)'; then
+            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_deploy=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  deploy:
+    name: Deploy
+    needs: deploy-gate
+    if: needs.deploy-gate.outputs.should_deploy == 'true'
+    uses: ./.github/workflows/backend-deploy.yml
+    secrets: inherit

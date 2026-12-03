@@ -23,6 +23,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.BorderStroke
@@ -1802,6 +1803,7 @@ private fun ProfilePage(
     onCancelUnbinding: (String) -> Unit,
 ) {
     var confirm by remember { mutableStateOf<String?>(null) }
+    var showRelation by rememberSaveable { mutableStateOf(false) }
     var reason by rememberSaveable { mutableStateOf("") }
     var showBindSheet by rememberSaveable { mutableStateOf(false) }
     var showEditCard by rememberSaveable { mutableStateOf(false) }
@@ -1836,6 +1838,7 @@ private fun ProfilePage(
         if (hasPartner) showBindSheet = false
     }
 
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)) {
         item {
             val mood = LocalMood.current
@@ -1912,36 +1915,65 @@ private fun ProfilePage(
         }
         item {
             Spacer(Modifier.height(20.dp))
-            if (hasPartner) {
-                if (pending == null) {
-                    OutlinedButton(
-                        onClick = { confirm = "request" },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(22.dp),
-                        border = BorderStroke(1.dp, LocalMood.current.softOutline),
-                    ) { Text("申请解除情侣绑定") }
-                } else if (pending.requestedBy == state.user?.id) {
-                    Text("解绑申请等待伴侣确认", color = LocalMood.current.stone)
-                    OutlinedButton(
-                        onClick = { confirm = "cancel" },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(22.dp),
-                    ) { Text("取消解绑申请") }
-                } else {
-                    Text("伴侣发起了解绑申请", color = MaterialTheme.colorScheme.error)
+            if (hasPartner && pending != null && pending.requestedBy == state.user?.id) {
+                Text(
+                    "你提出了分开，还在等对方。在那之前，你们还在一起。",
+                    color = LocalMood.current.stone,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                TextButton(onClick = { confirm = "cancel" }, modifier = Modifier.fillMaxWidth()) {
+                    Text("收回这个申请", color = LocalMood.current.stone)
+                }
+            } else if (hasPartner && pending != null) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(LocalMood.current.blush)
+                        .padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("对方提起了分开", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        "你还没有点头。点头之后，时光、信件和纪念日都还留着，但你们谁也打不开了。",
+                        color = LocalMood.current.stone,
+                    )
                     Button(
-                        onClick = { confirm = "confirm" },
+                        onClick = { pending.id.let(onCancelUnbinding) },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(22.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = LocalMood.current.soft),
-                    ) { Text("确认解除绑定") }
-                    TextButton(onClick = { confirm = "cancel" }, modifier = Modifier.fillMaxWidth()) {
-                        Text("拒绝并取消申请")
+                    ) { Text("我们继续") }
+                    TextButton(onClick = { confirm = "confirm" }, modifier = Modifier.fillMaxWidth()) {
+                        Text("若也决定分开", color = LocalMood.current.stone)
                     }
                 }
             }
             TextButton(onClick = { confirm = "logout" }, modifier = Modifier.fillMaxWidth()) { Text("退出登录") }
+            if (hasPartner && pending == null) {
+                Text(
+                    "如果有一天真的要分开",
+                    color = LocalMood.current.stone.copy(alpha = 0.72f),
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { showRelation = true }
+                        .padding(vertical = 14.dp),
+                )
+            }
         }
+    }
+    if (showRelation && hasPartner) {
+        LeaveRelationshipPage(
+            reason = reason,
+            onReason = { reason = it.take(300) },
+            onBack = { showRelation = false },
+            onAskToLeave = { confirm = "request" },
+        )
+    }
     }
 
     if (showBindSheet) {
@@ -2000,55 +2032,129 @@ private fun ProfilePage(
             title = {
                 Text(
                     when (action) {
-                        "request" -> "申请解绑？"
-                        "confirm" -> "确认双方解绑？"
-                        "cancel" -> "取消解绑申请？"
+                        "request" -> "再留一留，好吗"
+                        "confirm" -> "确定要答应分开吗"
+                        "cancel" -> "收回分开的申请？"
                         else -> "确认退出？"
                     },
                 )
             },
             text = {
-                if (action == "request") {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("申请提交后，需要伴侣确认才会正式解绑。", color = LocalMood.current.stone)
-                        SoftTextField(
-                            value = reason,
-                            onValueChange = { reason = it.take(300) },
-                            label = "原因（可选）",
-                            minLines = 2,
-                            singleLine = false,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                } else {
-                    Text(
-                        if (action == "confirm") "确认后情侣空间将解散，请谨慎操作。"
-                        else if (action == "logout") "退出后可再次使用手机号登录。"
-                        else "该待处理申请将被取消。",
-                        color = LocalMood.current.stone,
-                    )
-                }
+                Text(
+                    when (action) {
+                        "request" -> "申请送出后，对方会看到。对方拒绝的话，这段关系就继续。对方同意之后，时光、信件和纪念日都还留着，但你们谁也打不开了。"
+                        "confirm" -> "点头之后就不能撤回。这些日子会留下，但你们都无法再查看。如果还想走下去，就选择继续。"
+                        "cancel" -> "收回之后，对方就不会再被问到。你们还是现在这样。"
+                        else -> "退出后可再次使用手机号登录。"
+                    },
+                    color = LocalMood.current.stone,
+                )
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         when (action) {
-                            "request" -> onRequestUnbinding(reason)
-                            "confirm" -> pending?.id?.let(onConfirmUnbinding)
+                            "confirm" -> pending?.id?.let(onCancelUnbinding)
                             "cancel" -> pending?.id?.let(onCancelUnbinding)
-                            else -> onLogout()
+                            "logout" -> onLogout()
                         }
                         confirm = null
                     },
                     colors = ButtonDefaults.textButtonColors(contentColor = LocalMood.current.soft),
-                ) { Text("确认") }
+                ) {
+                    Text(
+                        when (action) {
+                            "request" -> "再留一留"
+                            "confirm" -> "我们继续"
+                            "cancel" -> "收回申请"
+                            else -> "确认"
+                        },
+                    )
+                }
             },
             dismissButton = {
                 TextButton(
-                    onClick = { confirm = null },
+                    onClick = {
+                        when (action) {
+                            "request" -> {
+                                onRequestUnbinding(reason)
+                                showRelation = false
+                            }
+                            "confirm" -> pending?.id?.let(onConfirmUnbinding)
+                        }
+                        confirm = null
+                    },
                     colors = ButtonDefaults.textButtonColors(contentColor = LocalMood.current.stone),
-                ) { Text("取消") }
+                ) {
+                    Text(
+                        when (action) {
+                            "request" -> "送出申请"
+                            "confirm" -> "答应分开"
+                            "cancel" -> "先留着"
+                            else -> "取消"
+                        },
+                    )
+                }
             },
+        )
+    }
+}
+
+@Composable
+private fun LeaveRelationshipPage(
+    reason: String,
+    onReason: (String) -> Unit,
+    onBack: () -> Unit,
+    onAskToLeave: () -> Unit,
+) {
+    BackHandler(onBack = onBack)
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(LocalMood.current.background)
+            .padding(horizontal = 24.dp, vertical = 12.dp),
+    ) {
+        TextButton(onClick = onBack) { Text("返回", color = LocalMood.current.stone) }
+        Spacer(Modifier.height(12.dp))
+        Text("先别急着分开", style = MaterialTheme.typography.headlineMedium, color = LocalMood.current.accent)
+        Spacer(Modifier.height(18.dp))
+        Text(
+            "这里是你们两个人的地方。日子、照片和信，都是一天一天放进来的。",
+            color = Color(0xFF3F3836),
+            lineHeight = 24.sp,
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "分开要两个人都点头。在对方同意之前，一切还和现在一样，也可以把申请收回。",
+            color = Color(0xFF3F3836),
+            lineHeight = 24.sp,
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "一旦分开，时光、信件和纪念日都还留着，但你们谁也打不开了。",
+            color = Color(0xFF3F3836),
+            lineHeight = 24.sp,
+        )
+        Spacer(Modifier.height(22.dp))
+        SoftTextField(
+            value = reason,
+            onValueChange = onReason,
+            label = "想对对方说的话（可以不写）",
+            minLines = 3,
+            singleLine = false,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.weight(1f))
+        Text(
+            "我还是想申请分开",
+            color = LocalMood.current.stone,
+            style = MaterialTheme.typography.bodySmall,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedRectangle(12.dp))
+                .clickable(onClick = onAskToLeave)
+                .padding(vertical = 16.dp),
         )
     }
 }

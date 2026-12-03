@@ -523,6 +523,7 @@ struct ProfilePage: View {
     @State private var spaceName = ""
     @State private var together = Date()
     @State private var confirm: String?
+    @State private var showRelation = false
     @State private var reason = ""
     @State private var avatarItem: PhotosPickerItem?
     @State private var coverItem: PhotosPickerItem?
@@ -598,19 +599,43 @@ struct ProfilePage: View {
                     }
                 }
                 .padding(.horizontal, 22)
-                if hasPartner {
-                    if session.pendingUnbinding == nil {
-                        Button("申请解除情侣绑定") { confirm = "request" }.frame(maxWidth: .infinity)
-                    } else if session.pendingUnbinding?.requestedBy == session.user?.id {
-                        Text("解绑申请等待伴侣确认").foregroundStyle(mood.stone)
-                        Button("取消解绑申请") { confirm = "cancel" }.frame(maxWidth: .infinity)
+                if hasPartner, let pending = session.pendingUnbinding {
+                    if pending.requestedBy == session.user?.id {
+                        Text("你提出了分开，还在等对方。在那之前，你们还在一起。")
+                            .foregroundStyle(mood.stone)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity)
+                        Button("收回这个申请") { confirm = "cancel" }
+                            .frame(maxWidth: .infinity)
+                            .foregroundStyle(mood.stone)
                     } else {
-                        Text("伴侣发起了解绑申请").foregroundStyle(mood.error)
-                        Button("确认解除绑定") { confirm = "confirm" }.frame(maxWidth: .infinity)
-                        Button("拒绝并取消申请") { confirm = "cancel" }.frame(maxWidth: .infinity)
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("对方提起了分开")
+                                .font(.system(size: 22, design: .serif))
+                            Text("你还没有点头。点头之后，时光、信件和纪念日都还留着，但你们谁也打不开了。")
+                                .foregroundStyle(mood.stone)
+                            Button("我们继续") {
+                                Task { await rejectUnbind() }
+                            }
+                            .buttonStyle(LoverPrimaryButtonStyle())
+                            Button("若也决定分开") { confirm = "confirm" }
+                                .frame(maxWidth: .infinity)
+                                .foregroundStyle(mood.stone)
+                        }
+                        .padding(22)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(mood.blush, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
                     }
                 }
-                Button("退出登录") { confirm = "logout" }.frame(maxWidth: .infinity).padding(.bottom, 24)
+                Button("退出登录") { confirm = "logout" }.frame(maxWidth: .infinity)
+                if hasPartner && session.pendingUnbinding == nil {
+                    Button("如果有一天真的要分开") { showRelation = true }
+                        .font(.footnote)
+                        .foregroundStyle(mood.stone.opacity(0.72))
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 8)
+                }
+                Color.clear.frame(height: 24)
             }
         }
         .onAppear {
@@ -620,9 +645,22 @@ struct ProfilePage: View {
         .sheet(isPresented: $showBind) {
             PhoneBindSheet()
         }
+        .fullScreenCover(isPresented: $showRelation) {
+            LeaveRelationshipPage(reason: $reason) { note in
+                Task { await sendLeave(note) }
+            }
+        }
         .alert(confirmTitle, isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } })) {
-            Button("取消", role: .cancel) { confirm = nil }
-            Button("确认") { Task { await confirmAction() } }
+            if confirm == "cancel" {
+                Button("先留着", role: .cancel) { confirm = nil }
+                Button("收回申请") { Task { await confirmAction() } }
+            } else if confirm == "confirm" {
+                Button("我们继续") { Task { await rejectUnbind() } }
+                Button("答应分开", role: .destructive) { Task { await confirmAction() } }
+            } else {
+                Button("取消", role: .cancel) { confirm = nil }
+                Button("确认") { Task { await confirmAction() } }
+            }
         } message: {
             Text(confirmMessage)
         }
@@ -704,18 +742,17 @@ struct ProfilePage: View {
 
     private var confirmTitle: String {
         switch confirm {
-        case "request": return "申请解绑？"
-        case "confirm": return "确认双方解绑？"
-        case "cancel": return "取消解绑申请？"
+        case "confirm": return "确定要答应分开吗"
+        case "cancel": return "收回分开的申请？"
         default: return "确认退出？"
         }
     }
 
     private var confirmMessage: String {
         switch confirm {
-        case "request": return "申请提交后，需要伴侣确认才会正式解绑。"
-        case "logout": return "退出后可再次使用手机号登录。"
-        default: return ""
+        case "confirm": return "点头之后就不能撤回。这些日子会留下，但你们都无法再查看。如果还想走下去，就选择继续。"
+        case "cancel": return "收回之后，对方就不会再被问到。你们还是现在这样。"
+        default: return "退出后可再次使用手机号登录。"
         }
     }
 
@@ -724,7 +761,6 @@ struct ProfilePage: View {
         confirm = nil
         await run {
             switch action {
-            case "request": try await repository.requestUnbinding(reason: nil)
             case "confirm":
                 if let id = repository.session.pendingUnbinding?.id { try await repository.confirmUnbinding(id: id) }
             case "cancel":
@@ -733,6 +769,17 @@ struct ProfilePage: View {
             default: break
             }
         }
+    }
+
+    private func sendLeave(_ note: String) async {
+        showRelation = false
+        await run { try await repository.requestUnbinding(reason: note.nilIfEmpty) }
+    }
+
+    private func rejectUnbind() async {
+        confirm = nil
+        guard let id = repository.session.pendingUnbinding?.id else { return }
+        await run { try await repository.cancelUnbinding(id: id) }
     }
 
     private func acceptBind(_ invite: IncomingBind) async {
@@ -748,6 +795,47 @@ struct ProfilePage: View {
     private func run(_ work: () async throws -> Void) async {
         do { try await work() } catch {
             notices.error((error as? BackendError)?.message ?? "操作失败")
+        }
+    }
+}
+
+private struct LeaveRelationshipPage: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.mood) private var mood
+    @Binding var reason: String
+    var onSend: (String) -> Void
+    @State private var ask = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button("返回") { dismiss() }
+                .foregroundStyle(mood.stone)
+            Text("先别急着分开")
+                .font(.system(size: 28, weight: .semibold, design: .serif))
+                .foregroundStyle(mood.accent)
+                .padding(.top, 12)
+            Text("这里是你们两个人的地方。日子、照片和信，都是一天一天放进来的。")
+            Text("分开要两个人都点头。在对方同意之前，一切还和现在一样，也可以把申请收回。")
+            Text("一旦分开，时光、信件和纪念日都还留着，但你们谁也打不开了。")
+            TextField("想对对方说的话（可以不写）", text: $reason, axis: .vertical)
+                .lineLimit(3...6)
+                .padding(12)
+                .background(mood.softSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            Spacer()
+            Button("我还是想申请分开") { ask = true }
+                .font(.footnote)
+                .foregroundStyle(mood.stone)
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, 12)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(mood.background)
+        .alert("再留一留，好吗", isPresented: $ask) {
+            Button("再留一留", role: .cancel) {}
+            Button("送出申请", role: .destructive) { onSend(reason) }
+        } message: {
+            Text("申请送出后，对方会看到。对方拒绝的话，这段关系就继续。对方同意之后，时光、信件和纪念日都还留着，但你们谁也打不开了。")
         }
     }
 }

@@ -1553,6 +1553,7 @@ struct ProfileTabContent {
   @Prop mood: MoodPalette
   @Prop @Watch('onEpoch') uiEpoch: number
   @State confirmAction: string = ''
+  @State relationOpen: boolean = false
   @State unbindReason: string = ''
   @State meNicknameState: string = '我'
   @State meAvatarUrl: string = ''
@@ -1790,57 +1791,58 @@ struct ProfileTabContent {
           })
 
           Column({ space: 10 }) {
-            if (this.hasPartner()) {
-              if (this.pendingUnbind() === null) {
-                Button('申请解除情侣绑定')
-                  .width('100%')
-                  .height(48)
-                  .borderRadius(22)
-                  .backgroundColor(Colors.white)
+            if (this.hasPartner() && this.pendingUnbind() !== null &&
+              this.pendingUnbind()!.requestedBy === this.vm.data.user?.id) {
+              Text('你提出了分开，还在等对方。在那之前，你们还在一起。')
+                .fontSize(FontSizes.bodyMedium)
+                .fontFamily(Fonts.LATO)
+                .fontColor(this.mood.stone)
+                .textAlign(TextAlign.Center)
+                .width('100%')
+              Button('收回这个申请')
+                .width('100%')
+                .height(44)
+                .backgroundColor(Color.Transparent)
+                .fontColor(this.mood.stone)
+                .fontFamily(Fonts.LATO)
+                .onClick(() => { this.confirmAction = 'cancel' })
+            } else if (this.hasPartner() && this.pendingUnbind() !== null) {
+              Column({ space: 10 }) {
+                Text('对方提起了分开')
+                  .fontSize(FontSizes.titleLarge)
+                  .fontFamily(Fonts.GARAMOND)
                   .fontColor(this.mood.onSurface)
-                  .border({ width: 1, color: this.mood.softOutline })
-                  .fontFamily(Fonts.LATO)
-                  .onClick(() => {
-                    this.unbindReason = ''
-                    this.confirmAction = 'request'
-                  })
-              } else if (this.pendingUnbind()!.requestedBy === this.vm.data.user?.id) {
-                Text('解绑申请等待伴侣确认')
+                  .width('100%')
+                Text('你还没有点头。点头之后，时光、信件和纪念日都还留着，但你们谁也打不开了。')
                   .fontSize(FontSizes.bodyMedium)
                   .fontFamily(Fonts.LATO)
                   .fontColor(this.mood.stone)
                   .width('100%')
-                Button('取消解绑申请')
-                  .width('100%')
-                  .height(48)
-                  .borderRadius(22)
-                  .backgroundColor(Colors.white)
-                  .fontColor(this.mood.onSurface)
-                  .border({ width: 1, color: this.mood.softOutline })
-                  .fontFamily(Fonts.LATO)
-                  .onClick(() => { this.confirmAction = 'cancel' })
-              } else {
-                Text('伴侣发起了解绑申请')
-                  .fontSize(FontSizes.bodyMedium)
-                  .fontFamily(Fonts.LATO)
-                  .fontColor(Colors.error)
-                  .width('100%')
-                Button('确认解除绑定')
+                Button('我们继续')
                   .width('100%')
                   .height(48)
                   .borderRadius(22)
                   .backgroundColor(this.mood.soft)
                   .fontColor(Colors.white)
                   .fontFamily(Fonts.LATO)
-                  .onClick(() => { this.confirmAction = 'confirm' })
-                Button('拒绝并取消申请')
+                  .onClick(() => {
+                    const id = this.pendingUnbind()?.id
+                    if (id) {
+                      void this.vm.cancelUnbinding(id)
+                    }
+                  })
+                Button('若也决定分开')
                   .width('100%')
                   .height(44)
                   .backgroundColor(Color.Transparent)
-                  .fontColor(this.mood.accent)
+                  .fontColor(this.mood.stone)
                   .fontFamily(Fonts.LATO)
-                  .onClick(() => { this.confirmAction = 'cancel' })
+                  .onClick(() => { this.confirmAction = 'confirm' })
               }
+              .width('100%')
+              .padding(22)
+              .backgroundColor(this.mood.blush)
+              .borderRadius(28)
             }
 
             Button('退出登录')
@@ -1850,6 +1852,18 @@ struct ProfileTabContent {
               .fontColor(this.mood.stone)
               .fontFamily(Fonts.LATO)
               .onClick(() => { this.confirmAction = 'logout' })
+
+            if (this.hasPartner() && this.pendingUnbind() === null) {
+              Text('如果有一天真的要分开')
+                .fontSize(FontSizes.bodySmall)
+                .fontFamily(Fonts.LATO)
+                .fontColor(this.mood.stone)
+                .opacity(0.72)
+                .textAlign(TextAlign.Center)
+                .width('100%')
+                .padding({ top: 8, bottom: 8 })
+                .onClick(() => { this.relationOpen = true })
+            }
           }
           .width('100%')
           .margin({ top: 20 })
@@ -1862,12 +1876,78 @@ struct ProfileTabContent {
       .height('100%')
       .scrollBar(BarState.Off)
 
+      if (this.relationOpen && this.hasPartner()) {
+        this.RelationOverlay()
+      }
       if (this.confirmAction.length > 0) {
         this.ConfirmOverlay()
       }
     }
     .width('100%')
     .height('100%')
+  }
+
+  @Builder
+  RelationOverlay() {
+    Column() {
+      Scroll() {
+        Column({ space: 12 }) {
+          Text('返回')
+            .fontSize(FontSizes.bodyMedium)
+            .fontFamily(Fonts.LATO)
+            .fontColor(this.mood.stone)
+            .padding({ top: 8, bottom: 8 })
+            .onClick(() => { this.relationOpen = false })
+          Text('先别急着分开')
+            .fontSize(FontSizes.headlineMedium)
+            .fontFamily(Fonts.GARAMOND)
+            .fontColor(this.mood.accent)
+            .width('100%')
+            .margin({ top: 12 })
+          Text('这里是你们两个人的地方。日子、照片和信，都是一天一天放进来的。')
+            .fontSize(FontSizes.bodyMedium)
+            .fontFamily(Fonts.LATO)
+            .fontColor(this.mood.onSurface)
+            .width('100%')
+          Text('分开要两个人都点头。在对方同意之前，一切还和现在一样，也可以把申请收回。')
+            .fontSize(FontSizes.bodyMedium)
+            .fontFamily(Fonts.LATO)
+            .fontColor(this.mood.onSurface)
+            .width('100%')
+          Text('一旦分开，时光、信件和纪念日都还留着，但你们谁也打不开了。')
+            .fontSize(FontSizes.bodyMedium)
+            .fontFamily(Fonts.LATO)
+            .fontColor(this.mood.onSurface)
+            .width('100%')
+          SoftTextField({
+            mood: this.mood,
+            label: '想对对方说的话（可以不写）',
+            value: $unbindReason,
+            placeholder: '',
+            maxLength: 300,
+            multiline: true,
+            areaHeight: 96,
+          })
+            .margin({ top: 10 })
+          Text('我还是想申请分开')
+            .fontSize(FontSizes.bodySmall)
+            .fontFamily(Fonts.LATO)
+            .fontColor(this.mood.stone)
+            .textAlign(TextAlign.Center)
+            .width('100%')
+            .padding({ top: 28, bottom: 20 })
+            .onClick(() => { this.confirmAction = 'request' })
+        }
+        .width('100%')
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .scrollBar(BarState.Off)
+    }
+    .width('100%')
+    .height('100%')
+    .padding({ left: 24, right: 24, top: 12, bottom: 12 })
+    .backgroundColor(this.mood.background)
   }
 
   @Builder
@@ -1880,42 +1960,40 @@ struct ProfileTabContent {
           .fontColor(this.mood.onSurface)
           .width('100%')
 
-        if (this.confirmAction === 'request') {
-          Text('申请提交后，需要伴侣确认才会正式解绑。')
-            .fontSize(FontSizes.bodyMedium)
-            .fontFamily(Fonts.LATO)
-            .fontColor(this.mood.stone)
-            .width('100%')
-          SoftTextField({
-            mood: this.mood,
-            label: '原因（可选）',
-            value: $unbindReason,
-            placeholder: '',
-            maxLength: 300,
-            multiline: true,
-            areaHeight: 88,
-          })
-        } else {
-          Text(this.confirmBody())
-            .fontSize(FontSizes.bodyMedium)
-            .fontFamily(Fonts.LATO)
-            .fontColor(this.mood.stone)
-            .width('100%')
-        }
+        Text(this.confirmBody())
+          .fontSize(FontSizes.bodyMedium)
+          .fontFamily(Fonts.LATO)
+          .fontColor(this.mood.stone)
+          .width('100%')
 
         Row({ space: 12 }) {
-          Button('取消')
-            .layoutWeight(1)
-            .height(44)
-            .backgroundColor(Color.Transparent)
-            .fontColor(this.mood.stone)
-            .onClick(() => { this.confirmAction = '' })
-          Button('确认')
-            .layoutWeight(1)
-            .height(44)
-            .backgroundColor(Color.Transparent)
-            .fontColor(this.mood.soft)
-            .onClick(() => this.runConfirm())
+          if (this.confirmAction === 'logout') {
+            Button('取消')
+              .layoutWeight(1)
+              .height(44)
+              .backgroundColor(Color.Transparent)
+              .fontColor(this.mood.stone)
+              .onClick(() => { this.confirmAction = '' })
+            Button('确认')
+              .layoutWeight(1)
+              .height(44)
+              .backgroundColor(Color.Transparent)
+              .fontColor(this.mood.soft)
+              .onClick(() => { void this.runConfirm() })
+          } else {
+            Button(this.confirmLeaveLabel())
+              .layoutWeight(1)
+              .height(44)
+              .backgroundColor(Color.Transparent)
+              .fontColor(this.mood.stone)
+              .onClick(() => { void this.runLeave() })
+            Button(this.confirmStayLabel())
+              .layoutWeight(1)
+              .height(44)
+              .backgroundColor(Color.Transparent)
+              .fontColor(this.mood.soft)
+              .onClick(() => { void this.runStay() })
+          }
         }
         .width('100%')
       }
@@ -1932,31 +2010,66 @@ struct ProfileTabContent {
 
   private confirmTitle(): string {
     if (this.confirmAction === 'request') {
-      return '申请解绑？'
+      return '再留一留，好吗'
     }
     if (this.confirmAction === 'confirm') {
-      return '确认双方解绑？'
+      return '确定要答应分开吗'
     }
     if (this.confirmAction === 'cancel') {
-      return '取消解绑申请？'
+      return '收回分开的申请？'
     }
     return '确认退出？'
   }
 
   private confirmBody(): string {
+    if (this.confirmAction === 'request') {
+      return '申请送出后，对方会看到。对方拒绝的话，这段关系就继续。对方同意之后，时光、信件和纪念日都还留着，但你们谁也打不开了。'
+    }
     if (this.confirmAction === 'confirm') {
-      return '确认后情侣空间将解散，请谨慎操作。'
+      return '点头之后就不能撤回。这些日子会留下，但你们都无法再查看。如果还想走下去，就选择继续。'
     }
-    if (this.confirmAction === 'logout') {
-      return '退出后可再次使用手机号登录。'
+    if (this.confirmAction === 'cancel') {
+      return '收回之后，对方就不会再被问到。你们还是现在这样。'
     }
-    return '该待处理申请将被取消。'
+    return '退出后可再次使用手机号登录。'
   }
 
-  private async runConfirm(): Promise<void> {
+  private confirmStayLabel(): string {
+    if (this.confirmAction === 'request') {
+      return '再留一留'
+    }
+    if (this.confirmAction === 'confirm') {
+      return '我们继续'
+    }
+    return '收回申请'
+  }
+
+  private confirmLeaveLabel(): string {
+    if (this.confirmAction === 'request') {
+      return '送出申请'
+    }
+    if (this.confirmAction === 'confirm') {
+      return '答应分开'
+    }
+    return '先留着'
+  }
+
+  private async runStay(): Promise<void> {
+    const action = this.confirmAction
+    this.confirmAction = ''
+    if (action === 'confirm' || action === 'cancel') {
+      const id = this.pendingUnbind()?.id
+      if (id) {
+        await this.vm.cancelUnbinding(id)
+      }
+    }
+  }
+
+  private async runLeave(): Promise<void> {
     const action = this.confirmAction
     this.confirmAction = ''
     if (action === 'request') {
+      this.relationOpen = false
       const reason = this.unbindReason.trim()
       await this.vm.requestUnbinding(reason.length > 0 ? reason : null)
       return
@@ -1966,18 +2079,12 @@ struct ProfileTabContent {
       if (id) {
         await this.vm.confirmUnbinding(id)
       }
-      return
     }
-    if (action === 'cancel') {
-      const id = this.pendingUnbind()?.id
-      if (id) {
-        await this.vm.cancelUnbinding(id)
-      }
-      return
-    }
-    if (action === 'logout') {
-      await this.vm.logout()
-      AppNav.replace('pages/AuthPage')
-    }
+  }
+
+  private async runConfirm(): Promise<void> {
+    this.confirmAction = ''
+    await this.vm.logout()
+    AppNav.replace('pages/AuthPage')
   }
 }
