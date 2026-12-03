@@ -16,18 +16,6 @@ struct LegalLinks: Decodable {
     var termsUrl: String = ""
 }
 
-struct AppVersionCheck: Decodable {
-    var update: Bool = false
-    var force: Bool = false
-    var versionName: String = ""
-    var versionCode: Int = 0
-    var notes: String = ""
-    var downloadUrl: String = ""
-    var fileSize: Int = 0
-    var sha256: String = ""
-    var storeUrl: String = ""
-}
-
 struct BackendError: Error, LocalizedError {
     var code: String
     var message: String
@@ -126,15 +114,6 @@ final class APIClient {
 
     func bootstrap() async throws -> BootstrapResponse {
         try await send(BootstrapResponse.self, method: "GET", path: "api/bootstrap")
-    }
-
-    func appVersion(platform: String, versionCode: Int) async throws -> AppVersionCheck {
-        try await send(
-            AppVersionCheck.self,
-            method: "GET",
-            path: "api/app-version?platform=\(platform)&versionCode=\(versionCode)",
-            authorize: false
-        )
     }
 
     func coupleSpace() async throws -> CoupleSpaceSnapshot {

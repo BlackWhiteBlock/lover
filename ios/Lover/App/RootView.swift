@@ -53,8 +53,6 @@ struct RootView: View {
                     }
                     if !splashDone {
                         SplashView { splashDone = true }
-                    } else {
-                        AppUpdateHost()
                     }
                 }
             }

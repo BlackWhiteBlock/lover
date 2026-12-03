@@ -11,7 +11,6 @@ import { SoftTextField, SoftChip, SoftPrimaryButton, LoverDateField } from '../c
 import { DateUtils } from '../core/util/DateUtils'
 import { MediaFileInput } from '../core/model/Models'
 import { MediaPicker } from '../core/media/MediaPicker'
-import { AppUpdateHost } from './AppUpdateHost'
 
 @Entry
 @Component
@@ -184,7 +183,6 @@ struct OnboardingPage {
       angle: 180,
       colors: [[this.mood.blush, 0], [this.mood.background, 0.45], [this.mood.background, 1]],
     })
-      AppUpdateHost()
     }
     .width('100%')
     .height('100%')

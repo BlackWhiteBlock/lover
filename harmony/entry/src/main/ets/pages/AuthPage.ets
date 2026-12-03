@@ -11,7 +11,6 @@ import { LoverWordmark } from '../core/design/LoverBrand'
 import { SoftTextField, SoftPrimaryButton } from '../core/design/SoftInputs'
 import { ensureBrandFonts } from '../core/design/BrandFonts'
 import { PnvsAuthHelper } from '../core/auth/PnvsAuthHelper'
-import { AppUpdateHost } from './AppUpdateHost'
 
 @Entry
 @Component
@@ -366,8 +365,6 @@ struct AuthPage {
       .alignItems(HorizontalAlign.Center)
       .justifyContent(FlexAlign.Center)
       .height('100%')
-
-      AppUpdateHost()
     }
     .width('100%')
     .height('100%')

@@ -27,7 +27,6 @@ import {
   EmptyCoupleCard, IncomingBindCard, BoundCoupleCard, ProfileSettingRow, bindInviterLabel,
 } from './ProfileSections'
 import { ThemeTransitionOverlay } from '../core/design/ThemeTransitionOverlay'
-import { AppUpdateHost } from './AppUpdateHost'
 import { FeedbackPage, LegalDocumentPage } from './AboutPages'
 import { Constants } from '../common/Constants'
 import { bundleManager } from '@kit.AbilityKit'
@@ -647,8 +646,6 @@ struct MainPage {
           onComplete: () => this.finishReveal(),
         })
       }
-
-      AppUpdateHost()
     }
     .width('100%')
     .height('100%')
