@@ -115,6 +115,11 @@ function present(row: ReleaseRow) {
   };
 }
 
+async function presentSaved(context: AppContext, row: ReleaseRow) {
+  const downloadUrl = row.objectKey ? await signedDownload(context, row.objectKey) : '';
+  return { ...present(row), downloadUrl };
+}
+
 async function writeAudit(context: AppContext, admin: string, action: string, id: string, summary: string) {
   await context.db.query(
     `insert into admin_audit_logs(admin_user_id, action, target_type, target_id, summary)
@@ -287,7 +292,7 @@ export function registerAppReleases(
        order by created_at desc`,
       [platform ?? null],
     );
-    return { items: result.rows.map(present) };
+    return { items: await Promise.all(result.rows.map((row) => presentSaved(context, row))) };
   });
 
   app.post('/api/admin/app-releases', adminAuth, async (request, reply) => {
@@ -328,7 +333,7 @@ export function registerAppReleases(
     const id = created.rows[0]!.id;
     await writeAudit(context, admin, 'app_release.create', id, `${input.platform} ${input.versionName}`);
     const row = input.publish ? await publishRelease(context, admin, id) : await requireRelease(context, id);
-    return reply.code(201).send(present(row));
+    return reply.code(201).send(await presentSaved(context, row));
   });
 
   app.post('/api/admin/app-releases/:id', adminAuth, async (request) => {
@@ -346,12 +351,12 @@ export function registerAppReleases(
       [id, input.notes ?? current.notes, input.force ?? current.force, storeUrl],
     );
     await writeAudit(context, admin, 'app_release.update', id, `${current.platform} ${current.versionName}`);
-    return present(await requireRelease(context, id));
+    return presentSaved(context, await requireRelease(context, id));
   });
 
   app.post('/api/admin/app-releases/:id/publish', adminAuth, async (request) => {
     const { id } = idParams.parse(request.params);
-    return present(await publishRelease(context, adminId(request), id));
+    return presentSaved(context, await publishRelease(context, adminId(request), id));
   });
 
   app.post('/api/admin/app-releases/:id/archive', adminAuth, async (request) => {
@@ -364,7 +369,7 @@ export function registerAppReleases(
       [id],
     );
     await writeAudit(context, admin, 'app_release.archive', id, `${current.platform} ${current.versionName}`);
-    return present(await requireRelease(context, id));
+    return presentSaved(context, await requireRelease(context, id));
   });
 
   app.delete('/api/admin/app-releases/:id', adminAuth, async (request) => {

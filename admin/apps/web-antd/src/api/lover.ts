@@ -390,6 +390,7 @@ export function deleteQuote(id: number | string) {
 
 export interface AppRelease {
   createdAt: string | null;
+  downloadUrl: string;
   fileName: string;
   fileSize: number;
   force: boolean;
