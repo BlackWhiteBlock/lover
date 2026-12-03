@@ -387,3 +387,129 @@ export function updateQuote(id: number | string, body: DailyQuote) {
 export function deleteQuote(id: number | string) {
   return requestClient.delete(`/admin/quotes/${id}`);
 }
+
+export interface AppRelease {
+  createdAt: string | null;
+  fileName: string;
+  fileSize: number;
+  force: boolean;
+  id: string;
+  notes: string;
+  platform: 'android' | 'harmony' | 'ios';
+  publishedAt: string | null;
+  sha256: string;
+  status: 'archived' | 'draft' | 'published';
+  storeUrl: string;
+  versionCode: number;
+  versionName: string;
+}
+
+export interface ReleaseUploadGrant {
+  expiresIn: number;
+  folder: string;
+  objectKey: string;
+  provider: 'qiniu';
+  uploadToken: string;
+  uploadUrl: string;
+}
+
+export interface LegalLinks {
+  privacyUrl: string;
+  termsUrl: string;
+}
+
+export function getLegalLinks() {
+  return requestClient.get<LegalLinks>('/admin/legal-links');
+}
+
+export function saveLegalLinks(body: LegalLinks) {
+  return requestClient.post<LegalLinks>('/admin/legal-links', body);
+}
+
+export function listAppReleases(platform?: AppRelease['platform']) {
+  return requestClient.get<{ items: AppRelease[] }>('/admin/app-releases', {
+    params: platform ? { platform } : {},
+  });
+}
+
+export function requestReleaseUpload(body: {
+  fileName: string;
+  platform: 'android' | 'harmony';
+  sizeBytes: number;
+}) {
+  return requestClient.post<ReleaseUploadGrant>('/admin/app-releases/upload-grant', body);
+}
+
+export function createAppRelease(body: {
+  fileName?: string;
+  force: boolean;
+  notes: string;
+  objectKey?: string;
+  platform: AppRelease['platform'];
+  publish: boolean;
+  sha256?: string;
+  storeUrl?: string;
+  versionCode: number;
+  versionName: string;
+}) {
+  return requestClient.post<AppRelease>('/admin/app-releases', body, { timeout: 60_000 });
+}
+
+export function updateAppRelease(
+  id: string,
+  body: { force?: boolean; notes?: string; storeUrl?: string },
+) {
+  return requestClient.post<AppRelease>(`/admin/app-releases/${id}`, body);
+}
+
+export function publishAppRelease(id: string) {
+  return requestClient.post<AppRelease>(`/admin/app-releases/${id}/publish`);
+}
+
+export function archiveAppRelease(id: string) {
+  return requestClient.post<AppRelease>(`/admin/app-releases/${id}/archive`);
+}
+
+export function deleteAppRelease(id: string) {
+  return requestClient.delete(`/admin/app-releases/${id}`);
+}
+
+export function uploadReleaseToQiniu(
+  grant: ReleaseUploadGrant,
+  file: File,
+  onProgress?: (percent: number) => void,
+) {
+  const form = new FormData();
+  form.append('token', grant.uploadToken);
+  form.append('key', grant.objectKey);
+  form.append('file', file, file.name);
+  return new Promise<void>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', grant.uploadUrl);
+    xhr.upload.onprogress = (event) => {
+      if (!onProgress || !event.lengthComputable) return;
+      onProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve();
+        return;
+      }
+      let message = '上传到七牛失败';
+      try {
+        const parsed = JSON.parse(xhr.responseText) as { error?: string };
+        if (parsed.error) message = parsed.error;
+      } catch {
+        // 七牛失败时不一定是 JSON
+      }
+      reject(new Error(message));
+    };
+    xhr.onerror = () => reject(new Error('上传到七牛失败，请检查七牛空间是否允许管理后台跨域'));
+    xhr.send(form);
+  });
+}
+
+export async function sha256OfFile(file: File) {
+  const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}

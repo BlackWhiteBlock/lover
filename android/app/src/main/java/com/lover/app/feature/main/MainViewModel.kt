@@ -159,6 +159,8 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    suspend fun legalLinks() = repository.legalLinks()
+
     fun refreshSessionQuietly() = viewModelScope.launch {
         if (repository.state.value.accessToken == null) return@launch
         runCatching { repository.refreshAll() }

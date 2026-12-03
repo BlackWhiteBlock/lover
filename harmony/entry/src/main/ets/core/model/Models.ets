@@ -976,6 +976,11 @@ export interface LoginRequest {
   nickname?: string | null
 }
 
+export interface LegalLinks {
+  privacyUrl?: string
+  termsUrl?: string
+}
+
 export interface PnvsSdkInfoResponse {
   enabled: boolean
   platform: string

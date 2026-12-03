@@ -39,6 +39,7 @@ import com.lover.app.feature.main.MainViewModel
 import com.lover.app.feature.onboarding.OnboardingScreen
 import com.lover.app.feature.onboarding.OnboardingViewModel
 import com.lover.app.feature.splash.SplashScreen
+import com.lover.app.feature.update.AppUpdateHost
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -146,6 +147,8 @@ class MainActivity : ComponentActivity() {
 
                         if (!splashDone) {
                             SplashScreen(onComplete = { splashDone = true })
+                        } else {
+                            AppUpdateHost()
                         }
                     }
                 }

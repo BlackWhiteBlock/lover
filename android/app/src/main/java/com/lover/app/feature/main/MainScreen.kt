@@ -1808,6 +1808,14 @@ private fun ProfilePage(
     var showAvatarEdit by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val legalBaseUrl = BuildConfig.API_BASE_URL.trimEnd('/')
+    var termsUrl by remember { mutableStateOf("$legalBaseUrl/legal/terms") }
+    var privacyUrl by remember { mutableStateOf("$legalBaseUrl/legal/privacy") }
+    LaunchedEffect(Unit) {
+        runCatching { viewModel.legalLinks() }.onSuccess { links ->
+            if (links.termsUrl.isNotBlank()) termsUrl = links.termsUrl
+            if (links.privacyUrl.isNotBlank()) privacyUrl = links.privacyUrl
+        }
+    }
     fun openExternal(uri: String) {
         runCatching {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)))
@@ -1884,12 +1892,12 @@ private fun ProfilePage(
         item { Spacer(Modifier.height(20.dp)); Text("关于 Lover", style = MaterialTheme.typography.titleLarge) }
         item {
             SettingRow(Icons.Rounded.Article, "用户协议", "查看用户协议") {
-                openExternal("$legalBaseUrl/legal/terms")
+                openExternal(termsUrl)
             }
         }
         item {
             SettingRow(Icons.Rounded.Shield, "隐私政策", "查看隐私政策") {
-                openExternal("$legalBaseUrl/legal/privacy")
+                openExternal(privacyUrl)
             }
         }
         item {

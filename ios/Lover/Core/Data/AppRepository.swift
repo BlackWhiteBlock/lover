@@ -89,6 +89,10 @@ final class AppRepository {
         try await api.pnvsSdkInfo()
     }
 
+    func legalLinks() async throws -> LegalLinks {
+        try await api.legalLinks()
+    }
+
     func loginWithPnvs(token: String) async throws {
         try await finishLogin(try await api.pnvsLogin(token: token))
     }

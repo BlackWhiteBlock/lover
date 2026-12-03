@@ -13,6 +13,7 @@ import type { AppContext, AuthHandler, AuthUser, AccessClaims } from '../types.j
 import { AppError, badRequest, forbidden, unauthorized } from '../errors.js';
 import { personalSpaceId } from './spaces.js';
 import { presentUserAvatar } from './userAvatar.js';
+import { resolveLegalLinks } from './legal-links.js';
 
 const require = createRequire(import.meta.url);
 const legalDir = path.resolve(process.cwd(), 'legal');
@@ -141,12 +142,13 @@ export function registerAuth(app: FastifyInstance, context: AppContext) {
         ? config.pnvs.harmonySdkSecret
         : config.pnvs.iosSdkSecret;
     const enabled = Boolean(config.pnvs.enabled && secretInfo);
+    const legal = await resolveLegalLinks(context);
     return {
       enabled,
       platform: query.platform,
       secretInfo: enabled ? secretInfo : '',
-      privacyUrl: `${config.publicBaseUrl}/legal/privacy`,
-      termsUrl: `${config.publicBaseUrl}/legal/terms`,
+      privacyUrl: legal.privacyUrl,
+      termsUrl: legal.termsUrl,
     };
   });
 

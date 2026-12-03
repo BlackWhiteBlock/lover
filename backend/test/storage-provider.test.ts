@@ -173,5 +173,7 @@ test('migration executor orders all real migrations', async () => {
     '026_outing_place_favorites.sql',
     '027_outing_place_note.sql',
     '028_outing_activity.sql',
+    '029_app_releases.sql',
+    '030_legal_links.sql',
   ]);
 });

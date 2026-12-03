@@ -34,3 +34,5 @@
 \ir migrations/026_outing_place_favorites.sql
 \ir migrations/027_outing_place_note.sql
 \ir migrations/028_outing_activity.sql
+\ir migrations/029_app_releases.sql
+\ir migrations/030_legal_links.sql

@@ -59,6 +59,18 @@ export const additionalOpenApiPaths = {
       },
     },
   },
+  '/api/legal-links': {
+    get: {
+      summary: '隐私政策和用户协议地址',
+      responses: { '200': json },
+    },
+  },
+  '/api/app-version': {
+    get: {
+      summary: '检查 App 是否有新版本',
+      responses: { '200': json },
+    },
+  },
   '/api/outing-place-categories': ok('出行地点分类'),
   '/api/outing-cities': ok('可去的城市'),
   '/api/outing-places': ok('可选出行地点'),
@@ -135,6 +147,18 @@ export const additionalOpenApiPaths = {
   '/api/admin/outing-places/{id}': withId('更新或删除地点', ['post', 'delete']),
   '/api/admin/outing-places/{id}/image': withId('更新地点图片', ['post']),
   '/api/admin/outings': ok('出行邀约列表'),
+  '/api/admin/app-releases/upload-grant': ok('申请安装包直传七牛', 'post'),
+  '/api/admin/app-releases': {
+    ...ok('版本列表'),
+    ...ok('登记已上传的版本', 'post'),
+  },
+  '/api/admin/app-releases/{id}/publish': ok('发布版本', 'post'),
+  '/api/admin/app-releases/{id}/archive': ok('下线版本', 'post'),
+  '/api/admin/app-releases/{id}': withId('更新或删除版本', ['post', 'delete']),
+  '/api/admin/legal-links': {
+    ...ok('查看协议地址'),
+    ...ok('保存协议地址', 'post'),
+  },
   '/api/admin/quotes': {
     ...ok('每日寄语列表'),
     ...ok('创建每日寄语', 'post'),

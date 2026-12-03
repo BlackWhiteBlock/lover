@@ -24,6 +24,9 @@ interface ApiService {
     @GET("api/auth/pnvs/sdk-info")
     suspend fun pnvsSdkInfo(@Query("platform") platform: String): PnvsSdkInfoResponse
 
+    @GET("api/legal-links")
+    suspend fun legalLinks(): LegalLinks
+
     @POST("api/auth/pnvs/login")
     suspend fun pnvsLogin(@Body request: PnvsLoginRequest): AuthResponse
 

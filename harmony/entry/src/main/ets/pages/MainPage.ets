@@ -27,6 +27,7 @@ import {
   EmptyCoupleCard, IncomingBindCard, BoundCoupleCard, ProfileSettingRow, bindInviterLabel,
 } from './ProfileSections'
 import { ThemeTransitionOverlay } from '../core/design/ThemeTransitionOverlay'
+import { AppUpdateHost } from './AppUpdateHost'
 import { Constants } from '../common/Constants'
 import { common, bundleManager, Want } from '@kit.AbilityKit'
 
@@ -645,6 +646,8 @@ struct MainPage {
           onComplete: () => this.finishReveal(),
         })
       }
+
+      AppUpdateHost()
     }
     .width('100%')
     .height('100%')
@@ -1562,10 +1565,13 @@ struct ProfileTabContent {
   @State boundSpaceName: string = '我们'
   @State hasPartnerState: boolean = false
   @State versionName: string = '0.9.0'
+  @State termsUrl: string = `${Constants.API_BASE_URL}legal/terms`
+  @State privacyUrl: string = `${Constants.API_BASE_URL}legal/privacy`
   private vm: AppViewModel = AppViewModel.getInstance()
 
   aboutToAppear(): void {
     this.reload()
+    void this.loadLegalLinks()
     try {
       this.versionName = bundleManager
         .getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION)
@@ -1574,7 +1580,24 @@ struct ProfileTabContent {
       this.versionName = '0.9.0'
     }
   }
-  onEpoch(): void { this.reload() }
+  onEpoch(): void {
+    this.reload()
+    void this.loadLegalLinks()
+  }
+
+  private async loadLegalLinks(): Promise<void> {
+    try {
+      const links = await this.vm.repository.legalLinks()
+      if ((links.termsUrl ?? '').length > 0) {
+        this.termsUrl = links.termsUrl ?? this.termsUrl
+      }
+      if ((links.privacyUrl ?? '').length > 0) {
+        this.privacyUrl = links.privacyUrl ?? this.privacyUrl
+      }
+    } catch (_e) {
+      // 还没配好时，继续打开原来的协议页
+    }
+  }
 
   private async openExternal(uri: string): Promise<void> {
     try {
@@ -1735,7 +1758,7 @@ struct ProfileTabContent {
             detail: '查看用户协议',
             iconGlyph: '▤',
             onTap: () => {
-              void this.openExternal(`${Constants.API_BASE_URL}legal/terms`)
+              void this.openExternal(this.termsUrl)
             },
           })
           ProfileSettingRow({
@@ -1744,7 +1767,7 @@ struct ProfileTabContent {
             detail: '查看隐私政策',
             iconGlyph: '◈',
             onTap: () => {
-              void this.openExternal(`${Constants.API_BASE_URL}legal/privacy`)
+              void this.openExternal(this.privacyUrl)
             },
           })
           ProfileSettingRow({

@@ -527,6 +527,8 @@ struct ProfilePage: View {
     @State private var avatarItem: PhotosPickerItem?
     @State private var coverItem: PhotosPickerItem?
     @State private var showVersion = false
+    @State private var termsURL = AppConfig.apiBaseURL.appendingPathComponent("legal").appendingPathComponent("terms")
+    @State private var privacyURL = AppConfig.apiBaseURL.appendingPathComponent("legal").appendingPathComponent("privacy")
 
     var body: some View {
         let session = repository.session
@@ -583,10 +585,10 @@ struct ProfilePage: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("关于 Lover").font(.system(size: 22, design: .serif))
                     settingRow(systemImage: "doc.text", title: "用户协议", detail: "查看用户协议") {
-                        openExternal(AppConfig.apiBaseURL.appendingPathComponent("legal").appendingPathComponent("terms"))
+                        openExternal(termsURL)
                     }
                     settingRow(systemImage: "shield", title: "隐私政策", detail: "查看隐私政策") {
-                        openExternal(AppConfig.apiBaseURL.appendingPathComponent("legal").appendingPathComponent("privacy"))
+                        openExternal(privacyURL)
                     }
                     settingRow(systemImage: "bubble.left", title: "意见反馈", detail: "帮助我们做得更好") {
                         openExternal(URL(string: "mailto:zhouzhuheyuan@zzhysmart.cn?subject=Lover%20%E6%84%8F%E8%A7%81%E5%8F%8D%E9%A6%88")!)
@@ -629,6 +631,7 @@ struct ProfilePage: View {
         } message: {
             Text("当前版本 \(versionName)")
         }
+        .task { await loadLegalLinks() }
         .onChange(of: avatarItem) { _, item in
             guard let item else { return }
             Task {
@@ -651,6 +654,16 @@ struct ProfilePage: View {
 
     private var versionName: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+    }
+
+    private func loadLegalLinks() async {
+        guard let links = try? await repository.legalLinks() else { return }
+        if let terms = URL(string: links.termsUrl), links.termsUrl.hasPrefix("http") {
+            termsURL = terms
+        }
+        if let privacy = URL(string: links.privacyUrl), links.privacyUrl.hasPrefix("http") {
+            privacyURL = privacy
+        }
     }
 
     private func openExternal(_ url: URL) {

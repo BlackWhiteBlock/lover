@@ -953,6 +953,9 @@ class AppRepository @Inject constructor(
     suspend fun outingPlaces(): List<OutingPlace> =
         call { api.outingPlaces() }.places
 
+    suspend fun legalLinks(): LegalLinks =
+        call { api.legalLinks() }
+
     suspend fun outingCities(): List<String> =
         call { api.outingCities() }.cities
 

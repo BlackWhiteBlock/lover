@@ -10,6 +10,8 @@ import { geocodePlaceAddress } from '../tianditu.js';
 import { putStoredObject, saveOutingPlaceImage, signOutingPlaceImage } from '../outing-place-image.js';
 import { buildPlaceImportTemplate, confirmPlaceImport, previewPlaceImport } from '../outing-place-import.js';
 import { createStorageProvider } from '../storage/provider.js';
+import { registerAppReleases } from './app-releases.js';
+import { registerLegalLinks } from './legal-links.js';
 import type { AppContext } from '../types.js';
 
 const SESSION_DAYS = 7;
@@ -1056,6 +1058,9 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
     await writeAudit(db, admin.id, 'quote.delete', 'quote', String(id), '删除每日一句');
     return { ok: true };
   });
+
+  registerAppReleases(app, context, auth);
+  registerLegalLinks(app, context, auth);
 }
 
 async function setUserDisabled(

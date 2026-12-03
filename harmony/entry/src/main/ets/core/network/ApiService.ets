@@ -6,7 +6,7 @@ import { HttpClient } from './HttpClient'
 import { FavoritePlaceBody, HereQuery } from '../model/Models'
 import type {
   SendSmsRequest, SendSmsResponse, LoginRequest, AuthResponse,
-  PnvsSdkInfoResponse, PnvsLoginRequest,
+  PnvsSdkInfoResponse, PnvsLoginRequest, LegalLinks,
   RefreshRequest, TokenResponse, OkResponse, MeResponse,
   PatchMeRequest, PatchMeResponse, OnboardingRequest, OnboardingResponse,
   UserLookupResponse, CreateBindRequest, BindRequestDto, AcceptBindResponse,
@@ -45,6 +45,10 @@ export class ApiService {
 
   async pnvsSdkInfo(platform: string): Promise<PnvsSdkInfoResponse> {
     return this.http.get<PnvsSdkInfoResponse>(`api/auth/pnvs/sdk-info?platform=${platform}`)
+  }
+
+  async legalLinks(): Promise<LegalLinks> {
+    return this.http.get<LegalLinks>('api/legal-links')
   }
 
   async pnvsLogin(request: PnvsLoginRequest): Promise<AuthResponse> {

@@ -11,6 +11,23 @@ protocol SessionStoring: AnyObject {
 
 extension SessionStore: SessionStoring {}
 
+struct LegalLinks: Decodable {
+    var privacyUrl: String = ""
+    var termsUrl: String = ""
+}
+
+struct AppVersionCheck: Decodable {
+    var update: Bool = false
+    var force: Bool = false
+    var versionName: String = ""
+    var versionCode: Int = 0
+    var notes: String = ""
+    var downloadUrl: String = ""
+    var fileSize: Int = 0
+    var sha256: String = ""
+    var storeUrl: String = ""
+}
+
 struct BackendError: Error, LocalizedError {
     var code: String
     var message: String
@@ -56,6 +73,10 @@ final class APIClient {
         try await send(SendSmsResponse.self, method: "POST", path: "api/auth/sms/send", body: ["phone": phone], authorize: false)
     }
 
+    func legalLinks() async throws -> LegalLinks {
+        try await send(LegalLinks.self, method: "GET", path: "api/legal-links", authorize: false)
+    }
+
     func pnvsSdkInfo() async throws -> PnvsSdkInfo {
         try await send(PnvsSdkInfo.self, method: "GET", path: "api/auth/pnvs/sdk-info?platform=ios", authorize: false)
     }
@@ -94,6 +115,15 @@ final class APIClient {
 
     func bootstrap() async throws -> BootstrapResponse {
         try await send(BootstrapResponse.self, method: "GET", path: "api/bootstrap")
+    }
+
+    func appVersion(platform: String, versionCode: Int) async throws -> AppVersionCheck {
+        try await send(
+            AppVersionCheck.self,
+            method: "GET",
+            path: "api/app-version?platform=\(platform)&versionCode=\(versionCode)",
+            authorize: false
+        )
     }
 
     func coupleSpace() async throws -> CoupleSpaceSnapshot {

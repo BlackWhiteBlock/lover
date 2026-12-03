@@ -216,6 +216,11 @@ data class AppState(
     val devCode: String? = null,
 )
 @Serializable data class LoginRequest(val phone: String, val code: String, val nickname: String? = null)
+@Serializable data class LegalLinks(
+    val privacyUrl: String = "",
+    val termsUrl: String = "",
+)
+
 @Serializable data class PnvsSdkInfoResponse(
     val enabled: Boolean = false,
     val platform: String = "",

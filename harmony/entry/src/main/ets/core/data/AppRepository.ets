@@ -12,7 +12,7 @@ import {
   AppState, User, CoupleSpace, MediaItem, MediaAssetPart, Anniversary, Letter,
   MediaType, AnniversaryType, LetterType,
   SendSmsResponse, AuthResponse, MeResponse, OnboardingResponse,
-  PnvsSdkInfoResponse, PnvsLoginRequest,
+  PnvsSdkInfoResponse, PnvsLoginRequest, LegalLinks,
   UserLookupResponse, AcceptBindResponse, BootstrapResponse,
   CreateMediaAssetRequest, MediaAssetOrderItem,
   IncomingBindRequest, OutgoingBindRequest,
@@ -78,6 +78,10 @@ export class AppRepository {
 
   async fetchPnvsSdkInfo(): Promise<PnvsSdkInfoResponse> {
     return this.call(() => this.api.pnvsSdkInfo('harmony'))
+  }
+
+  async legalLinks(): Promise<LegalLinks> {
+    return this.call(() => this.api.legalLinks())
   }
 
   async loginWithPnvsToken(loginToken: string): Promise<void> {
