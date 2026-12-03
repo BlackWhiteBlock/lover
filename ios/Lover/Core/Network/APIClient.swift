@@ -77,6 +77,17 @@ final class APIClient {
         try await send(LegalLinks.self, method: "GET", path: "api/legal-links", authorize: false)
     }
 
+    func submitFeedback(name: String, contact: String, message: String) async throws {
+        struct Ack: Decodable { let ok: Bool }
+        _ = try await send(
+            Ack.self,
+            method: "POST",
+            path: "api/feedback",
+            body: ["name": name, "contact": contact, "message": message, "source": "app"],
+            authorize: false
+        )
+    }
+
     func pnvsSdkInfo() async throws -> PnvsSdkInfo {
         try await send(PnvsSdkInfo.self, method: "GET", path: "api/auth/pnvs/sdk-info?platform=ios", authorize: false)
     }

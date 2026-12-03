@@ -1018,6 +1018,13 @@ export interface OkResponse {
   ok: boolean
 }
 
+export interface FeedbackRequest {
+  name: string
+  contact: string
+  message: string
+  source: string
+}
+
 export interface RegisterPushRequest {
   registrationId: string
   platform: string

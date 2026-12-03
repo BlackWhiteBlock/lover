@@ -515,7 +515,6 @@ struct LettersPage: View {
 
 struct ProfilePage: View {
     @Environment(\.mood) private var mood
-    @Environment(\.openURL) private var openURL
     @Environment(AppRepository.self) private var repository
     @Environment(NoticeCenter.self) private var notices
     var onAcceptedBind: (Bool) -> Void
@@ -527,7 +526,11 @@ struct ProfilePage: View {
     @State private var reason = ""
     @State private var avatarItem: PhotosPickerItem?
     @State private var coverItem: PhotosPickerItem?
-    @State private var showVersion = false
+    private enum AboutPage: String, Identifiable {
+        case terms, privacy, feedback
+        var id: String { rawValue }
+    }
+    @State private var aboutPage: AboutPage?
     @State private var termsURL = AppConfig.apiBaseURL.appendingPathComponent("legal").appendingPathComponent("terms")
     @State private var privacyURL = AppConfig.apiBaseURL.appendingPathComponent("legal").appendingPathComponent("privacy")
 
@@ -586,16 +589,13 @@ struct ProfilePage: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("关于 Lover").font(.system(size: 22, design: .serif))
                     settingRow(systemImage: "doc.text", title: "用户协议", detail: "查看用户协议") {
-                        openExternal(termsURL)
+                        aboutPage = .terms
                     }
                     settingRow(systemImage: "shield", title: "隐私政策", detail: "查看隐私政策") {
-                        openExternal(privacyURL)
+                        aboutPage = .privacy
                     }
                     settingRow(systemImage: "bubble.left", title: "意见反馈", detail: "帮助我们做得更好") {
-                        openExternal(URL(string: "mailto:zhouzhuheyuan@zzhysmart.cn?subject=Lover%20%E6%84%8F%E8%A7%81%E5%8F%8D%E9%A6%88")!)
-                    }
-                    settingRow(systemImage: "info.circle", title: "版本信息", detail: "版本 \(versionName)") {
-                        showVersion = true
+                        aboutPage = .feedback
                     }
                 }
                 .padding(.horizontal, 22)
@@ -635,7 +635,12 @@ struct ProfilePage: View {
                         .frame(maxWidth: .infinity)
                         .padding(.top, 8)
                 }
-                Color.clear.frame(height: 24)
+                Text("版本 \(versionName)")
+                    .font(.footnote)
+                    .foregroundStyle(mood.stone.opacity(0.72))
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 28)
+                Color.clear.frame(height: 12)
             }
         }
         .onAppear {
@@ -664,10 +669,15 @@ struct ProfilePage: View {
         } message: {
             Text(confirmMessage)
         }
-        .alert("版本信息", isPresented: $showVersion) {
-            Button("知道了", role: .cancel) {}
-        } message: {
-            Text("当前版本 \(versionName)")
+        .fullScreenCover(item: $aboutPage) { page in
+            switch page {
+            case .terms:
+                LegalDocumentPage(title: "用户协议", url: termsURL)
+            case .privacy:
+                LegalDocumentPage(title: "隐私政策", url: privacyURL)
+            case .feedback:
+                FeedbackPage()
+            }
         }
         .task { await loadLegalLinks() }
         .onChange(of: avatarItem) { _, item in
@@ -701,12 +711,6 @@ struct ProfilePage: View {
         }
         if let privacy = URL(string: links.privacyUrl), links.privacyUrl.hasPrefix("http") {
             privacyURL = privacy
-        }
-    }
-
-    private func openExternal(_ url: URL) {
-        if case .discarded = openURL(url) {
-            notices.error("暂时无法打开，请稍后重试")
         }
     }
 

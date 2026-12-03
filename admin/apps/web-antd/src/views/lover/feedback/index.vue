@@ -11,10 +11,15 @@ const loading = ref(false);
 
 const columns = [
   { dataIndex: 'createdAt', key: 'time', title: '时间', width: 180 },
+  { dataIndex: 'source', key: 'source', title: '来源', width: 90 },
   { dataIndex: 'name', key: 'name', title: '称呼', width: 120 },
   { dataIndex: 'contact', key: 'contact', title: '邮箱或手机', width: 200 },
   { dataIndex: 'message', key: 'message', title: '想说的话' },
 ];
+
+function sourceLabel(value: string) {
+  return value === 'app' ? 'App' : '官网';
+}
 
 function show(value: string) {
   return value.trim() || '—';
@@ -61,6 +66,7 @@ onMounted(load);
     >
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === 'time'">{{ when(record.createdAt) }}</template>
+        <template v-else-if="column.key === 'source'">{{ sourceLabel(record.source) }}</template>
         <template v-else-if="column.key === 'name'">{{ show(record.name) }}</template>
         <template v-else-if="column.key === 'contact'">{{ show(record.contact) }}</template>
         <template v-else-if="column.key === 'message'"><span class="message">{{ record.message }}</span></template>

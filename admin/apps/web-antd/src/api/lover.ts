@@ -425,6 +425,7 @@ export interface FeedbackTicket {
   id: string;
   message: string;
   name: string;
+  source: 'app' | 'website';
 }
 
 export function listFeedback(q?: string) {

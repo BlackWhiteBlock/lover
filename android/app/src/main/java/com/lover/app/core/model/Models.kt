@@ -221,6 +221,13 @@ data class AppState(
     val termsUrl: String = "",
 )
 
+@Serializable data class FeedbackRequest(
+    val name: String,
+    val contact: String,
+    val message: String,
+    val source: String = "app",
+)
+
 @Serializable data class PnvsSdkInfoResponse(
     val enabled: Boolean = false,
     val platform: String = "",

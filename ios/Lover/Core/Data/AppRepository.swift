@@ -93,6 +93,10 @@ final class AppRepository {
         try await api.legalLinks()
     }
 
+    func submitFeedback(name: String, contact: String, message: String) async throws {
+        try await api.submitFeedback(name: name, contact: contact, message: message)
+    }
+
     func loginWithPnvs(token: String) async throws {
         try await finishLogin(try await api.pnvsLogin(token: token))
     }

@@ -12,7 +12,7 @@ import {
   AppState, User, CoupleSpace, MediaItem, MediaAssetPart, Anniversary, Letter,
   MediaType, AnniversaryType, LetterType,
   SendSmsResponse, AuthResponse, MeResponse, OnboardingResponse,
-  PnvsSdkInfoResponse, PnvsLoginRequest, LegalLinks,
+  PnvsSdkInfoResponse, PnvsLoginRequest, LegalLinks, FeedbackRequest,
   UserLookupResponse, AcceptBindResponse, BootstrapResponse,
   CreateMediaAssetRequest, MediaAssetOrderItem,
   IncomingBindRequest, OutgoingBindRequest,
@@ -82,6 +82,11 @@ export class AppRepository {
 
   async legalLinks(): Promise<LegalLinks> {
     return this.call(() => this.api.legalLinks())
+  }
+
+  async submitFeedback(name: string, contact: string, message: string): Promise<void> {
+    const body: FeedbackRequest = { name: name, contact: contact, message: message, source: 'app' }
+    await this.call(() => this.api.submitFeedback(body))
   }
 
   async loginWithPnvsToken(loginToken: string): Promise<void> {

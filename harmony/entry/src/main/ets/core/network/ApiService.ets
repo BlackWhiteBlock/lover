@@ -6,7 +6,7 @@ import { HttpClient } from './HttpClient'
 import { FavoritePlaceBody, HereQuery } from '../model/Models'
 import type {
   SendSmsRequest, SendSmsResponse, LoginRequest, AuthResponse,
-  PnvsSdkInfoResponse, PnvsLoginRequest, LegalLinks,
+  PnvsSdkInfoResponse, PnvsLoginRequest, LegalLinks, FeedbackRequest,
   RefreshRequest, TokenResponse, OkResponse, MeResponse,
   PatchMeRequest, PatchMeResponse, OnboardingRequest, OnboardingResponse,
   UserLookupResponse, CreateBindRequest, BindRequestDto, AcceptBindResponse,
@@ -49,6 +49,10 @@ export class ApiService {
 
   async legalLinks(): Promise<LegalLinks> {
     return this.http.get<LegalLinks>('api/legal-links')
+  }
+
+  async submitFeedback(request: FeedbackRequest): Promise<OkResponse> {
+    return this.http.post<OkResponse>('api/feedback', request as Object)
   }
 
   async pnvsLogin(request: PnvsLoginRequest): Promise<AuthResponse> {

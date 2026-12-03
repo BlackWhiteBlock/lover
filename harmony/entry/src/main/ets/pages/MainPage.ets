@@ -22,14 +22,15 @@ import {
 } from './HomeSections'
 import { TimelineGalleryContent } from './TimelineGallery'
 import { OutingPageParams } from './OutingPage'
-import { curves, promptAction } from '@kit.ArkUI'
+import { curves } from '@kit.ArkUI'
 import {
   EmptyCoupleCard, IncomingBindCard, BoundCoupleCard, ProfileSettingRow, bindInviterLabel,
 } from './ProfileSections'
 import { ThemeTransitionOverlay } from '../core/design/ThemeTransitionOverlay'
 import { AppUpdateHost } from './AppUpdateHost'
+import { FeedbackPage, LegalDocumentPage } from './AboutPages'
 import { Constants } from '../common/Constants'
-import { common, bundleManager, Want } from '@kit.AbilityKit'
+import { bundleManager } from '@kit.AbilityKit'
 
 class NavItem {
   tab: MainTab = MainTab.HOME
@@ -1568,6 +1569,9 @@ struct ProfileTabContent {
   @State versionName: string = '0.9.0'
   @State termsUrl: string = `${Constants.API_BASE_URL}legal/terms`
   @State privacyUrl: string = `${Constants.API_BASE_URL}legal/privacy`
+  @State legalTitle: string = ''
+  @State legalUrl: string = ''
+  @State feedbackOpen: boolean = false
   private vm: AppViewModel = AppViewModel.getInstance()
 
   aboutToAppear(): void {
@@ -1597,19 +1601,6 @@ struct ProfileTabContent {
       }
     } catch (_e) {
       // 还没配好时，继续打开原来的协议页
-    }
-  }
-
-  private async openExternal(uri: string): Promise<void> {
-    try {
-      const context = getContext(this) as common.UIAbilityContext
-      const want: Want = {
-        action: 'ohos.want.action.viewData',
-        uri: uri,
-      }
-      await context.startAbility(want)
-    } catch (_e) {
-      promptAction.showToast({ message: '暂时无法打开，请稍后重试' })
     }
   }
 
@@ -1759,7 +1750,8 @@ struct ProfileTabContent {
             detail: '查看用户协议',
             iconGlyph: '▤',
             onTap: () => {
-              void this.openExternal(this.termsUrl)
+              this.legalTitle = '用户协议'
+              this.legalUrl = this.termsUrl
             },
           })
           ProfileSettingRow({
@@ -1768,7 +1760,8 @@ struct ProfileTabContent {
             detail: '查看隐私政策',
             iconGlyph: '◈',
             onTap: () => {
-              void this.openExternal(this.privacyUrl)
+              this.legalTitle = '隐私政策'
+              this.legalUrl = this.privacyUrl
             },
           })
           ProfileSettingRow({
@@ -1777,16 +1770,7 @@ struct ProfileTabContent {
             detail: '帮助我们做得更好',
             iconGlyph: '◇',
             onTap: () => {
-              void this.openExternal('mailto:zhouzhuheyuan@zzhysmart.cn?subject=Lover%20%E6%84%8F%E8%A7%81%E5%8F%8D%E9%A6%88')
-            },
-          })
-          ProfileSettingRow({
-            mood: this.mood,
-            title: '版本信息',
-            detail: `版本 ${this.versionName}`,
-            iconGlyph: 'ⓘ',
-            onTap: () => {
-              promptAction.showToast({ message: `当前版本 ${this.versionName}` })
+              this.feedbackOpen = true
             },
           })
 
@@ -1864,6 +1848,14 @@ struct ProfileTabContent {
                 .padding({ top: 8, bottom: 8 })
                 .onClick(() => { this.relationOpen = true })
             }
+            Text(`版本 ${this.versionName}`)
+              .fontSize(FontSizes.bodySmall)
+              .fontFamily(Fonts.LATO)
+              .fontColor(this.mood.stone)
+              .opacity(0.72)
+              .textAlign(TextAlign.Center)
+              .width('100%')
+              .margin({ top: 28 })
           }
           .width('100%')
           .margin({ top: 20 })
@@ -1878,6 +1870,20 @@ struct ProfileTabContent {
 
       if (this.relationOpen && this.hasPartner()) {
         this.RelationOverlay()
+      }
+      if (this.legalUrl.length > 0) {
+        LegalDocumentPage({
+          mood: this.mood,
+          title: this.legalTitle,
+          url: this.legalUrl,
+          onBack: () => { this.legalUrl = '' },
+        })
+      }
+      if (this.feedbackOpen) {
+        FeedbackPage({
+          mood: this.mood,
+          onBack: () => { this.feedbackOpen = false },
+        })
       }
       if (this.confirmAction.length > 0) {
         this.ConfirmOverlay()

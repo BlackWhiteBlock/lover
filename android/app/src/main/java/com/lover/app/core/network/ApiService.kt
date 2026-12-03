@@ -27,6 +27,9 @@ interface ApiService {
     @GET("api/legal-links")
     suspend fun legalLinks(): LegalLinks
 
+    @POST("api/feedback")
+    suspend fun submitFeedback(@Body request: FeedbackRequest): OkResponse
+
     @POST("api/auth/pnvs/login")
     suspend fun pnvsLogin(@Body request: PnvsLoginRequest): AuthResponse
 

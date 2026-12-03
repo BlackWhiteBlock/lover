@@ -956,6 +956,12 @@ class AppRepository @Inject constructor(
     suspend fun legalLinks(): LegalLinks =
         call { api.legalLinks() }
 
+    suspend fun submitFeedback(name: String, contact: String, message: String) {
+        call {
+            api.submitFeedback(FeedbackRequest(name = name, contact = contact, message = message, source = "app"))
+        }
+    }
+
     suspend fun outingCities(): List<String> =
         call { api.outingCities() }.cities
 

@@ -2,8 +2,8 @@
 
 package com.lover.app.feature.main
 
-import android.content.Intent
-import android.net.Uri
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -1808,21 +1809,16 @@ private fun ProfilePage(
     var showBindSheet by rememberSaveable { mutableStateOf(false) }
     var showEditCard by rememberSaveable { mutableStateOf(false) }
     var showAvatarEdit by rememberSaveable { mutableStateOf(false) }
-    val context = LocalContext.current
     val legalBaseUrl = BuildConfig.API_BASE_URL.trimEnd('/')
     var termsUrl by remember { mutableStateOf("$legalBaseUrl/legal/terms") }
     var privacyUrl by remember { mutableStateOf("$legalBaseUrl/legal/privacy") }
+    var documentTitle by rememberSaveable { mutableStateOf("") }
+    var documentUrl by rememberSaveable { mutableStateOf("") }
+    var showFeedback by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         runCatching { viewModel.legalLinks() }.onSuccess { links ->
             if (links.termsUrl.isNotBlank()) termsUrl = links.termsUrl
             if (links.privacyUrl.isNotBlank()) privacyUrl = links.privacyUrl
-        }
-    }
-    fun openExternal(uri: String) {
-        runCatching {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)))
-        }.onFailure {
-            Toast.makeText(context, "暂时无法打开，请稍后重试", Toast.LENGTH_SHORT).show()
         }
     }
     val partner = state.couple?.members?.firstOrNull { it.id != state.user?.id }
@@ -1895,22 +1891,19 @@ private fun ProfilePage(
         item { Spacer(Modifier.height(20.dp)); Text("关于 Lover", style = MaterialTheme.typography.titleLarge) }
         item {
             SettingRow(Icons.Rounded.Article, "用户协议", "查看用户协议") {
-                openExternal(termsUrl)
+                documentTitle = "用户协议"
+                documentUrl = termsUrl
             }
         }
         item {
             SettingRow(Icons.Rounded.Shield, "隐私政策", "查看隐私政策") {
-                openExternal(privacyUrl)
+                documentTitle = "隐私政策"
+                documentUrl = privacyUrl
             }
         }
         item {
             SettingRow(Icons.Rounded.Chat, "意见反馈", "帮助我们做得更好") {
-                openExternal("mailto:zhouzhuheyuan@zzhysmart.cn?subject=Lover%20%E6%84%8F%E8%A7%81%E5%8F%8D%E9%A6%88")
-            }
-        }
-        item {
-            SettingRow(Icons.Rounded.Info, "版本信息", "版本 ${BuildConfig.VERSION_NAME}") {
-                Toast.makeText(context, "当前版本 ${BuildConfig.VERSION_NAME}", Toast.LENGTH_SHORT).show()
+                showFeedback = true
             }
         }
         item {
@@ -1964,6 +1957,13 @@ private fun ProfilePage(
                         .padding(vertical = 14.dp),
                 )
             }
+            Text(
+                "版本 ${BuildConfig.VERSION_NAME}",
+                color = LocalMood.current.stone.copy(alpha = 0.72f),
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(top = 28.dp, bottom = 8.dp),
+            )
         }
     }
     if (showRelation && hasPartner) {
@@ -1972,6 +1972,21 @@ private fun ProfilePage(
             onReason = { reason = it.take(300) },
             onBack = { showRelation = false },
             onAskToLeave = { confirm = "request" },
+        )
+    }
+    if (documentUrl.isNotBlank()) {
+        LegalDocumentPage(
+            title = documentTitle,
+            url = documentUrl,
+            onBack = { documentUrl = "" },
+        )
+    }
+    if (showFeedback) {
+        FeedbackPage(
+            onBack = { showFeedback = false },
+            onSubmit = { name, contact, message ->
+                viewModel.submitFeedback(name, contact, message)
+            },
         )
     }
     }
@@ -2097,6 +2112,135 @@ private fun ProfilePage(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun LegalDocumentPage(title: String, url: String, onBack: () -> Unit) {
+    BackHandler(onBack = onBack)
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(LocalMood.current.background),
+    ) {
+        TextButton(onClick = onBack, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+            Text("返回", color = LocalMood.current.stone)
+        }
+        Text(
+            title,
+            style = MaterialTheme.typography.headlineMedium,
+            color = LocalMood.current.accent,
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+        )
+        AndroidView(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            factory = { context ->
+                WebView(context).apply {
+                    setBackgroundColor(android.graphics.Color.parseColor("#FFFCFB"))
+                    settings.javaScriptEnabled = false
+                    settings.allowFileAccess = false
+                    webViewClient = WebViewClient()
+                    loadUrl(url)
+                }
+            },
+            update = { webView ->
+                if (webView.url != url) webView.loadUrl(url)
+            },
+        )
+    }
+}
+
+@Composable
+private fun FeedbackPage(
+    onBack: () -> Unit,
+    onSubmit: suspend (String, String, String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var name by rememberSaveable { mutableStateOf("") }
+    var contact by rememberSaveable { mutableStateOf("") }
+    var message by rememberSaveable { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    BackHandler(onBack = onBack)
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(LocalMood.current.background)
+            .padding(horizontal = 24.dp, vertical = 12.dp),
+    ) {
+        TextButton(onClick = onBack) { Text("返回", color = LocalMood.current.stone) }
+        Spacer(Modifier.height(8.dp))
+        Text("如果你有好的想法", style = MaterialTheme.typography.headlineMedium, color = LocalMood.current.accent)
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "你觉得哪里别扭、缺了什么、或哪一句写得不对，都可以寄过来。",
+            color = Color(0xFF3F3836),
+            lineHeight = 24.sp,
+        )
+        Spacer(Modifier.height(18.dp))
+        SoftTextField(
+            value = name,
+            onValueChange = { name = it.take(40) },
+            label = "怎么称呼你  选填",
+            placeholder = "可以不填",
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(12.dp))
+        SoftTextField(
+            value = contact,
+            onValueChange = { contact = it.take(80) },
+            label = "邮箱或手机  必填",
+            placeholder = "用于回复",
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(12.dp))
+        SoftTextField(
+            value = message,
+            onValueChange = { message = it.take(1000) },
+            label = "想说的话  必填，最多 1000 字",
+            placeholder = "哪里别扭、缺了什么，或者哪一句写得不对。",
+            minLines = 5,
+            singleLine = false,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            "${message.length} / 1000",
+            color = LocalMood.current.stone,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            textAlign = TextAlign.End,
+        )
+        Spacer(Modifier.weight(1f))
+        Button(
+            onClick = {
+                val trimmedContact = contact.trim()
+                val trimmedMessage = message.trim()
+                if (trimmedContact.isEmpty()) {
+                    Toast.makeText(context, "请填写邮箱或手机", Toast.LENGTH_SHORT).show()
+                    return@Button
+                }
+                if (trimmedMessage.isEmpty()) {
+                    Toast.makeText(context, "请写下想说的话", Toast.LENGTH_SHORT).show()
+                    return@Button
+                }
+                scope.launch {
+                    sending = true
+                    try {
+                        onSubmit(name.trim(), trimmedContact, trimmedMessage)
+                        Toast.makeText(context, "已寄出", Toast.LENGTH_SHORT).show()
+                        onBack()
+                    } catch (error: Exception) {
+                        Toast.makeText(context, error.message ?: "没有寄出，请稍后再试", Toast.LENGTH_SHORT).show()
+                    } finally {
+                        sending = false
+                    }
+                }
+            },
+            enabled = !sending,
+            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+            shape = RoundedCornerShape(22.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = LocalMood.current.soft),
+        ) { Text(if (sending) "正在寄出" else "寄出") }
     }
 }
 
