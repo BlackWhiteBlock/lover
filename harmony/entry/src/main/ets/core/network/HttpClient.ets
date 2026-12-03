@@ -21,7 +21,7 @@ export class HttpClient {
   private tokenSaver: TokenSaver | null = null
   private sessionClearer: SessionClearer | null = null
   private refreshing: boolean = false
-  private refreshQueue: Array<(token: string | null) => void> = []
+  private refreshQueue: Array<(token: string | null, permanent: boolean) => void> = []
 
   constructor(tokenProvider: TokenProvider, getRefreshToken: () => string | null) {
     this.tokenProvider = tokenProvider
@@ -98,7 +98,15 @@ export class HttpClient {
           await this.sessionClearer?.()
           throw new BackendException('UNAUTHORIZED', '会话已失效，请重新登录')
         }
-        const newToken = await this.tryRefresh()
+        let newToken: string | null = null
+        try {
+          newToken = await this.tryRefresh()
+        } catch (refreshError) {
+          if (refreshError instanceof BackendException && refreshError.code === 'REFRESH_UNAVAILABLE') {
+            throw new BackendException('NETWORK_ERROR', '暂时无法刷新会话，请稍后再试')
+          }
+          throw refreshError
+        }
         if (newToken) {
           return this.doRequest(url, method, body, extraHeaders, authRetry + 1, withJsonContentType)
         }
@@ -164,14 +172,30 @@ export class HttpClient {
     return `${where}\n${text}`
   }
 
+  private finishRefreshQueue(token: string | null, permanent: boolean): void {
+    const waiters = this.refreshQueue
+    this.refreshQueue = []
+    waiters.forEach((cb) => cb(token, permanent))
+  }
+
   private async tryRefresh(): Promise<string | null> {
     const refreshToken = this.getRefreshToken()
     if (!refreshToken) return null
     if (!this.tokenRefresher || !this.tokenSaver) return null
 
     if (this.refreshing) {
-      return new Promise<string | null>((resolve) => {
-        this.refreshQueue.push(resolve)
+      return new Promise<string | null>((resolve, reject) => {
+        this.refreshQueue.push((token: string | null, permanent: boolean) => {
+          if (token !== null && token.length > 0) {
+            resolve(token)
+            return
+          }
+          if (permanent) {
+            resolve(null)
+            return
+          }
+          reject(new BackendException('REFRESH_UNAVAILABLE', '暂时无法刷新会话，请稍后再试'))
+        })
       })
     }
 
@@ -193,34 +217,35 @@ export class HttpClient {
       })
       httpRequest.destroy()
 
-      if (response.responseCode < 200 || response.responseCode >= 300) {
-        this.refreshQueue.forEach((cb) => cb(null))
-        this.refreshQueue = []
+      const status = response.responseCode
+      if (status === 401 || status === 403) {
+        this.finishRefreshQueue(null, true)
         return null
+      }
+      if (status < 200 || status >= 300) {
+        this.finishRefreshQueue(null, false)
+        throw new BackendException('REFRESH_UNAVAILABLE', '暂时无法刷新会话，请稍后再试')
       }
 
       const respData = response.result as string
       if (!respData || respData.length === 0) {
-        this.refreshQueue.forEach((cb) => cb(null))
-        this.refreshQueue = []
-        return null
+        this.finishRefreshQueue(null, false)
+        throw new BackendException('REFRESH_UNAVAILABLE', '暂时无法刷新会话，请稍后再试')
       }
       const data = JSON.parse(respData) as JsonObject
       const accessToken = (data.accessToken as string) ?? ''
       const newRefreshToken = (data.refreshToken as string) ?? ''
       if (!accessToken) {
-        this.refreshQueue.forEach((cb) => cb(null))
-        this.refreshQueue = []
-        return null
+        this.finishRefreshQueue(null, false)
+        throw new BackendException('REFRESH_UNAVAILABLE', '暂时无法刷新会话，请稍后再试')
       }
       await this.tokenSaver(accessToken, newRefreshToken)
-      this.refreshQueue.forEach((cb) => cb(accessToken))
-      this.refreshQueue = []
+      this.finishRefreshQueue(accessToken, false)
       return accessToken
-    } catch (_e) {
-      this.refreshQueue.forEach((cb) => cb(null))
-      this.refreshQueue = []
-      return null
+    } catch (error) {
+      if (error instanceof BackendException) throw error
+      this.finishRefreshQueue(null, false)
+      throw new BackendException('REFRESH_UNAVAILABLE', '暂时无法刷新会话，请稍后再试')
     } finally {
       this.refreshing = false
     }

@@ -241,6 +241,16 @@ function createAdminAuth(context: AppContext) {
     );
     if (!result.rowCount) throw unauthorized('请重新登录');
     request.adminUser = result.rows[0];
+    // 使用中顺延。一小时内不重复写，避免每个页面请求都更新同一行。
+    await context.db.query(
+      `update admin_sessions
+       set expires_at = now() + make_interval(days => $2)
+       where token_hash = $1
+         and revoked_at is null
+         and expires_at > now()
+         and expires_at < now() + make_interval(days => $2) - interval '1 hour'`,
+      [tokenHash(token), SESSION_DAYS],
+    );
   };
 }
 

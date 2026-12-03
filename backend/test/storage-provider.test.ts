@@ -178,5 +178,6 @@ test('migration executor orders all real migrations', async () => {
     '031_feedback_tickets.sql',
     '032_feedback_source.sql',
     '033_feedback_status.sql',
+    '034_refresh_token_grace.sql',
   ]);
 });

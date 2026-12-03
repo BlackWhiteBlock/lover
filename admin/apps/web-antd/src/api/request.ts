@@ -28,14 +28,38 @@ function createRequestClient(baseURL: string, options?: RequestClientOptions) {
     baseURL,
   });
 
+  let confirmingSession: Promise<void> | null = null;
+
   /**
-   * 重新认证逻辑
+   * 某个接口返回 401 时，先用当前令牌再问一次 /admin/me。
+   * 会话还在就只让这一次请求失败，不把整个后台退出。
    */
   async function doReAuthenticate() {
-    console.warn('Access token or refresh token is invalid or expired. ');
+    if (!confirmingSession) {
+      confirmingSession = confirmAdminSession().finally(() => {
+        confirmingSession = null;
+      });
+    }
+    await confirmingSession;
+  }
+
+  async function confirmAdminSession() {
     const accessStore = useAccessStore();
+    const token = accessStore.accessToken;
+    if (token) {
+      try {
+        await baseRequestClient.get('/admin/me', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        return;
+      } catch (error) {
+        const status = (error as { response?: { status?: number } })?.response
+          ?.status;
+        if (status !== 401) return;
+      }
+    }
+    console.warn('Access token or refresh token is invalid or expired. ');
     const authStore = useAuthStore();
-    accessStore.setAccessToken(null);
     if (
       preferences.app.loginExpiredMode === 'modal' &&
       accessStore.isAccessChecked

@@ -15,12 +15,8 @@ export class BackendException extends Error {
 }
 
 export function isUnauthorized(error: Error): boolean {
-  if (error instanceof BackendException) {
-    if (error.code === 'UNAUTHORIZED' || error.code === 'HTTP_401') return true
-  }
-  const msg = error.message ?? ''
-  return msg.includes('令牌') || msg.includes('过期') ||
-    msg.includes('请先登录') || msg.includes('会话已失效')
+  if (!(error instanceof BackendException)) return false
+  return error.code === 'UNAUTHORIZED' || error.code === 'HTTP_401'
 }
 
 export function toUserFacing(error: Error): BackendException {

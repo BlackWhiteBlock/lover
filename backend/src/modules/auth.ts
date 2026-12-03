@@ -1,4 +1,4 @@
-import { createHash, randomInt, randomUUID } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -51,6 +51,8 @@ const pnvsLoginSchema = z.object({
   nickname: z.string().trim().min(1).max(30).optional(),
 }).strict();
 const refreshSchema = z.object({ refreshToken: z.string().min(1) }).strict();
+/** 并发刷新共用同一次换发结果的时间。超过后旧刷新令牌才失效。 */
+const REFRESH_REPLAY_SECONDS = 60;
 const patchMeSchema = z.object({
   avatarAssetId: z.string().uuid().optional(),
   coupleCoverAssetId: z.string().uuid().nullable().optional(),
@@ -127,6 +129,34 @@ function normalizePhone(value: string) {
 
 function tokenHash(token: string) {
   return createHash('sha256').update(token).digest('hex');
+}
+
+function replayKey(secret: string) {
+  return createHash('sha256').update(secret).digest();
+}
+
+/** 宽限期内要原样交回同一次换发的刷新令牌，库里只存密文。 */
+function sealReplay(token: string, secret: string) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', replayKey(secret), iv);
+  const encrypted = Buffer.concat([cipher.update(token, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('base64url')}.${tag.toString('base64url')}.${encrypted.toString('base64url')}`;
+}
+
+function openReplay(payload: string, secret: string) {
+  const [iv, tag, encrypted] = payload.split('.');
+  if (!iv || !tag || !encrypted) return null;
+  try {
+    const decipher = createDecipheriv('aes-256-gcm', replayKey(secret), Buffer.from(iv, 'base64url'));
+    decipher.setAuthTag(Buffer.from(tag, 'base64url'));
+    return Buffer.concat([
+      decipher.update(Buffer.from(encrypted, 'base64url')),
+      decipher.final(),
+    ]).toString('utf8');
+  } catch {
+    return null;
+  }
 }
 
 export function registerAuth(app: FastifyInstance, context: AppContext) {
@@ -272,18 +302,47 @@ export function registerAuth(app: FastifyInstance, context: AppContext) {
       throw forbidden('账号已停用');
     }
     const nextRefresh = signRefresh(context, claims.sub, claims.sid);
+    const oldHash = tokenHash(refreshToken);
     // 使用中续期：每次刷新成功，会话再延长一个刷新周期。连续 30 天没有任何请求才会过期。
     const rotated = await db.query(
       `update auth_sessions
-       set refresh_token_hash = $4, last_used_at = now(),
+       set previous_refresh_token_hash = refresh_token_hash,
+           refresh_token_hash = $4,
+           refresh_token_replay = $6,
+           refresh_rotated_at = now(),
+           last_used_at = now(),
            expires_at = now() + make_interval(days => $5)
        where id = $1 and user_id = $2 and refresh_token_hash = $3
          and revoked_at is null and expires_at > now()
        returning id`,
-      [claims.sid, claims.sub, tokenHash(refreshToken), tokenHash(nextRefresh), context.config.jwt.refreshTtlDays],
+      [
+        claims.sid,
+        claims.sub,
+        oldHash,
+        tokenHash(nextRefresh),
+        context.config.jwt.refreshTtlDays,
+        sealReplay(nextRefresh, config.jwt.refreshSecret),
+      ],
     );
-    if (!rotated.rowCount) throw unauthorized('会话已失效');
-    return tokens(context, claims.sub, claims.sid, nextRefresh);
+    if (rotated.rowCount) return tokens(context, claims.sub, claims.sid, nextRefresh);
+    // 切页面会同时发出多条请求。刚换发的旧令牌在短时间内取回同一次的新令牌，不把会话判失效。
+    const replay = await db.query<{ refreshToken: string }>(
+      `update auth_sessions
+       set last_used_at = now(),
+           expires_at = now() + make_interval(days => $4)
+       where id = $1 and user_id = $2
+         and previous_refresh_token_hash = $3
+         and revoked_at is null and expires_at > now()
+         and refresh_rotated_at > now() - make_interval(secs => $5)
+         and refresh_token_replay is not null
+       returning refresh_token_replay as "refreshToken"`,
+      [claims.sid, claims.sub, oldHash, context.config.jwt.refreshTtlDays, REFRESH_REPLAY_SECONDS],
+    );
+    const replayToken = replay.rows[0]?.refreshToken
+      ? openReplay(replay.rows[0].refreshToken, config.jwt.refreshSecret)
+      : null;
+    if (!replayToken) throw unauthorized('会话已失效');
+    return tokens(context, claims.sub, claims.sid, replayToken);
   });
 
   app.post('/api/auth/logout', { preHandler: createAuthHandler(context) }, async (request) => {

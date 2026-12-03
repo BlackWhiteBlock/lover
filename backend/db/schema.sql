@@ -39,3 +39,4 @@
 \ir migrations/031_feedback_tickets.sql
 \ir migrations/032_feedback_source.sql
 \ir migrations/033_feedback_status.sql
+\ir migrations/034_refresh_token_grace.sql
