@@ -11,6 +11,7 @@ import { putStoredObject, saveOutingPlaceImage, signOutingPlaceImage } from '../
 import { buildPlaceImportTemplate, confirmPlaceImport, previewPlaceImport } from '../outing-place-import.js';
 import { createStorageProvider } from '../storage/provider.js';
 import { registerAppReleases } from './app-releases.js';
+import { registerFeedback } from './feedback.js';
 import { registerLegalLinks } from './legal-links.js';
 import type { AppContext } from '../types.js';
 
@@ -1061,6 +1062,7 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
 
   registerAppReleases(app, context, auth);
   registerLegalLinks(app, context, auth);
+  registerFeedback(app, context, auth);
 }
 
 async function setUserDisabled(

@@ -159,6 +159,13 @@ export const additionalOpenApiPaths = {
     ...ok('查看协议地址'),
     ...ok('保存协议地址', 'post'),
   },
+  '/api/feedback': {
+    post: {
+      summary: '官网寄出一条意见',
+      responses: { '201': json },
+    },
+  },
+  '/api/admin/feedback': ok('查询官网寄来的意见'),
   '/api/admin/quotes': {
     ...ok('每日寄语列表'),
     ...ok('创建每日寄语', 'post'),

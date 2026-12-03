@@ -23,6 +23,7 @@ TRUNCATE TABLE
   admin_users,
   app_releases,
   legal_links,
+  feedback_tickets,
   letter_item_reads,
   letter_unread_baselines,
   media_item_reads,

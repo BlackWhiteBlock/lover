@@ -36,3 +36,4 @@
 \ir migrations/028_outing_activity.sql
 \ir migrations/029_app_releases.sql
 \ir migrations/030_legal_links.sql
+\ir migrations/031_feedback_tickets.sql

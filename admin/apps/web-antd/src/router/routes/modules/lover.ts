@@ -45,6 +45,12 @@ const routes: RouteRecordRaw[] = [
     ],
   },
   {
+    component: () => import('#/views/lover/feedback/index.vue'),
+    meta: { icon: 'lucide:inbox', order: 58, title: '工单' },
+    name: 'Feedback',
+    path: '/feedback',
+  },
+  {
     component: () => import('#/views/lover/legal/index.vue'),
     meta: { icon: 'lucide:file-text', order: 55, title: '协议' },
     name: 'LegalLinks',

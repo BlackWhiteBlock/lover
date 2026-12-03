@@ -419,6 +419,20 @@ export interface LegalLinks {
   termsUrl: string;
 }
 
+export interface FeedbackTicket {
+  contact: string;
+  createdAt: string;
+  id: string;
+  message: string;
+  name: string;
+}
+
+export function listFeedback(q?: string) {
+  return requestClient.get<{ items: FeedbackTicket[] }>('/admin/feedback', {
+    params: q ? { q } : {},
+  });
+}
+
 export function getLegalLinks() {
   return requestClient.get<LegalLinks>('/admin/legal-links');
 }
