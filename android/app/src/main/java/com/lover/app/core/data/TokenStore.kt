@@ -1,6 +1,7 @@
 package com.lover.app.core.data
 
 import android.content.Context
+import android.util.Log
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -68,7 +69,11 @@ class TokenStore @Inject constructor(
                         context.sessionDataStore.edit { it.remove(stateKey) }
                     }
                 } else if (persisted != null && decoded == null) {
-                    context.sessionDataStore.edit { it.remove(stateKey) }
+                    // 切到后台后进程被杀掉时，密钥库可能暂时读不出。删掉记录会表现为重新登录。
+                    Log.w(LOG_TAG, "会话暂时无法解密，保留本地记录")
+                    currentAccessToken = null
+                    currentRefreshToken = null
+                    _state.value = AppState(sessionLoaded = true)
                 }
             } finally {
                 if (!_state.value.sessionLoaded) {
@@ -195,5 +200,6 @@ class TokenStore @Inject constructor(
 
     companion object {
         private const val ENCRYPTED_PREFIX = "enc_v1:"
+        private const val LOG_TAG = "LoverSession"
     }
 }

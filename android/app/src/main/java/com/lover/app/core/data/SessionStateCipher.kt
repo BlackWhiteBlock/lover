@@ -3,6 +3,7 @@ package com.lover.app.core.data
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.security.KeyStore
+import java.security.KeyStoreException
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -19,7 +20,14 @@ class SessionStateCipher @Inject constructor() {
 
     private fun getOrCreateKey(): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEY_STORE).apply { load(null) }
-        (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
+        if (keyStore.containsAlias(KEY_ALIAS)) {
+            repeat(3) { attempt ->
+                (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
+                if (attempt < 2) Thread.sleep(80L * (attempt + 1))
+            }
+            // 别名还在却暂时读不出密钥时，不能重新生成。新密钥会让原来的登录记录永远解不开。
+            throw KeyStoreException("session key unavailable")
+        }
 
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEY_STORE).run {
             init(

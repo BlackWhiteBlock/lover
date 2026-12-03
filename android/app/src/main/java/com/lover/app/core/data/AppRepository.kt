@@ -1,6 +1,7 @@
 package com.lover.app.core.data
 
 import android.net.Uri
+import android.util.Log
 import com.lover.app.core.media.ContentMediaResolver
 import com.lover.app.core.media.ResolvedMedia
 import com.lover.app.core.media.VideoThumbnailExtractor
@@ -1041,20 +1042,27 @@ class AppRepository @Inject constructor(
         }
     }
 
-    private suspend fun <T> call(block: suspend () -> T): T =
-        try {
+    private suspend fun <T> call(block: suspend () -> T): T {
+        val sentAccessToken = tokenStore.sessionTokens.accessToken
+        return try {
             block()
         } catch (error: Throwable) {
             val facing = error.toUserFacing(json)
-            if (facing.isUnauthorized()) {
+            val currentAccessToken = tokenStore.sessionTokens.accessToken
+            if (facing.isUnauthorized() && currentAccessToken == sentAccessToken) {
+                Log.w(SESSION_LOG, "未登录且令牌未更新，清除会话 ${facing.message}")
                 runCatching { tokenStore.clearSession() }
+            } else if (facing.isUnauthorized()) {
+                Log.w(SESSION_LOG, "未登录但令牌已更新，保留会话")
             }
             throw facing
         }
+    }
 
     companion object {
         /** Timeline Featured 最多 5 格；Duo/Strip 需 2–3 张。超出部分详情再签。 */
         private const val LIST_SIGNED_ASSET_LIMIT = 5
+        private const val SESSION_LOG = "LoverSession"
 
         fun localMidnightWithOffset(date: String, zoneId: ZoneId = ZoneId.systemDefault()): String =
             LocalDate.parse(date)

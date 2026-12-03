@@ -284,6 +284,7 @@ export function registerAuth(app: FastifyInstance, context: AppContext) {
     try {
       claims = jwt.verify(refreshToken, config.jwt.refreshSecret) as jwt.JwtPayload;
     } catch {
+      request.log.warn({ reason: 'jwt' }, 'refresh rejected');
       throw unauthorized('刷新令牌无效或已过期');
     }
     if (claims.type !== 'refresh' || typeof claims.sub !== 'string' || typeof claims.sid !== 'string') {
@@ -341,7 +342,13 @@ export function registerAuth(app: FastifyInstance, context: AppContext) {
     const replayToken = replay.rows[0]?.refreshToken
       ? openReplay(replay.rows[0].refreshToken, config.jwt.refreshSecret)
       : null;
-    if (!replayToken) throw unauthorized('会话已失效');
+    if (!replayToken) {
+      request.log.warn(
+        { reason: replay.rows[0]?.refreshToken ? 'replay_decrypt' : 'no_session' },
+        'refresh rejected',
+      );
+      throw unauthorized('会话已失效');
+    }
     return tokens(context, claims.sub, claims.sid, replayToken);
   });
 

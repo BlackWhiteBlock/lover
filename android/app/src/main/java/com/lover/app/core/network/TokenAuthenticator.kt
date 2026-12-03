@@ -22,6 +22,7 @@ class TokenAuthenticator @Inject constructor(
     override fun authenticate(route: Route?, response: Response): Request? {
         val failedToken = response.request.bearerToken()
         if (responseCount(response) >= 2) {
+            android.util.Log.w("LoverSession", "刷新重试后仍未授权")
             failedToken?.let { clearMatchingSession(accessToken = it) }
             return null
         }
@@ -61,6 +62,8 @@ class TokenAuthenticator @Inject constructor(
                         }
                 } catch (error: Throwable) {
                     if (error.isPermanentRefreshFailure()) {
+                        val code = (error as? HttpException)?.code()
+                        android.util.Log.w("LoverSession", "刷新被拒绝 HTTP $code ${error.message}")
                         tokenStore.clearSessionIfMatches(
                             accessToken = failedToken,
                             refreshToken = refreshToken,
