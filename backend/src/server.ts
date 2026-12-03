@@ -8,13 +8,6 @@ const config = loadConfig();
 const app = await buildApp(config);
 
 try {
-  await seedReviewAccount(config);
-  app.log.info({ phone: '18900000001' }, 'review account ready');
-} catch (error) {
-  app.log.error(error, 'review account seed failed');
-}
-
-try {
   await app.listen({ host: config.host, port: config.port });
   app.log.info(
     {
@@ -32,6 +25,13 @@ try {
 }
 
 if (!process.exitCode) {
+  void seedReviewAccount(config)
+    .then(() => {
+      app.log.info({ phone: '18900000001' }, 'review account ready');
+    })
+    .catch((error) => {
+      app.log.error(error, 'review account seed failed');
+    });
   void seedOutingPlaceImages(config)
     .then((uploaded) => {
       if (uploaded.length) app.log.info({ places: uploaded }, 'outing place images stored');
