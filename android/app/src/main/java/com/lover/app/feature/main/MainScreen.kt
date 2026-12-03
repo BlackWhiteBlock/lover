@@ -2152,7 +2152,7 @@ private fun LeaveRelationshipPage(
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedRectangle(12.dp))
+                .clip(RoundedCornerShape(12.dp))
                 .clickable(onClick = onAskToLeave)
                 .padding(vertical = 16.dp),
         )

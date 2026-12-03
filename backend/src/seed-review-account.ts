@@ -1,5 +1,8 @@
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { PoolClient } from 'pg';
 import type { Config } from './config.js';
 import { createDatabase, type Database } from './db.js';
@@ -8,7 +11,15 @@ import { REVIEW_PARTNER_PHONE, REVIEW_PHONE } from './review-account.js';
 import { createStorageProvider } from './storage/provider.js';
 import { assertSafeObjectKey } from './storage/object-key.js';
 
-const REVIEW_IMAGE_DIR = path.resolve(process.cwd(), 'assets/review');
+function reviewImageDir() {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    path.resolve(process.cwd(), 'assets/review'),
+    path.resolve(here, '../assets/review'),
+    path.resolve(here, '../../assets/review'),
+  ];
+  return candidates.find((dir) => existsSync(path.join(dir, 'walk.jpg'))) ?? candidates[0]!;
+}
 
 const LOVER_ID = '01890000-0001-4000-8000-000000000001';
 const PARTNER_ID = '01890000-0002-4000-8000-000000000002';
@@ -47,42 +58,47 @@ export async function seedReviewAccount(config: Config) {
       personalName: '我的小宇宙',
     });
     const link = await ensureLink(db, lover, partner);
-    const images = await Promise.all(PORTRAITS.map(async (item) => ({
-      ...item,
-      body: await readFile(path.join(REVIEW_IMAGE_DIR, item.file)),
-    })));
+    const imageDir = reviewImageDir();
+    const images = await Promise.all(PORTRAITS.map(async (item) => {
+      const body = await readFile(path.join(imageDir, item.file));
+      const stamp = createHash('sha256').update(body).digest('hex').slice(0, 8);
+      const base = item.file.replace(/\.jpg$/, '');
+      return { ...item, body, stamp, base };
+    }));
     for (const image of images) {
-      const key = assertSafeObjectKey(`couples/${link.spaceId}/images/2026-05/review-${image.file}`);
-      await ensureObject(config, key, image.body);
+      const key = assertSafeObjectKey(
+        `couples/${link.spaceId}/images/2026-05/review-${image.base}-${image.stamp}.jpg`,
+      );
+      await ensureObject(config, key, image.body, 'image/jpeg');
+      const ownerId = image.by === 'lover' ? lover.id : partner.id;
+      await db.query(
+        `insert into media_assets(
+           id, space_id, owner_id, provider, bucket, object_key, mime_type,
+           expected_size, size_bytes, status, completed_at
+         ) values ($1,$2,$3,$4,$5,$6,'image/jpeg',$7,$7,'ready', now())
+         on conflict (id) do update set
+           object_key = excluded.object_key,
+           mime_type = excluded.mime_type,
+           expected_size = excluded.expected_size,
+           size_bytes = excluded.size_bytes,
+           provider = excluded.provider,
+           bucket = excluded.bucket,
+           status = 'ready',
+           completed_at = now()`,
+        [
+          image.assetId,
+          link.spaceId,
+          ownerId,
+          config.storage.provider,
+          config.storage.provider === 'qiniu' ? config.storage.qiniu.bucket : null,
+          key,
+          image.body.length,
+        ],
+      );
     }
     await db.transaction(async (client) => {
       for (const image of images) {
-        const key = `couples/${link.spaceId}/images/2026-05/review-${image.file}`;
         const ownerId = image.by === 'lover' ? lover.id : partner.id;
-        await client.query(
-          `insert into media_assets(
-             id, space_id, owner_id, provider, bucket, object_key, mime_type,
-             expected_size, size_bytes, status, completed_at
-           ) values ($1,$2,$3,$4,$5,$6,'image/jpeg',$7,$7,'ready', now())
-           on conflict (id) do update set
-             object_key = excluded.object_key,
-             mime_type = excluded.mime_type,
-             expected_size = excluded.expected_size,
-             size_bytes = excluded.size_bytes,
-             provider = excluded.provider,
-             bucket = excluded.bucket,
-             status = 'ready',
-             completed_at = now()`,
-          [
-            image.assetId,
-            link.spaceId,
-            ownerId,
-            config.storage.provider,
-            config.storage.provider === 'qiniu' ? config.storage.qiniu.bucket : null,
-            key,
-            image.body.length,
-          ],
-        );
         await client.query(
           `insert into media_items(
              id, space_id, uploader_id, caption, media_date, ownership, couple_link_id, origin, created_at
@@ -281,19 +297,20 @@ async function ensureLink(db: Database, lover: DemoUser, partner: DemoUser) {
   return { id, spaceId: LOVER_SPACE };
 }
 
-async function ensureObject(config: Config, objectKey: string, body: Buffer) {
+async function ensureObject(config: Config, objectKey: string, body: Buffer, mime: string) {
   const provider = createStorageProvider(config);
   try {
-    await provider.statObject(objectKey);
-    return;
+    const stat = await provider.statObject(objectKey);
+    if (stat.sizeBytes === body.length) return;
+    await provider.deleteObject(objectKey);
   } catch {
     // 对象还不在，下面上传。
   }
   try {
-    await putStoredObject(config, objectKey, body, 'image/png');
+    await putStoredObject(config, objectKey, body, mime);
   } catch (error) {
-    const message = error instanceof Error ? error.message : '';
-    if (!/exist/i.test(message)) throw error;
+    const message = error instanceof Error ? error.message : String(error);
+    if (!/exist/i.test(message)) throw new Error(`审核照片上传失败 ${objectKey}: ${message}`);
   }
 }
 
