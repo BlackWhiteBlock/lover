@@ -2,9 +2,17 @@ import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
 import { fillOutingPlaceCoordinates } from './fill-outing-place-coordinates.js';
 import { seedOutingPlaceImages } from './seed-outing-place-images.js';
+import { seedReviewAccount } from './seed-review-account.js';
 
 const config = loadConfig();
 const app = await buildApp(config);
+
+try {
+  await seedReviewAccount(config);
+  app.log.info({ phone: '18900000001' }, 'review account ready');
+} catch (error) {
+  app.log.error(error, 'review account seed failed');
+}
 
 try {
   await app.listen({ host: config.host, port: config.port });

@@ -21,6 +21,8 @@ TRUNCATE TABLE
   admin_audit_logs,
   admin_sessions,
   admin_users,
+  app_releases,
+  legal_links,
   letter_item_reads,
   letter_unread_baselines,
   media_item_reads,

@@ -14,6 +14,7 @@ import { AppError, badRequest, forbidden, unauthorized } from '../errors.js';
 import { personalSpaceId } from './spaces.js';
 import { presentUserAvatar } from './userAvatar.js';
 import { resolveLegalLinks } from './legal-links.js';
+import { isReviewCode, isReviewPhone, isReviewRequest } from '../review-account.js';
 
 const require = createRequire(import.meta.url);
 const legalDir = path.resolve(process.cwd(), 'legal');
@@ -112,6 +113,14 @@ async function assertPersonalImageAsset(
   }
 }
 
+function reviewRateLimit(max: number, timeWindow: string) {
+  return {
+    max,
+    timeWindow,
+    allowList: (request: FastifyRequest) => isReviewRequest(request),
+  };
+}
+
 function normalizePhone(value: string) {
   return value.replace(/[\s-]/g, '').replace(/^\+?86/, '');
 }
@@ -171,10 +180,12 @@ export function registerAuth(app: FastifyInstance, context: AppContext) {
     config: {
       rateLimit: config.sms.provider === 'dev'
         ? false
-        : { max: 5, timeWindow: '10 minutes' },
+        : reviewRateLimit(5, '10 minutes'),
     },
   }, async (request) => {
     const { phone } = sendSchema.parse(request.body);
+    // 审核账号不发短信。审核人员直接填写固定验证码。
+    if (isReviewPhone(phone)) return { ok: true, cooldownSeconds: 0 };
     // 开发/测试短信模式不限流、不冷却，避免联调反复取码被拦住
     if (config.sms.provider !== 'dev') {
       const recent = await db.query(
@@ -200,9 +211,14 @@ export function registerAuth(app: FastifyInstance, context: AppContext) {
   });
 
   app.post('/api/auth/sms/login', {
-    config: { rateLimit: { max: 10, timeWindow: '10 minutes' } },
+    config: { rateLimit: reviewRateLimit(10, '10 minutes') },
   }, async (request, reply) => {
     const input = loginSchema.parse(request.body);
+    // 固定验证码可重复使用，不消耗短信记录，也不要求先点发送。
+    if (isReviewCode(input.phone, input.code)) {
+      const result = await issueAuthSession(context, input.phone, input.nickname);
+      return reply.code(result.isNewUser ? 201 : 200).send(result);
+    }
     const matches = await db.query<{ id: string; code_hash: string }>(
       `select id, code_hash from sms_codes
        where phone = $1 and consumed_at is null and expires_at > now()
