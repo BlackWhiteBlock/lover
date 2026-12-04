@@ -473,6 +473,28 @@ class MainViewModel @Inject constructor(
             }
     }
 
+    fun sendPhoneCode(phone: String, onSent: (Int) -> Unit) = viewModelScope.launch {
+        runCatching { repository.sendPhoneCode(phone) }
+            .onSuccess { response ->
+                noticeStore.info("验证码已发送")
+                onSent(response.cooldownSeconds.takeIf { it > 0 } ?: 60)
+            }
+            .onFailure { error ->
+                noticeStore.error(error.message ?: "发送失败")
+            }
+    }
+
+    fun changePhone(phone: String, code: String, onDone: () -> Unit) = viewModelScope.launch {
+        runCatching { repository.changePhone(phone, code) }
+            .onSuccess {
+                noticeStore.success("手机号已更换")
+                onDone()
+            }
+            .onFailure { error ->
+                noticeStore.error(error.message ?: "更换失败")
+            }
+    }
+
     fun deleteAccount() = viewModelScope.launch {
         noticeStore.clear()
         runCatching { repository.unregisterPushDevice(LoverPush.savedId(appContext)) }

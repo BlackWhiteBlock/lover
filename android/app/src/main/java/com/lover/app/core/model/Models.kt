@@ -257,6 +257,7 @@ data class AppState(
 @Serializable data class OkResponse(val ok: Boolean)
 
 @Serializable data class DeleteAccountRequest(val confirm: Boolean = true)
+@Serializable data class ChangePhoneRequest(val phone: String, val code: String)
 
 @Serializable data class RegisterPushRequest(val registrationId: String, val platform: String)
 

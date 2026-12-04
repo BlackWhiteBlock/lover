@@ -1328,6 +1328,27 @@ export class AppRepository {
     await this.tokenStore.clearSession()
   }
 
+  async sendPhoneCode(phone: string): Promise<SendSmsResponse> {
+    return this.call(() => this.api.sendPhoneCode({ phone: phone.trim() } as SendSmsRequest))
+  }
+
+  async changePhone(phone: string, code: string): Promise<void> {
+    const patched = await this.call(() => this.api.changePhone({
+      phone: phone.trim(),
+      code: code.trim(),
+    } as LoginRequest))
+    const userJson: JsonMap | null | undefined = patched.user
+    if (!userJson) {
+      throw new BackendException('VALIDATION', '更换失败：服务端未返回用户信息')
+    }
+    const user = User.fromJson(userJson)
+    this.tokenStore.update((s) => {
+      s.user = user
+      return s
+    })
+    await this.refreshAll()
+  }
+
   async deleteAccount(): Promise<void> {
     await this.api.deleteAccount()
     this.mediaCursor = null

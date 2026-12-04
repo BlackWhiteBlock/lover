@@ -368,6 +368,15 @@ extension AppRepository {
         session.clearSession()
     }
 
+    func sendPhoneCode(phone: String) async throws -> SendSmsResponse {
+        try await api.sendPhoneCode(phone: phone)
+    }
+
+    func changePhone(phone: String, code: String) async throws {
+        session.user = try await api.changePhone(phone: phone, code: code)
+        try await refreshHomeEssentials(fetchMe: true)
+    }
+
     func deleteAccount() async throws {
         try await api.deleteAccount()
         mediaUploadTasks.values.forEach { $0.cancel() }

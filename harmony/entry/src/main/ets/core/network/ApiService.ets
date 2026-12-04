@@ -71,6 +71,14 @@ export class ApiService {
     return this.http.post<OkResponse>('api/account/deletion', { confirm: true })
   }
 
+  async sendPhoneCode(request: SendSmsRequest): Promise<SendSmsResponse> {
+    return this.http.post<SendSmsResponse>('api/account/phone/code', request)
+  }
+
+  async changePhone(request: LoginRequest): Promise<PatchMeResponse> {
+    return this.http.post<PatchMeResponse>('api/account/phone', request as Object)
+  }
+
   async registerPushDevice(request: RegisterPushRequest): Promise<OkResponse> {
     return this.http.put<OkResponse>('api/push/device', request as Object)
   }

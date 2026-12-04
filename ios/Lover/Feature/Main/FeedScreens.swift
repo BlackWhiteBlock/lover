@@ -824,6 +824,7 @@ private struct AccountSettingsPage: View {
     let phone: String
     @State private var confirm: String?
     @State private var showRelation = false
+    @State private var showChangePhone = false
     @State private var reason = ""
 
     private var hasPartner: Bool { repository.session.linked }
@@ -848,6 +849,10 @@ private struct AccountSettingsPage: View {
                 }
                 Text("手机号").font(.footnote).foregroundStyle(mood.stone)
                 Text(phone).font(.title2)
+                Button { showChangePhone = true } label: {
+                    settingLine("iphone", "修改手机号", "更换后用新号码登录")
+                }
+                .buttonStyle(.plain)
                 Text("登录").font(.title3).padding(.top, 8)
                 Button {
                     confirm = "logout"
@@ -855,28 +860,33 @@ private struct AccountSettingsPage: View {
                     settingLine("rectangle.portrait.and.arrow.right", "退出登录", "退出后可用手机号再次进入")
                 }
                 .buttonStyle(.plain)
-                Text("关系").font(.title3).padding(.top, 8)
+                Spacer(minLength: 48)
                 if pendingTheirs {
-                    Text("对方提起了分开。").foregroundStyle(mood.stone)
+                    Text("对方提起了分开。")
+                        .font(.footnote)
+                        .foregroundStyle(mood.stone)
+                        .frame(maxWidth: .infinity)
                     Button("我们继续") { Task { await keepTogether() } }
-                        .buttonStyle(LoverPrimaryButtonStyle())
-                    Button("若也决定分开") { confirm = "confirm" }
                         .frame(maxWidth: .infinity)
                         .foregroundStyle(mood.stone)
+                    Button("若也决定分开") { confirm = "confirm" }
+                        .font(.footnote)
+                        .frame(maxWidth: .infinity)
+                        .foregroundStyle(mood.stone.opacity(0.72))
                 } else if pendingMine {
-                    Button { confirm = "cancel" } label: {
-                        settingLine("heart", "收回分开的申请", "对方还没回应")
-                    }
-                    .buttonStyle(.plain)
+                    Text("你提出了分开，还在等对方。")
+                        .font(.footnote)
+                        .foregroundStyle(mood.stone)
+                        .frame(maxWidth: .infinity)
+                    Button("收回这个申请") { confirm = "cancel" }
+                        .frame(maxWidth: .infinity)
+                        .foregroundStyle(mood.stone)
                 } else if hasPartner {
-                    Button { showRelation = true } label: {
-                        settingLine("heart", "解除关系", "若有一天真的要分开")
-                    }
-                    .buttonStyle(.plain)
-                } else {
-                    Text("还没有绑定另一半。").foregroundStyle(mood.stone)
+                    Button("如果有一天真的要分开") { showRelation = true }
+                        .font(.footnote)
+                        .frame(maxWidth: .infinity)
+                        .foregroundStyle(mood.stone.opacity(0.72))
                 }
-                Spacer(minLength: 48)
                 Button("注销账号") {
                     confirm = hasPartner ? "delete-blocked" : "delete"
                 }
@@ -886,6 +896,9 @@ private struct AccountSettingsPage: View {
             .padding(20)
         }
         .background(mood.background.ignoresSafeArea())
+        .fullScreenCover(isPresented: $showChangePhone) {
+            ChangePhonePage()
+        }
         .fullScreenCover(isPresented: $showRelation) {
             LeaveRelationshipPage(reason: $reason) { note in
                 showRelation = false
@@ -980,6 +993,87 @@ private struct AccountSettingsPage: View {
     private func leave(_ note: String) async {
         do { try await repository.requestUnbinding(reason: note.nilIfEmpty) }
         catch { notices.error((error as? BackendError)?.message ?? "操作失败") }
+    }
+}
+
+private struct ChangePhonePage: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.mood) private var mood
+    @Environment(AppRepository.self) private var repository
+    @Environment(NoticeCenter.self) private var notices
+    @State private var phone = ""
+    @State private var code = ""
+    @State private var cooldown = 0
+    @State private var busy = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Button { dismiss() } label: {
+                    Image(systemName: "chevron.left").foregroundStyle(mood.soft)
+                }
+                Text("修改手机号").font(.system(size: 28, weight: .semibold, design: .serif)).foregroundStyle(mood.soft)
+                Spacer()
+            }
+            Text("验证码会发到新号码上。更换后，用新号码登录。")
+                .foregroundStyle(mood.stone)
+            SoftField(label: "新手机号", text: $phone, placeholder: "请输入新手机号", keyboard: .phonePad, limit: 11)
+            HStack(alignment: .bottom, spacing: 10) {
+                SoftField(label: "验证码", text: $code, keyboard: .numberPad, limit: 6)
+                Button(cooldown > 0 ? "\(cooldown)s" : "获取") {
+                    Task { await sendCode() }
+                }
+                .buttonStyle(LoverTonalButtonStyle())
+                .disabled(phone.count != 11 || cooldown > 0 || busy)
+            }
+            Button(busy ? "更换中…" : "确认更换") {
+                Task { await submit() }
+            }
+            .buttonStyle(LoverPrimaryButtonStyle())
+            .disabled(phone.count != 11 || code.count != 6 || busy)
+            Spacer()
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(mood.background.ignoresSafeArea())
+        .onChange(of: phone) { _, value in
+            let digits = value.filter(\.isNumber)
+            if digits != value { phone = String(digits.prefix(11)) }
+        }
+        .onChange(of: code) { _, value in
+            let digits = value.filter(\.isNumber)
+            if digits != value { code = String(digits.prefix(6)) }
+        }
+    }
+
+    private func sendCode() async {
+        busy = true
+        defer { busy = false }
+        do {
+            let response = try await repository.sendPhoneCode(phone: phone)
+            notices.info("验证码已发送")
+            let seconds = (response.cooldownSeconds ?? 0) > 0 ? (response.cooldownSeconds ?? 60) : 60
+            cooldown = seconds
+            while cooldown > 0 {
+                try? await Task.sleep(for: .seconds(1))
+                if Task.isCancelled { return }
+                cooldown -= 1
+            }
+        } catch {
+            notices.error((error as? BackendError)?.message ?? "发送失败")
+        }
+    }
+
+    private func submit() async {
+        busy = true
+        defer { busy = false }
+        do {
+            try await repository.changePhone(phone: phone, code: code)
+            notices.info("手机号已更换")
+            dismiss()
+        } catch {
+            notices.error((error as? BackendError)?.message ?? "更换失败")
+        }
     }
 }
 

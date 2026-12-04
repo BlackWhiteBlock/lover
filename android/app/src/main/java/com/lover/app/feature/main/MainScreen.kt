@@ -42,6 +42,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -70,6 +71,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -1819,6 +1821,7 @@ private fun ProfilePage(
     var documentUrl by rememberSaveable { mutableStateOf("") }
     var showFeedback by rememberSaveable { mutableStateOf(false) }
     var showAccount by rememberSaveable { mutableStateOf(false) }
+    var showChangePhone by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         runCatching { viewModel.legalLinks() }.onSuccess { links ->
             if (links.termsUrl.isNotBlank()) termsUrl = links.termsUrl
@@ -1892,6 +1895,12 @@ private fun ProfilePage(
                 )
             }
         }
+        item { Spacer(Modifier.height(20.dp)); Text("账号", style = MaterialTheme.typography.titleLarge) }
+        item {
+            SettingRow(Icons.Rounded.Person, "账号", maskPhone(state.user?.phone.orEmpty())) {
+                showAccount = true
+            }
+        }
         item { Spacer(Modifier.height(20.dp)); Text("关于 Lover", style = MaterialTheme.typography.titleLarge) }
         item {
             SettingRow(Icons.AutoMirrored.Rounded.Article, "用户协议", "查看用户协议") {
@@ -1908,11 +1917,6 @@ private fun ProfilePage(
         item {
             SettingRow(Icons.AutoMirrored.Rounded.Chat, "意见反馈", "帮助我们做得更好") {
                 showFeedback = true
-            }
-        }
-        item {
-            SettingRow(Icons.Rounded.Person, "账号", maskPhone(state.user?.phone.orEmpty())) {
-                showAccount = true
             }
         }
         item {
@@ -1972,7 +1976,6 @@ private fun ProfilePage(
         AccountPage(
             phone = maskPhone(state.user?.phone.orEmpty()),
             hasPartner = hasPartner,
-            partnerName = partner?.nickname.orEmpty(),
             pendingMine = hasPartner && pending != null && pending.requestedBy == state.user?.id,
             pendingTheirs = hasPartner && pending != null && pending.requestedBy != state.user?.id,
             onBack = { showAccount = false },
@@ -1981,7 +1984,17 @@ private fun ProfilePage(
             onCancelLeave = { confirm = "cancel" },
             onKeep = { pending?.id?.let(onCancelUnbinding) },
             onAcceptLeave = { confirm = "confirm" },
+            onChangePhone = { showChangePhone = true },
             onDelete = { confirm = "delete" },
+        )
+    }
+    if (showChangePhone) {
+        ChangePhonePage(
+            onBack = { showChangePhone = false },
+            onSendCode = { phone, onSent -> viewModel.sendPhoneCode(phone, onSent) },
+            onSubmit = { phone, code ->
+                viewModel.changePhone(phone, code) { showChangePhone = false }
+            },
         )
     }
     if (showRelation && hasPartner) {
@@ -2138,7 +2151,6 @@ private fun ProfilePage(
 private fun AccountPage(
     phone: String,
     hasPartner: Boolean,
-    partnerName: String,
     pendingMine: Boolean,
     pendingTheirs: Boolean,
     onBack: () -> Unit,
@@ -2147,6 +2159,7 @@ private fun AccountPage(
     onCancelLeave: () -> Unit,
     onKeep: () -> Unit,
     onAcceptLeave: () -> Unit,
+    onChangePhone: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val mood = LocalMood.current
@@ -2168,36 +2181,123 @@ private fun AccountPage(
         Spacer(Modifier.height(8.dp))
         Text("手机号", style = MaterialTheme.typography.labelLarge, color = mood.stone)
         Text(phone.ifBlank { "未记录" }, style = MaterialTheme.typography.titleLarge)
-        Spacer(Modifier.height(18.dp))
+        SettingRow(Icons.Rounded.Smartphone, "修改手机号", "更换后用新号码登录") { onChangePhone() }
+        Spacer(Modifier.height(8.dp))
         Text("登录", style = MaterialTheme.typography.titleMedium)
         SettingRow(Icons.Rounded.Logout, "退出登录", "退出后可用手机号再次进入") { onLogout() }
-        Spacer(Modifier.height(8.dp))
-        Text("关系", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.weight(1f))
         when {
             pendingTheirs -> {
-                Text("对方提起了分开。", color = mood.stone, modifier = Modifier.padding(vertical = 8.dp))
-                Button(
-                    onClick = onKeep,
+                Text(
+                    "对方提起了分开。",
+                    color = mood.stone,
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = mood.soft),
-                ) { Text("我们继续") }
+                )
+                TextButton(onClick = onKeep, modifier = Modifier.fillMaxWidth()) {
+                    Text("我们继续", color = mood.stone)
+                }
                 TextButton(onClick = onAcceptLeave, modifier = Modifier.fillMaxWidth()) {
-                    Text("若也决定分开", color = mood.stone)
+                    Text("若也决定分开", color = mood.stone.copy(alpha = 0.72f))
                 }
             }
-            pendingMine -> SettingRow(Icons.Rounded.FavoriteBorder, "收回分开的申请", "对方还没回应") { onCancelLeave() }
-            hasPartner -> SettingRow(
-                Icons.Rounded.FavoriteBorder,
-                "解除关系",
-                if (partnerName.isBlank()) "若有一天真的要分开" else "和 $partnerName",
-            ) { onLeave() }
-            else -> Text("还没有绑定另一半。", color = mood.stone, modifier = Modifier.padding(vertical = 8.dp))
+            pendingMine -> {
+                Text(
+                    "你提出了分开，还在等对方。",
+                    color = mood.stone,
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                TextButton(onClick = onCancelLeave, modifier = Modifier.fillMaxWidth()) {
+                    Text("收回这个申请", color = mood.stone)
+                }
+            }
+            hasPartner -> {
+                Text(
+                    "如果有一天真的要分开",
+                    color = mood.stone.copy(alpha = 0.72f),
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onLeave)
+                        .padding(vertical = 8.dp),
+                )
+            }
         }
-        Spacer(Modifier.weight(1f))
         TextButton(onClick = onDelete, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-            Text("注销账号", color = mood.stone)
+            Text("注销账号", color = mood.stone.copy(alpha = 0.72f))
         }
+    }
+}
+
+@Composable
+private fun ChangePhonePage(
+    onBack: () -> Unit,
+    onSendCode: (String, (Int) -> Unit) -> Unit,
+    onSubmit: (String, String) -> Unit,
+) {
+    val mood = LocalMood.current
+    var phone by rememberSaveable { mutableStateOf("") }
+    var code by rememberSaveable { mutableStateOf("") }
+    var cooldown by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(cooldown) {
+        if (cooldown <= 0) return@LaunchedEffect
+        delay(1_000)
+        cooldown -= 1
+    }
+    BackHandler(onBack = onBack)
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(mood.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = mood.accent)
+            }
+            Text("修改手机号", style = MaterialTheme.typography.headlineMedium, color = mood.accent)
+        }
+        Spacer(Modifier.height(12.dp))
+        Text("验证码会发到新号码上。更换后，用新号码登录。", color = mood.stone)
+        Spacer(Modifier.height(16.dp))
+        SoftTextField(
+            value = phone,
+            onValueChange = { phone = it.filter(Char::isDigit).take(11) },
+            label = "新手机号",
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SoftTextField(
+                value = code,
+                onValueChange = { code = it.filter(Char::isDigit).take(6) },
+                label = "验证码",
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(10.dp))
+            FilledTonalButton(
+                onClick = { onSendCode(phone) { seconds -> cooldown = seconds } },
+                enabled = phone.length == 11 && cooldown == 0,
+            ) {
+                Text(if (cooldown > 0) "${cooldown}s" else "获取")
+            }
+        }
+        Spacer(Modifier.height(20.dp))
+        Button(
+            onClick = { onSubmit(phone, code) },
+            enabled = phone.length == 11 && code.length == 6,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(22.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = mood.soft),
+        ) { Text("确认更换") }
     }
 }
 

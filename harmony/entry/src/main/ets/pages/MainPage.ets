@@ -1570,6 +1570,11 @@ struct ProfileTabContent {
   @State legalUrl: string = ''
   @State feedbackOpen: boolean = false
   @State accountOpen: boolean = false
+  @State phoneEditor: boolean = false
+  @State nextPhone: string = ''
+  @State phoneCode: string = ''
+  @State phoneCooldown: number = 0
+  private phoneTimer: number = -1
   private vm: AppViewModel = AppViewModel.getInstance()
 
   aboutToAppear(): void {
@@ -1880,6 +1885,9 @@ struct ProfileTabContent {
       if (this.accountOpen) {
         this.AccountOverlay()
       }
+      if (this.phoneEditor) {
+        this.PhoneChangeOverlay()
+      }
       if (this.relationOpen && this.hasPartner()) {
         this.RelationOverlay()
       }
@@ -2150,6 +2158,13 @@ struct ProfileTabContent {
             .fontFamily(Fonts.LATO)
             .fontColor(this.mood.onSurface)
             .width('100%')
+          ProfileSettingRow({
+            mood: this.mood,
+            title: '修改手机号',
+            detail: '更换后用新号码登录',
+            iconGlyph: '☎',
+            onTap: () => { this.phoneEditor = true },
+          })
           Text('登录')
             .fontSize(FontSizes.titleMedium)
             .fontFamily(Fonts.GARAMOND)
@@ -2163,33 +2178,38 @@ struct ProfileTabContent {
             iconGlyph: '↪',
             onTap: () => { this.confirmAction = 'logout' },
           })
-          Text('关系')
-            .fontSize(FontSizes.titleMedium)
-            .fontFamily(Fonts.GARAMOND)
-            .fontColor(this.mood.onSurface)
-            .width('100%')
-            .margin({ top: 8 })
           if (this.hasPartner() && this.pendingUnbind() !== null &&
             this.pendingUnbind()!.requestedBy === this.vm.data.user?.id) {
-            ProfileSettingRow({
-              mood: this.mood,
-              title: '收回分开的申请',
-              detail: '对方还没回应',
-              iconGlyph: '♡',
-              onTap: () => { this.confirmAction = 'cancel' },
-            })
-          } else if (this.hasPartner() && this.pendingUnbind() !== null) {
-            Text('对方提起了分开。')
-              .fontSize(FontSizes.bodyMedium)
+            Text('你提出了分开，还在等对方。')
+              .fontSize(FontSizes.bodySmall)
               .fontFamily(Fonts.LATO)
               .fontColor(this.mood.stone)
+              .textAlign(TextAlign.Center)
               .width('100%')
-            Button('我们继续')
-              .width('100%')
-              .height(44)
-              .backgroundColor(this.mood.soft)
-              .fontColor(this.mood.onSurface)
+              .padding({ top: 28 })
+            Text('收回这个申请')
+              .fontSize(FontSizes.bodySmall)
               .fontFamily(Fonts.LATO)
+              .fontColor(this.mood.stone)
+              .textAlign(TextAlign.Center)
+              .width('100%')
+              .padding({ top: 8, bottom: 8 })
+              .onClick(() => { this.confirmAction = 'cancel' })
+          } else if (this.hasPartner() && this.pendingUnbind() !== null) {
+            Text('对方提起了分开。')
+              .fontSize(FontSizes.bodySmall)
+              .fontFamily(Fonts.LATO)
+              .fontColor(this.mood.stone)
+              .textAlign(TextAlign.Center)
+              .width('100%')
+              .padding({ top: 28 })
+            Text('我们继续')
+              .fontSize(FontSizes.bodySmall)
+              .fontFamily(Fonts.LATO)
+              .fontColor(this.mood.stone)
+              .textAlign(TextAlign.Center)
+              .width('100%')
+              .padding({ top: 8, bottom: 4 })
               .onClick(() => {
                 const id = this.pendingUnbind()?.id
                 if (id) {
@@ -2200,23 +2220,20 @@ struct ProfileTabContent {
               .fontSize(FontSizes.bodySmall)
               .fontFamily(Fonts.LATO)
               .fontColor(this.mood.stone)
+              .opacity(0.72)
               .textAlign(TextAlign.Center)
               .width('100%')
               .onClick(() => { this.confirmAction = 'confirm' })
           } else if (this.hasPartner()) {
-            ProfileSettingRow({
-              mood: this.mood,
-              title: '解除关系',
-              detail: '若有一天真的要分开',
-              iconGlyph: '♡',
-              onTap: () => { this.relationOpen = true },
-            })
-          } else {
-            Text('还没有绑定另一半。')
-              .fontSize(FontSizes.bodyMedium)
+            Text('如果有一天真的要分开')
+              .fontSize(FontSizes.bodySmall)
               .fontFamily(Fonts.LATO)
               .fontColor(this.mood.stone)
+              .opacity(0.72)
+              .textAlign(TextAlign.Center)
               .width('100%')
+              .padding({ top: 36, bottom: 8 })
+              .onClick(() => { this.relationOpen = true })
           }
           Text('注销账号')
             .fontSize(FontSizes.bodySmall)
@@ -2239,5 +2256,115 @@ struct ProfileTabContent {
     .width('100%')
     .height('100%')
     .backgroundColor(this.mood.background)
+  }
+
+  @Builder
+  PhoneChangeOverlay() {
+    Column() {
+      Scroll() {
+        Column({ space: 12 }) {
+          Text('返回')
+            .fontSize(FontSizes.bodyMedium)
+            .fontFamily(Fonts.LATO)
+            .fontColor(this.mood.stone)
+            .padding({ top: 8, bottom: 8 })
+            .onClick(() => { this.phoneEditor = false })
+          Text('修改手机号')
+            .fontSize(FontSizes.headlineMedium)
+            .fontFamily(Fonts.GARAMOND)
+            .fontColor(this.mood.accent)
+            .width('100%')
+          Text('验证码会发到新号码上。更换后，用新号码登录。')
+            .fontSize(FontSizes.bodyMedium)
+            .fontFamily(Fonts.LATO)
+            .fontColor(this.mood.stone)
+            .width('100%')
+          SoftTextField({
+            mood: this.mood,
+            label: '新手机号',
+            value: $nextPhone,
+            placeholder: '请输入新手机号',
+            maxLength: 11,
+            inputType: InputType.PhoneNumber,
+          })
+          Row({ space: 10 }) {
+            Column() {
+              SoftTextField({
+                mood: this.mood,
+                label: '验证码',
+                value: $phoneCode,
+                placeholder: '',
+                maxLength: 6,
+                inputType: InputType.Number,
+              })
+            }
+            .layoutWeight(1)
+            Button(this.phoneCooldown > 0 ? `${this.phoneCooldown}s` : '获取')
+              .height(56)
+              .margin({ top: 8 })
+              .enabled(this.nextPhone.length === 11 && this.phoneCooldown === 0)
+              .onClick(() => { void this.sendPhoneCode() })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Bottom)
+          Button('确认更换')
+            .width('100%')
+            .height(48)
+            .margin({ top: 12 })
+            .enabled(this.nextPhone.length === 11 && this.phoneCode.length === 6)
+            .backgroundColor(this.mood.soft)
+            .fontColor(this.mood.onSurface)
+            .onClick(() => { void this.submitPhoneChange() })
+        }
+        .width('100%')
+        .padding({ left: 20, right: 20, bottom: 24 })
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .scrollBar(BarState.Off)
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(this.mood.background)
+  }
+
+  private async sendPhoneCode(): Promise<void> {
+    if (this.nextPhone.length !== 11 || this.phoneCooldown > 0) {
+      return
+    }
+    try {
+      const resp = await this.vm.repository.sendPhoneCode(this.nextPhone)
+      this.vm.errorMessage = null
+      this.phoneCooldown = resp.cooldownSeconds > 0 ? resp.cooldownSeconds : 60
+      if (this.phoneTimer !== -1) {
+        clearInterval(this.phoneTimer)
+      }
+      this.phoneTimer = setInterval(() => {
+        this.phoneCooldown--
+        if (this.phoneCooldown <= 0) {
+          clearInterval(this.phoneTimer)
+          this.phoneTimer = -1
+        }
+      }, 1000)
+    } catch (error) {
+      this.vm.errorMessage = error instanceof Error ? error.message : '发送失败'
+      this.vm.bumpUi()
+    }
+  }
+
+  private async submitPhoneChange(): Promise<void> {
+    if (this.nextPhone.length !== 11 || this.phoneCode.length !== 6) {
+      return
+    }
+    try {
+      await this.vm.repository.changePhone(this.nextPhone, this.phoneCode)
+      this.phoneEditor = false
+      this.nextPhone = ''
+      this.phoneCode = ''
+      this.vm.errorMessage = null
+    } catch (error) {
+      this.vm.errorMessage = error instanceof Error ? error.message : '更换失败'
+      this.vm.bumpUi()
+    }
   }
 }

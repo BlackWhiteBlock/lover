@@ -897,6 +897,15 @@ class AppRepository @Inject constructor(
         tokenStore.clearSession()
     }
 
+    suspend fun sendPhoneCode(phone: String): SendSmsResponse =
+        call { api.sendPhoneCode(SendSmsRequest(phone.trim())) }
+
+    suspend fun changePhone(phone: String, code: String) {
+        val user = call { api.changePhone(ChangePhoneRequest(phone.trim(), code.trim())) }.user
+        tokenStore.update { it.copy(user = user) }
+        refreshAll()
+    }
+
     suspend fun deleteAccount() {
         call { api.deleteAccount(DeleteAccountRequest()) }
         letterHistoryFilter = "all"

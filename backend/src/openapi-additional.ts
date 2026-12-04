@@ -163,6 +163,8 @@ export const additionalOpenApiPaths = {
     ...ok('查看审核账号开关'),
     ...ok('保存审核账号开关', 'post'),
   },
+  '/api/account/phone/code': ok('发送更换手机号验证码', 'post'),
+  '/api/account/phone': ok('更换手机号', 'post'),
   '/api/account/deletion': ok('注销账号', 'post'),
   '/api/feedback': {
     post: {

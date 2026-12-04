@@ -307,6 +307,15 @@ final class APIClient {
         _ = try await sendJSON(DiscardBody.self, method: "POST", path: "api/account/deletion", body: ConfirmDelete(confirm: true))
     }
 
+    func sendPhoneCode(phone: String) async throws -> SendSmsResponse {
+        try await send(SendSmsResponse.self, method: "POST", path: "api/account/phone/code", body: ["phone": phone])
+    }
+
+    func changePhone(phone: String, code: String) async throws -> User {
+        struct Response: Decodable { let user: User }
+        return try await send(Response.self, method: "POST", path: "api/account/phone", body: ["phone": phone, "code": code]).user
+    }
+
     func createBind(phone: String) async throws -> OutgoingBind {
         try await sendJSON(OutgoingBind.self, method: "POST", path: "api/couple-binds", body: ["phone": phone])
     }
