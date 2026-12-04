@@ -850,7 +850,7 @@ private struct AccountSettingsPage: View {
                 Text("手机号").font(.footnote).foregroundStyle(mood.stone)
                 Text(phone).font(.title2)
                 Button { showChangePhone = true } label: {
-                    settingLine("iphone", "修改手机号", "更换后用新号码登录")
+                    settingLine("iphone", "修改手机号", "先验证当前号码，再验证新号码")
                 }
                 .buttonStyle(.plain)
                 Text("登录").font(.title3).padding(.top, 8)
@@ -897,7 +897,7 @@ private struct AccountSettingsPage: View {
         }
         .background(mood.background.ignoresSafeArea())
         .fullScreenCover(isPresented: $showChangePhone) {
-            ChangePhonePage()
+            ChangePhonePage(currentPhone: phone)
         }
         .fullScreenCover(isPresented: $showRelation) {
             LeaveRelationshipPage(reason: $reason) { note in
@@ -1001,37 +1001,73 @@ private struct ChangePhonePage: View {
     @Environment(\.mood) private var mood
     @Environment(AppRepository.self) private var repository
     @Environment(NoticeCenter.self) private var notices
+    let currentPhone: String
+    @State private var step = 0
+    @State private var proof = ""
+    @State private var currentCode = ""
     @State private var phone = ""
     @State private var code = ""
-    @State private var cooldown = 0
+    @State private var currentCooldown = 0
+    @State private var nextCooldown = 0
     @State private var busy = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Button { dismiss() } label: {
+                Button {
+                    if step == 1 { step = 0 } else { dismiss() }
+                } label: {
                     Image(systemName: "chevron.left").foregroundStyle(mood.soft)
                 }
                 Text("修改手机号").font(.system(size: 28, weight: .semibold, design: .serif)).foregroundStyle(mood.soft)
                 Spacer()
             }
-            Text("验证码会发到新号码上。更换后，用新号码登录。")
-                .foregroundStyle(mood.stone)
-            SoftField(label: "新手机号", text: $phone, placeholder: "请输入新手机号", keyboard: .phonePad, limit: 11)
-            HStack(alignment: .bottom, spacing: 10) {
-                SoftField(label: "验证码", text: $code, keyboard: .numberPad, limit: 6)
-                Button(cooldown > 0 ? "\(cooldown)s" : "获取") {
-                    Task { await sendCode() }
+            if step == 0 {
+                Text("先验证当前手机号。验证码会发到这个号码上。")
+                    .foregroundStyle(mood.stone)
+                Text(currentPhone.isEmpty ? "未记录" : currentPhone)
+                    .font(.title2)
+                if proof.isEmpty {
+                    HStack(alignment: .bottom, spacing: 10) {
+                        SoftField(label: "验证码", text: $currentCode, keyboard: .numberPad, limit: 6)
+                        Button(currentCooldown > 0 ? "\(currentCooldown)s" : "获取") {
+                            Task { await sendCurrentCode() }
+                        }
+                        .buttonStyle(LoverTonalButtonStyle())
+                        .disabled(currentCooldown > 0 || busy)
+                    }
+                    Button("下一步") { Task { await verifyCurrent() } }
+                        .buttonStyle(LoverPrimaryButtonStyle())
+                        .disabled(currentCode.count != 6 || busy)
+                } else {
+                    Text("当前手机号已验证").foregroundStyle(mood.stone)
+                    Button("下一步") { step = 1 }
+                        .buttonStyle(LoverPrimaryButtonStyle())
+                    Button("重新验证") { proof = "" }
+                        .frame(maxWidth: .infinity)
+                        .foregroundStyle(mood.stone)
                 }
-                .buttonStyle(LoverTonalButtonStyle())
-                .disabled(phone.count != 11 || cooldown > 0 || busy)
+                Spacer()
+                Text("如果这个号码已经收不到短信，请发邮件至 zhouzhuheyuan@zzhysmart.cn")
+                    .font(.footnote)
+                    .foregroundStyle(mood.stone.opacity(0.72))
+            } else {
+                Text("再验证新手机号。更换后，用新号码登录。")
+                    .foregroundStyle(mood.stone)
+                SoftField(label: "新手机号", text: $phone, placeholder: "请输入新手机号", keyboard: .phonePad, limit: 11)
+                HStack(alignment: .bottom, spacing: 10) {
+                    SoftField(label: "验证码", text: $code, keyboard: .numberPad, limit: 6)
+                    Button(nextCooldown > 0 ? "\(nextCooldown)s" : "获取") {
+                        Task { await sendNewCode() }
+                    }
+                    .buttonStyle(LoverTonalButtonStyle())
+                    .disabled(phone.count != 11 || nextCooldown > 0 || busy)
+                }
+                Button(busy ? "更换中…" : "确认更换") { Task { await submit() } }
+                    .buttonStyle(LoverPrimaryButtonStyle())
+                    .disabled(phone.count != 11 || code.count != 6 || busy)
+                Spacer()
             }
-            Button(busy ? "更换中…" : "确认更换") {
-                Task { await submit() }
-            }
-            .buttonStyle(LoverPrimaryButtonStyle())
-            .disabled(phone.count != 11 || code.count != 6 || busy)
-            Spacer()
         }
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -1044,23 +1080,47 @@ private struct ChangePhonePage: View {
             let digits = value.filter(\.isNumber)
             if digits != value { code = String(digits.prefix(6)) }
         }
+        .onChange(of: currentCode) { _, value in
+            let digits = value.filter(\.isNumber)
+            if digits != value { currentCode = String(digits.prefix(6)) }
+        }
     }
 
-    private func sendCode() async {
+    private func sendCurrentCode() async {
+        busy = true
+        do {
+            let response = try await repository.sendCurrentPhoneCode()
+            busy = false
+            notices.info("验证码已发送")
+            await countDown(response.cooldownSeconds ?? 0) { currentCooldown = $0 }
+        } catch {
+            busy = false
+            notices.error((error as? BackendError)?.message ?? "发送失败")
+        }
+    }
+
+    private func verifyCurrent() async {
         busy = true
         defer { busy = false }
         do {
-            let response = try await repository.sendPhoneCode(phone: phone)
-            notices.info("验证码已发送")
-            let seconds = (response.cooldownSeconds ?? 0) > 0 ? (response.cooldownSeconds ?? 60) : 60
-            cooldown = seconds
-            while cooldown > 0 {
-                try? await Task.sleep(for: .seconds(1))
-                if Task.isCancelled { return }
-                cooldown -= 1
-            }
+            proof = try await repository.verifyCurrentPhone(code: currentCode)
+            currentCode = ""
+            step = 1
         } catch {
-            notices.error((error as? BackendError)?.message ?? "发送失败")
+            notices.error((error as? BackendError)?.message ?? "验证失败")
+        }
+    }
+
+    private func sendNewCode() async {
+        busy = true
+        do {
+            let response = try await repository.sendPhoneCode(phone: phone, proof: proof)
+            busy = false
+            notices.info("验证码已发送")
+            await countDown(response.cooldownSeconds ?? 0) { nextCooldown = $0 }
+        } catch {
+            busy = false
+            notePhoneError(error, fallback: "发送失败")
         }
     }
 
@@ -1068,11 +1128,31 @@ private struct ChangePhonePage: View {
         busy = true
         defer { busy = false }
         do {
-            try await repository.changePhone(phone: phone, code: code)
+            try await repository.changePhone(phone: phone, code: code, proof: proof)
             notices.info("手机号已更换")
             dismiss()
         } catch {
-            notices.error((error as? BackendError)?.message ?? "更换失败")
+            notePhoneError(error, fallback: "更换失败")
+        }
+    }
+
+    private func notePhoneError(_ error: Error, fallback: String) {
+        let message = (error as? BackendError)?.message ?? fallback
+        if message.contains("请先验证当前手机号") {
+            proof = ""
+            step = 0
+        }
+        notices.error(message)
+    }
+
+    private func countDown(_ seconds: Int, assign: (Int) -> Void) async {
+        var left = seconds > 0 ? seconds : 60
+        assign(left)
+        while left > 0 {
+            try? await Task.sleep(for: .seconds(1))
+            if Task.isCancelled { return }
+            left -= 1
+            assign(left)
         }
     }
 }

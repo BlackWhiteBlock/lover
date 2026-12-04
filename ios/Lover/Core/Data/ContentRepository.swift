@@ -368,12 +368,20 @@ extension AppRepository {
         session.clearSession()
     }
 
-    func sendPhoneCode(phone: String) async throws -> SendSmsResponse {
-        try await api.sendPhoneCode(phone: phone)
+    func sendCurrentPhoneCode() async throws -> SendSmsResponse {
+        try await api.sendCurrentPhoneCode()
     }
 
-    func changePhone(phone: String, code: String) async throws {
-        session.user = try await api.changePhone(phone: phone, code: code)
+    func verifyCurrentPhone(code: String) async throws -> String {
+        try await api.verifyCurrentPhone(code: code)
+    }
+
+    func sendPhoneCode(phone: String, proof: String) async throws -> SendSmsResponse {
+        try await api.sendPhoneCode(phone: phone, proof: proof)
+    }
+
+    func changePhone(phone: String, code: String, proof: String) async throws {
+        session.user = try await api.changePhone(phone: phone, code: code, proof: proof)
         try await refreshHomeEssentials(fetchMe: true)
     }
 

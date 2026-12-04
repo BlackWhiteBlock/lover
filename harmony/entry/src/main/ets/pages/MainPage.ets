@@ -1571,9 +1571,14 @@ struct ProfileTabContent {
   @State feedbackOpen: boolean = false
   @State accountOpen: boolean = false
   @State phoneEditor: boolean = false
+  @State phoneStep: number = 0
+  @State currentCode: string = ''
+  @State phoneProof: string = ''
   @State nextPhone: string = ''
   @State phoneCode: string = ''
+  @State currentCooldown: number = 0
   @State phoneCooldown: number = 0
+  private currentTimer: number = -1
   private phoneTimer: number = -1
   private vm: AppViewModel = AppViewModel.getInstance()
 
@@ -2161,7 +2166,7 @@ struct ProfileTabContent {
           ProfileSettingRow({
             mood: this.mood,
             title: '修改手机号',
-            detail: '更换后用新号码登录',
+            detail: '先验证当前号码，再验证新号码',
             iconGlyph: '☎',
             onTap: () => { this.phoneEditor = true },
           })
@@ -2268,53 +2273,124 @@ struct ProfileTabContent {
             .fontFamily(Fonts.LATO)
             .fontColor(this.mood.stone)
             .padding({ top: 8, bottom: 8 })
-            .onClick(() => { this.phoneEditor = false })
+            .onClick(() => { this.backFromPhoneChange() })
           Text('修改手机号')
             .fontSize(FontSizes.headlineMedium)
             .fontFamily(Fonts.GARAMOND)
             .fontColor(this.mood.accent)
             .width('100%')
-          Text('验证码会发到新号码上。更换后，用新号码登录。')
-            .fontSize(FontSizes.bodyMedium)
-            .fontFamily(Fonts.LATO)
-            .fontColor(this.mood.stone)
-            .width('100%')
-          SoftTextField({
-            mood: this.mood,
-            label: '新手机号',
-            value: $nextPhone,
-            placeholder: '请输入新手机号',
-            maxLength: 11,
-            inputType: InputType.PhoneNumber,
-          })
-          Row({ space: 10 }) {
-            Column() {
-              SoftTextField({
-                mood: this.mood,
-                label: '验证码',
-                value: $phoneCode,
-                placeholder: '',
-                maxLength: 6,
-                inputType: InputType.Number,
-              })
+          if (this.phoneStep === 0) {
+            Text('先验证当前手机号。验证码会发到这个号码上。')
+              .fontSize(FontSizes.bodyMedium)
+              .fontFamily(Fonts.LATO)
+              .fontColor(this.mood.stone)
+              .width('100%')
+            Text(this.maskPhone(this.vm.data.user?.phone ?? ''))
+              .fontSize(FontSizes.titleLarge)
+              .fontFamily(Fonts.LATO)
+              .fontColor(this.mood.onSurface)
+              .width('100%')
+            if (this.phoneProof.length === 0) {
+              Row({ space: 10 }) {
+                Column() {
+                  SoftTextField({
+                    mood: this.mood,
+                    label: '验证码',
+                    value: $currentCode,
+                    placeholder: '',
+                    maxLength: 6,
+                    inputType: InputType.Number,
+                  })
+                }
+                .layoutWeight(1)
+                Button(this.currentCooldown > 0 ? `${this.currentCooldown}s` : '获取')
+                  .height(56)
+                  .margin({ top: 8 })
+                  .enabled(this.currentCooldown === 0)
+                  .onClick(() => { void this.sendCurrentPhoneCode() })
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Bottom)
+              Button('下一步')
+                .width('100%')
+                .height(48)
+                .margin({ top: 12 })
+                .enabled(this.currentCode.length === 6)
+                .backgroundColor(this.mood.soft)
+                .fontColor(this.mood.onSurface)
+                .onClick(() => { void this.verifyCurrentPhone() })
+            } else {
+              Text('当前手机号已验证')
+                .fontSize(FontSizes.bodyMedium)
+                .fontFamily(Fonts.LATO)
+                .fontColor(this.mood.stone)
+                .width('100%')
+              Button('下一步')
+                .width('100%')
+                .height(48)
+                .margin({ top: 12 })
+                .backgroundColor(this.mood.soft)
+                .fontColor(this.mood.onSurface)
+                .onClick(() => { this.phoneStep = 1 })
+              Text('重新验证')
+                .fontSize(FontSizes.bodyMedium)
+                .fontFamily(Fonts.LATO)
+                .fontColor(this.mood.stone)
+                .width('100%')
+                .textAlign(TextAlign.Center)
+                .padding({ top: 8, bottom: 8 })
+                .onClick(() => { this.phoneProof = '' })
             }
-            .layoutWeight(1)
-            Button(this.phoneCooldown > 0 ? `${this.phoneCooldown}s` : '获取')
-              .height(56)
-              .margin({ top: 8 })
-              .enabled(this.nextPhone.length === 11 && this.phoneCooldown === 0)
-              .onClick(() => { void this.sendPhoneCode() })
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Bottom)
-          Button('确认更换')
+            Text('如果这个号码已经收不到短信，请发邮件至 zhouzhuheyuan@zzhysmart.cn')
+              .fontSize(FontSizes.bodySmall)
+              .fontFamily(Fonts.LATO)
+              .fontColor(this.mood.stone)
+              .opacity(0.72)
+              .width('100%')
+              .margin({ top: 24 })
+          } else {
+            Text('再验证新手机号。更换后，用新号码登录。')
+              .fontSize(FontSizes.bodyMedium)
+              .fontFamily(Fonts.LATO)
+              .fontColor(this.mood.stone)
+              .width('100%')
+            SoftTextField({
+              mood: this.mood,
+              label: '新手机号',
+              value: $nextPhone,
+              placeholder: '请输入新手机号',
+              maxLength: 11,
+              inputType: InputType.PhoneNumber,
+            })
+            Row({ space: 10 }) {
+              Column() {
+                SoftTextField({
+                  mood: this.mood,
+                  label: '验证码',
+                  value: $phoneCode,
+                  placeholder: '',
+                  maxLength: 6,
+                  inputType: InputType.Number,
+                })
+              }
+              .layoutWeight(1)
+              Button(this.phoneCooldown > 0 ? `${this.phoneCooldown}s` : '获取')
+                .height(56)
+                .margin({ top: 8 })
+                .enabled(this.nextPhone.length === 11 && this.phoneCooldown === 0)
+                .onClick(() => { void this.sendPhoneCode() })
+            }
             .width('100%')
-            .height(48)
-            .margin({ top: 12 })
-            .enabled(this.nextPhone.length === 11 && this.phoneCode.length === 6)
-            .backgroundColor(this.mood.soft)
-            .fontColor(this.mood.onSurface)
-            .onClick(() => { void this.submitPhoneChange() })
+            .alignItems(VerticalAlign.Bottom)
+            Button('确认更换')
+              .width('100%')
+              .height(48)
+              .margin({ top: 12 })
+              .enabled(this.nextPhone.length === 11 && this.phoneCode.length === 6)
+              .backgroundColor(this.mood.soft)
+              .fontColor(this.mood.onSurface)
+              .onClick(() => { void this.submitPhoneChange() })
+          }
         }
         .width('100%')
         .padding({ left: 20, right: 20, bottom: 24 })
@@ -2328,42 +2404,118 @@ struct ProfileTabContent {
     .backgroundColor(this.mood.background)
   }
 
-  private async sendPhoneCode(): Promise<void> {
-    if (this.nextPhone.length !== 11 || this.phoneCooldown > 0) {
+  private backFromPhoneChange(): void {
+    if (this.phoneStep === 1) {
+      this.phoneStep = 0
+      return
+    }
+    this.closePhoneEditor()
+  }
+
+  private closePhoneEditor(): void {
+    this.phoneEditor = false
+    this.phoneStep = 0
+    this.currentCode = ''
+    this.phoneProof = ''
+    this.nextPhone = ''
+    this.phoneCode = ''
+  }
+
+  private phoneProofExpired(message: string): boolean {
+    if (message.indexOf('请先验证当前手机号') < 0) {
+      return false
+    }
+    this.phoneProof = ''
+    this.phoneStep = 0
+    return true
+  }
+
+  private startCooldown(kind: string, seconds: number): void {
+    const wait = seconds > 0 ? seconds : 60
+    if (kind === 'current') {
+      this.currentCooldown = wait
+      if (this.currentTimer !== -1) {
+        clearInterval(this.currentTimer)
+      }
+      this.currentTimer = setInterval(() => {
+        this.currentCooldown--
+        if (this.currentCooldown <= 0) {
+          clearInterval(this.currentTimer)
+          this.currentTimer = -1
+        }
+      }, 1000)
+      return
+    }
+    this.phoneCooldown = wait
+    if (this.phoneTimer !== -1) {
+      clearInterval(this.phoneTimer)
+    }
+    this.phoneTimer = setInterval(() => {
+      this.phoneCooldown--
+      if (this.phoneCooldown <= 0) {
+        clearInterval(this.phoneTimer)
+        this.phoneTimer = -1
+      }
+    }, 1000)
+  }
+
+  private async sendCurrentPhoneCode(): Promise<void> {
+    if (this.currentCooldown > 0) {
       return
     }
     try {
-      const resp = await this.vm.repository.sendPhoneCode(this.nextPhone)
+      const resp = await this.vm.repository.sendCurrentPhoneCode()
       this.vm.errorMessage = null
-      this.phoneCooldown = resp.cooldownSeconds > 0 ? resp.cooldownSeconds : 60
-      if (this.phoneTimer !== -1) {
-        clearInterval(this.phoneTimer)
-      }
-      this.phoneTimer = setInterval(() => {
-        this.phoneCooldown--
-        if (this.phoneCooldown <= 0) {
-          clearInterval(this.phoneTimer)
-          this.phoneTimer = -1
-        }
-      }, 1000)
+      this.startCooldown('current', resp.cooldownSeconds)
     } catch (error) {
       this.vm.errorMessage = error instanceof Error ? error.message : '发送失败'
       this.vm.bumpUi()
     }
   }
 
-  private async submitPhoneChange(): Promise<void> {
-    if (this.nextPhone.length !== 11 || this.phoneCode.length !== 6) {
+  private async verifyCurrentPhone(): Promise<void> {
+    if (this.currentCode.length !== 6) {
       return
     }
     try {
-      await this.vm.repository.changePhone(this.nextPhone, this.phoneCode)
-      this.phoneEditor = false
-      this.nextPhone = ''
-      this.phoneCode = ''
+      this.phoneProof = await this.vm.repository.verifyCurrentPhone(this.currentCode)
+      this.currentCode = ''
+      this.phoneStep = 1
       this.vm.errorMessage = null
     } catch (error) {
-      this.vm.errorMessage = error instanceof Error ? error.message : '更换失败'
+      this.vm.errorMessage = error instanceof Error ? error.message : '验证失败'
+      this.vm.bumpUi()
+    }
+  }
+
+  private async sendPhoneCode(): Promise<void> {
+    if (this.nextPhone.length !== 11 || this.phoneCooldown > 0 || this.phoneProof.length === 0) {
+      return
+    }
+    try {
+      const resp = await this.vm.repository.sendPhoneCode(this.nextPhone, this.phoneProof)
+      this.vm.errorMessage = null
+      this.startCooldown('next', resp.cooldownSeconds)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '发送失败'
+      this.phoneProofExpired(message)
+      this.vm.errorMessage = message
+      this.vm.bumpUi()
+    }
+  }
+
+  private async submitPhoneChange(): Promise<void> {
+    if (this.nextPhone.length !== 11 || this.phoneCode.length !== 6 || this.phoneProof.length === 0) {
+      return
+    }
+    try {
+      await this.vm.repository.changePhone(this.nextPhone, this.phoneCode, this.phoneProof)
+      this.closePhoneEditor()
+      this.vm.errorMessage = null
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '更换失败'
+      this.phoneProofExpired(message)
+      this.vm.errorMessage = message
       this.vm.bumpUi()
     }
   }

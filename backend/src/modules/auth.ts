@@ -465,22 +465,28 @@ export function registerAuth(app: FastifyInstance, context: AppContext) {
   app.patch('/api/me', meAuth, patchMeHandler);
   app.post('/api/me', meAuth, patchMeHandler);
 
+  const smsCodeSchema = z.string().regex(/^\d{6}$/);
+  const currentPhoneCodeSchema = z.object({ code: smsCodeSchema }).strict();
   const changePhoneSchema = z.object({
     phone: phoneSchema,
-    code: z.string().regex(/^\d{6}$/),
+    code: smsCodeSchema,
+    proof: z.string().min(1),
   }).strict();
+  /** 旧号验证通过后的短时凭证。过期后必须重新验证当前手机号。 */
+  const PHONE_CHANGE_PROOF_TTL = '10m';
 
   function phoneReserved(phone: string) {
     return isReviewPhone(phone) || canonicalPhone(phone) === REVIEW_PARTNER_PHONE;
   }
 
+  function assertCurrentPhoneCanChange(currentPhone: string) {
+    if (phoneReserved(currentPhone)) throw badRequest('PHONE_RESERVED', '这个号码不能更换');
+  }
+
   async function assertPhoneCanChange(userId: string, currentPhone: string, nextPhone: string) {
-    if (phoneReserved(currentPhone) || phoneReserved(nextPhone)) {
-      throw badRequest('PHONE_RESERVED', '这个号码不能更换');
-    }
-    if (currentPhone === nextPhone) {
-      throw badRequest('PHONE_UNCHANGED', '这就是当前手机号');
-    }
+    assertCurrentPhoneCanChange(currentPhone);
+    if (phoneReserved(nextPhone)) throw badRequest('PHONE_RESERVED', '这个号码不能更换');
+    if (currentPhone === nextPhone) throw badRequest('PHONE_UNCHANGED', '这就是当前手机号');
     const taken = await db.query(
       `select 1 from users where phone = $1 and id <> $2 limit 1`,
       [nextPhone, userId],
@@ -488,15 +494,19 @@ export function registerAuth(app: FastifyInstance, context: AppContext) {
     if (taken.rowCount) throw conflict('PHONE_TAKEN', '这个手机号已经注册');
   }
 
-  app.post('/api/account/phone/code', {
-    ...meAuth,
-    config: {
-      rateLimit: config.sms.provider === 'dev' ? false : reviewRateLimit(5, '10 minutes'),
-    },
-  }, async (request) => {
-    const { phone } = sendSchema.parse(request.body);
-    await assertPhoneCanChange(request.user.id, request.user.phone, phone);
-    if (await reviewBypassActive(db, phone)) return { ok: true, cooldownSeconds: 0 };
+  function readPhoneChangeProof(token: string, userId: string, currentPhone: string) {
+    let claims: jwt.JwtPayload & { phone?: string };
+    try {
+      claims = jwt.verify(token, config.jwt.accessSecret) as jwt.JwtPayload & { phone?: string };
+    } catch {
+      throw badRequest('PHONE_PROOF_INVALID', '请先验证当前手机号');
+    }
+    if (claims.type !== 'phone_change' || claims.sub !== userId || claims.phone !== currentPhone) {
+      throw badRequest('PHONE_PROOF_INVALID', '请先验证当前手机号');
+    }
+  }
+
+  async function issueSmsCode(phone: string) {
     if (config.sms.provider !== 'dev') {
       const recent = await db.query(
         `select 1 from sms_codes where phone = $1 and created_at > now() - make_interval(secs => $2) limit 1`,
@@ -518,25 +528,72 @@ export function registerAuth(app: FastifyInstance, context: AppContext) {
       cooldownSeconds: config.sms.provider === 'dev' ? 0 : config.sms.cooldownSeconds,
       ...(config.sms.provider === 'dev' ? { devCode: code } : {}),
     };
-  });
+  }
 
-  app.post('/api/account/phone', meAuth, async (request) => {
-    const input = changePhoneSchema.parse(request.body);
-    await assertPhoneCanChange(request.user.id, request.user.phone, input.phone);
-    await assertSmsNotLocked(db, input.phone);
+  async function matchSmsCode(phone: string, code: string) {
     const matches = await db.query<{ id: string; code_hash: string }>(
       `select id, code_hash from sms_codes
        where phone = $1 and consumed_at is null and expires_at > now()
        order by created_at desc limit 5`,
-      [input.phone],
+      [phone],
     );
-    let codeId: string | null = null;
     for (const row of matches.rows) {
-      if (await bcrypt.compare(input.code, row.code_hash)) {
-        codeId = row.id;
-        break;
-      }
+      if (await bcrypt.compare(code, row.code_hash)) return row.id;
     }
+    return null;
+  }
+
+  const phoneSmsLimit = {
+    ...meAuth,
+    config: {
+      rateLimit: config.sms.provider === 'dev' ? false as const : reviewRateLimit(5, '10 minutes'),
+    },
+  };
+
+  app.post('/api/account/phone/current/code', phoneSmsLimit, async (request) => {
+    const phone = request.user.phone;
+    assertCurrentPhoneCanChange(phone);
+    return issueSmsCode(phone);
+  });
+
+  app.post('/api/account/phone/current', meAuth, async (request) => {
+    const { code } = currentPhoneCodeSchema.parse(request.body);
+    const phone = request.user.phone;
+    assertCurrentPhoneCanChange(phone);
+    await assertSmsNotLocked(db, phone);
+    const codeId = await matchSmsCode(phone, code);
+    if (!codeId) {
+      await recordSmsFailure(db, phone);
+      throw unauthorized('验证码错误或已过期');
+    }
+    await clearSmsFailures(db, phone);
+    const consumed = await db.query(
+      `update sms_codes set consumed_at = now()
+       where id = $1 and consumed_at is null returning id`,
+      [codeId],
+    );
+    if (!consumed.rowCount) throw unauthorized('验证码已使用');
+    const proof = jwt.sign(
+      { type: 'phone_change', sub: request.user.id, phone },
+      config.jwt.accessSecret,
+      { expiresIn: PHONE_CHANGE_PROOF_TTL },
+    );
+    return { proof };
+  });
+
+  app.post('/api/account/phone/code', phoneSmsLimit, async (request) => {
+    const { phone, proof } = changePhoneSchema.omit({ code: true }).parse(request.body);
+    readPhoneChangeProof(proof, request.user.id, request.user.phone);
+    await assertPhoneCanChange(request.user.id, request.user.phone, phone);
+    return issueSmsCode(phone);
+  });
+
+  app.post('/api/account/phone', meAuth, async (request) => {
+    const input = changePhoneSchema.parse(request.body);
+    readPhoneChangeProof(input.proof, request.user.id, request.user.phone);
+    await assertPhoneCanChange(request.user.id, request.user.phone, input.phone);
+    await assertSmsNotLocked(db, input.phone);
+    const codeId = await matchSmsCode(input.phone, input.code);
     if (!codeId) {
       await recordSmsFailure(db, input.phone);
       throw unauthorized('验证码错误或已过期');
@@ -556,7 +613,7 @@ export function registerAuth(app: FastifyInstance, context: AppContext) {
       if (stillTaken.rowCount) throw conflict('PHONE_TAKEN', '这个手机号已经注册');
       const row = await client.query<MeProfileRow>(
         `update users set phone = $2, updated_at = now()
-         where id = $1
+         where id = $1 and phone = $3
          returning id, phone, nickname, avatar_url as "avatarUrl",
                    avatar_asset_id as "avatarAssetId",
                    couple_cover_asset_id as "coupleCoverAssetId",
@@ -564,8 +621,9 @@ export function registerAuth(app: FastifyInstance, context: AppContext) {
                    profile_completed as "profileCompleted",
                    personal_space_id as "personalSpaceId",
                    created_at as "createdAt"`,
-        [request.user.id, input.phone],
+        [request.user.id, input.phone, request.user.phone],
       );
+      if (!row.rowCount) throw badRequest('PHONE_PROOF_INVALID', '请先验证当前手机号');
       return row.rows[0]!;
     });
     return { user: await presentMeUser(context, updated, request.user.id) };

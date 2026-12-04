@@ -23,6 +23,7 @@ import {
 } from '../model/Models'
 import type {
   SendSmsRequest, LoginRequest, OnboardingRequest,
+  VerifyCurrentPhoneRequest, SendNewPhoneCodeRequest, ChangePhoneRequest,
   CreateBindRequest, UpdateCoupleLinkRequest, UpdateCoupleSpaceRequest,
   TokenAssetRequest, AssetRequest, SignAssetRequest,
   CreateMediaRequest, UpdateMediaRequest,
@@ -1328,15 +1329,28 @@ export class AppRepository {
     await this.tokenStore.clearSession()
   }
 
-  async sendPhoneCode(phone: string): Promise<SendSmsResponse> {
-    return this.call(() => this.api.sendPhoneCode({ phone: phone.trim() } as SendSmsRequest))
+  async sendCurrentPhoneCode(): Promise<SendSmsResponse> {
+    return this.call(() => this.api.sendCurrentPhoneCode())
   }
 
-  async changePhone(phone: string, code: string): Promise<void> {
+  async verifyCurrentPhone(code: string): Promise<string> {
+    const response = await this.call(() => this.api.verifyCurrentPhone({ code: code.trim() } as VerifyCurrentPhoneRequest))
+    return response.proof
+  }
+
+  async sendPhoneCode(phone: string, proof: string): Promise<SendSmsResponse> {
+    return this.call(() => this.api.sendPhoneCode({
+      phone: phone.trim(),
+      proof,
+    } as SendNewPhoneCodeRequest))
+  }
+
+  async changePhone(phone: string, code: string, proof: string): Promise<void> {
     const patched = await this.call(() => this.api.changePhone({
       phone: phone.trim(),
       code: code.trim(),
-    } as LoginRequest))
+      proof,
+    } as ChangePhoneRequest))
     const userJson: JsonMap | null | undefined = patched.user
     if (!userJson) {
       throw new BackendException('VALIDATION', '更换失败：服务端未返回用户信息')

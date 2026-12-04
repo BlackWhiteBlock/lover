@@ -1991,10 +1991,15 @@ private fun ProfilePage(
     }
     if (showChangePhone) {
         ChangePhonePage(
+            currentPhone = maskPhone(state.user?.phone.orEmpty()),
             onBack = { showChangePhone = false },
-            onSendCode = { phone, onSent -> viewModel.sendPhoneCode(phone, onSent) },
-            onSubmit = { phone, code ->
-                viewModel.changePhone(phone, code) { showChangePhone = false }
+            onSendCurrentCode = { onSent -> viewModel.sendCurrentPhoneCode(onSent) },
+            onVerifyCurrent = { code, onVerified -> viewModel.verifyCurrentPhone(code, onVerified) },
+            onSendNewCode = { phone, proof, onSent, onProofExpired ->
+                viewModel.sendPhoneCode(phone, proof, onSent, onProofExpired)
+            },
+            onSubmit = { phone, code, proof, onProofExpired ->
+                viewModel.changePhone(phone, code, proof, { showChangePhone = false }, onProofExpired)
             },
         )
     }
@@ -2182,7 +2187,7 @@ private fun AccountPage(
         Spacer(Modifier.height(8.dp))
         Text("手机号", style = MaterialTheme.typography.labelLarge, color = mood.stone)
         Text(phone.ifBlank { "未记录" }, style = MaterialTheme.typography.titleLarge)
-        SettingRow(Icons.Rounded.Smartphone, "修改手机号", "更换后用新号码登录") { onChangePhone() }
+        SettingRow(Icons.Rounded.Smartphone, "修改手机号", "先验证当前号码，再验证新号码") { onChangePhone() }
         Spacer(Modifier.height(8.dp))
         Text("登录", style = MaterialTheme.typography.titleMedium)
         SettingRow(Icons.AutoMirrored.Rounded.Logout, "退出登录", "退出后可用手机号再次进入") { onLogout() }
@@ -2236,20 +2241,38 @@ private fun AccountPage(
 
 @Composable
 private fun ChangePhonePage(
+    currentPhone: String,
     onBack: () -> Unit,
-    onSendCode: (String, (Int) -> Unit) -> Unit,
-    onSubmit: (String, String) -> Unit,
+    onSendCurrentCode: ((Int) -> Unit) -> Unit,
+    onVerifyCurrent: (String, (String) -> Unit) -> Unit,
+    onSendNewCode: (String, String, (Int) -> Unit, () -> Unit) -> Unit,
+    onSubmit: (String, String, String, () -> Unit) -> Unit,
 ) {
     val mood = LocalMood.current
+    var step by rememberSaveable { mutableIntStateOf(0) }
+    var proof by rememberSaveable { mutableStateOf("") }
+    var currentCode by rememberSaveable { mutableStateOf("") }
     var phone by rememberSaveable { mutableStateOf("") }
     var code by rememberSaveable { mutableStateOf("") }
-    var cooldown by rememberSaveable { mutableIntStateOf(0) }
-    LaunchedEffect(cooldown) {
-        if (cooldown <= 0) return@LaunchedEffect
+    var currentCooldown by rememberSaveable { mutableIntStateOf(0) }
+    var nextCooldown by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(currentCooldown) {
+        if (currentCooldown <= 0) return@LaunchedEffect
         delay(1_000)
-        cooldown -= 1
+        currentCooldown -= 1
     }
-    BackHandler(onBack = onBack)
+    LaunchedEffect(nextCooldown) {
+        if (nextCooldown <= 0) return@LaunchedEffect
+        delay(1_000)
+        nextCooldown -= 1
+    }
+    fun proofExpired() {
+        proof = ""
+        step = 0
+    }
+    BackHandler {
+        if (step == 1) step = 0 else onBack()
+    }
     Column(
         Modifier
             .fillMaxSize()
@@ -2259,46 +2282,106 @@ private fun ChangePhonePage(
             .padding(horizontal = 20.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) {
+            IconButton(onClick = { if (step == 1) step = 0 else onBack() }) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = mood.accent)
             }
             Text("修改手机号", style = MaterialTheme.typography.headlineMedium, color = mood.accent)
         }
         Spacer(Modifier.height(12.dp))
-        Text("验证码会发到新号码上。更换后，用新号码登录。", color = mood.stone)
-        Spacer(Modifier.height(16.dp))
-        SoftTextField(
-            value = phone,
-            onValueChange = { phone = it.filter(Char::isDigit).take(11) },
-            label = "新手机号",
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(12.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            SoftTextField(
-                value = code,
-                onValueChange = { code = it.filter(Char::isDigit).take(6) },
-                label = "验证码",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(10.dp))
-            FilledTonalButton(
-                onClick = { onSendCode(phone) { seconds -> cooldown = seconds } },
-                enabled = phone.length == 11 && cooldown == 0,
-            ) {
-                Text(if (cooldown > 0) "${cooldown}s" else "获取")
+        if (step == 0) {
+            Text("先验证当前手机号。验证码会发到这个号码上。", color = mood.stone)
+            Spacer(Modifier.height(16.dp))
+            Text(currentPhone.ifBlank { "未记录" }, style = MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.height(16.dp))
+            if (proof.isBlank()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SoftTextField(
+                        value = currentCode,
+                        onValueChange = { currentCode = it.filter(Char::isDigit).take(6) },
+                        label = "验证码",
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    FilledTonalButton(
+                        onClick = { onSendCurrentCode { seconds -> currentCooldown = seconds } },
+                        enabled = currentCooldown == 0,
+                    ) {
+                        Text(if (currentCooldown > 0) "${currentCooldown}s" else "获取")
+                    }
+                }
+                Spacer(Modifier.height(20.dp))
+                Button(
+                    onClick = {
+                        onVerifyCurrent(currentCode) { token ->
+                            proof = token
+                            currentCode = ""
+                            step = 1
+                        }
+                    },
+                    enabled = currentCode.length == 6,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = mood.soft),
+                ) { Text("下一步") }
+            } else {
+                Text("当前手机号已验证", color = mood.stone)
+                Spacer(Modifier.height(20.dp))
+                Button(
+                    onClick = { step = 1 },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = mood.soft),
+                ) { Text("下一步") }
+                TextButton(onClick = { proof = "" }, modifier = Modifier.fillMaxWidth()) {
+                    Text("重新验证", color = mood.stone)
+                }
             }
+            Spacer(Modifier.weight(1f))
+            Text(
+                "如果这个号码已经收不到短信，请发邮件至 zhouzhuheyuan@zzhysmart.cn",
+                color = mood.stone.copy(alpha = 0.72f),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+            )
+        } else {
+            Text("再验证新手机号。更换后，用新号码登录。", color = mood.stone)
+            Spacer(Modifier.height(16.dp))
+            SoftTextField(
+                value = phone,
+                onValueChange = { phone = it.filter(Char::isDigit).take(11) },
+                label = "新手机号",
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SoftTextField(
+                    value = code,
+                    onValueChange = { code = it.filter(Char::isDigit).take(6) },
+                    label = "验证码",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(10.dp))
+                FilledTonalButton(
+                    onClick = {
+                        onSendNewCode(phone, proof, { seconds -> nextCooldown = seconds }, ::proofExpired)
+                    },
+                    enabled = phone.length == 11 && nextCooldown == 0,
+                ) {
+                    Text(if (nextCooldown > 0) "${nextCooldown}s" else "获取")
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+            Button(
+                onClick = { onSubmit(phone, code, proof, ::proofExpired) },
+                enabled = phone.length == 11 && code.length == 6,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = mood.soft),
+            ) { Text("确认更换") }
         }
-        Spacer(Modifier.height(20.dp))
-        Button(
-            onClick = { onSubmit(phone, code) },
-            enabled = phone.length == 11 && code.length == 6,
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(22.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = mood.soft),
-        ) { Text("确认更换") }
     }
 }
 

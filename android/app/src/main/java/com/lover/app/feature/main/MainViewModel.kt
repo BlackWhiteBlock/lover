@@ -473,8 +473,8 @@ class MainViewModel @Inject constructor(
             }
     }
 
-    fun sendPhoneCode(phone: String, onSent: (Int) -> Unit) = viewModelScope.launch {
-        runCatching { repository.sendPhoneCode(phone) }
+    fun sendCurrentPhoneCode(onSent: (Int) -> Unit) = viewModelScope.launch {
+        runCatching { repository.sendCurrentPhoneCode() }
             .onSuccess { response ->
                 noticeStore.info("验证码已发送")
                 onSent(response.cooldownSeconds.takeIf { it > 0 } ?: 60)
@@ -484,13 +484,34 @@ class MainViewModel @Inject constructor(
             }
     }
 
-    fun changePhone(phone: String, code: String, onDone: () -> Unit) = viewModelScope.launch {
-        runCatching { repository.changePhone(phone, code) }
+    fun verifyCurrentPhone(code: String, onVerified: (String) -> Unit) = viewModelScope.launch {
+        runCatching { repository.verifyCurrentPhone(code) }
+            .onSuccess(onVerified)
+            .onFailure { error ->
+                noticeStore.error(error.message ?: "验证失败")
+            }
+    }
+
+    fun sendPhoneCode(phone: String, proof: String, onSent: (Int) -> Unit, onProofExpired: () -> Unit) = viewModelScope.launch {
+        runCatching { repository.sendPhoneCode(phone, proof) }
+            .onSuccess { response ->
+                noticeStore.info("验证码已发送")
+                onSent(response.cooldownSeconds.takeIf { it > 0 } ?: 60)
+            }
+            .onFailure { error ->
+                if (error.message?.contains("请先验证当前手机号") == true) onProofExpired()
+                noticeStore.error(error.message ?: "发送失败")
+            }
+    }
+
+    fun changePhone(phone: String, code: String, proof: String, onDone: () -> Unit, onProofExpired: () -> Unit) = viewModelScope.launch {
+        runCatching { repository.changePhone(phone, code, proof) }
             .onSuccess {
                 noticeStore.success("手机号已更换")
                 onDone()
             }
             .onFailure { error ->
+                if (error.message?.contains("请先验证当前手机号") == true) onProofExpired()
                 noticeStore.error(error.message ?: "更换失败")
             }
     }

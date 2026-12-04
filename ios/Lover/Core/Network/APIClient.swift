@@ -307,13 +307,22 @@ final class APIClient {
         _ = try await sendJSON(DiscardBody.self, method: "POST", path: "api/account/deletion", body: ConfirmDelete(confirm: true))
     }
 
-    func sendPhoneCode(phone: String) async throws -> SendSmsResponse {
-        try await send(SendSmsResponse.self, method: "POST", path: "api/account/phone/code", body: ["phone": phone])
+    func sendCurrentPhoneCode() async throws -> SendSmsResponse {
+        try await send(SendSmsResponse.self, method: "POST", path: "api/account/phone/current/code", body: [:])
     }
 
-    func changePhone(phone: String, code: String) async throws -> User {
+    func verifyCurrentPhone(code: String) async throws -> String {
+        struct Response: Decodable { let proof: String }
+        return try await send(Response.self, method: "POST", path: "api/account/phone/current", body: ["code": code]).proof
+    }
+
+    func sendPhoneCode(phone: String, proof: String) async throws -> SendSmsResponse {
+        try await send(SendSmsResponse.self, method: "POST", path: "api/account/phone/code", body: ["phone": phone, "proof": proof])
+    }
+
+    func changePhone(phone: String, code: String, proof: String) async throws -> User {
         struct Response: Decodable { let user: User }
-        return try await send(Response.self, method: "POST", path: "api/account/phone", body: ["phone": phone, "code": code]).user
+        return try await send(Response.self, method: "POST", path: "api/account/phone", body: ["phone": phone, "code": code, "proof": proof]).user
     }
 
     func createBind(phone: String) async throws -> OutgoingBind {

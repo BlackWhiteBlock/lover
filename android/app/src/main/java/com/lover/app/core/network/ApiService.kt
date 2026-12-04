@@ -39,8 +39,14 @@ interface ApiService {
     @POST("api/auth/logout")
     suspend fun logout(): OkResponse
 
+    @POST("api/account/phone/current/code")
+    suspend fun sendCurrentPhoneCode(): SendSmsResponse
+
+    @POST("api/account/phone/current")
+    suspend fun verifyCurrentPhone(@Body request: VerifyCurrentPhoneRequest): PhoneChangeProofResponse
+
     @POST("api/account/phone/code")
-    suspend fun sendPhoneCode(@Body request: SendSmsRequest): SendSmsResponse
+    suspend fun sendPhoneCode(@Body request: SendNewPhoneCodeRequest): SendSmsResponse
 
     @POST("api/account/phone")
     suspend fun changePhone(@Body request: ChangePhoneRequest): PatchMeResponse

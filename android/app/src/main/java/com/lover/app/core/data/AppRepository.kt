@@ -897,11 +897,17 @@ class AppRepository @Inject constructor(
         tokenStore.clearSession()
     }
 
-    suspend fun sendPhoneCode(phone: String): SendSmsResponse =
-        call { api.sendPhoneCode(SendSmsRequest(phone.trim())) }
+    suspend fun sendCurrentPhoneCode(): SendSmsResponse =
+        call { api.sendCurrentPhoneCode() }
 
-    suspend fun changePhone(phone: String, code: String) {
-        val user = call { api.changePhone(ChangePhoneRequest(phone.trim(), code.trim())) }.user
+    suspend fun verifyCurrentPhone(code: String): String =
+        call { api.verifyCurrentPhone(VerifyCurrentPhoneRequest(code.trim())) }.proof
+
+    suspend fun sendPhoneCode(phone: String, proof: String): SendSmsResponse =
+        call { api.sendPhoneCode(SendNewPhoneCodeRequest(phone.trim(), proof)) }
+
+    suspend fun changePhone(phone: String, code: String, proof: String) {
+        val user = call { api.changePhone(ChangePhoneRequest(phone.trim(), code.trim(), proof)) }.user
         tokenStore.update { it.copy(user = user) }
         refreshAll()
     }

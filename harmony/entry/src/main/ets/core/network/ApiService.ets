@@ -6,6 +6,7 @@ import { HttpClient } from './HttpClient'
 import { FavoritePlaceBody, HereQuery } from '../model/Models'
 import type {
   SendSmsRequest, SendSmsResponse, LoginRequest, AuthResponse,
+  VerifyCurrentPhoneRequest, PhoneChangeProofResponse, SendNewPhoneCodeRequest, ChangePhoneRequest,
   PnvsSdkInfoResponse, PnvsLoginRequest, LegalLinks, FeedbackRequest,
   RefreshRequest, TokenResponse, OkResponse, MeResponse,
   PatchMeRequest, PatchMeResponse, OnboardingRequest, OnboardingResponse,
@@ -71,11 +72,19 @@ export class ApiService {
     return this.http.post<OkResponse>('api/account/deletion', { confirm: true })
   }
 
-  async sendPhoneCode(request: SendSmsRequest): Promise<SendSmsResponse> {
-    return this.http.post<SendSmsResponse>('api/account/phone/code', request)
+  async sendCurrentPhoneCode(): Promise<SendSmsResponse> {
+    return this.http.post<SendSmsResponse>('api/account/phone/current/code', {})
   }
 
-  async changePhone(request: LoginRequest): Promise<PatchMeResponse> {
+  async verifyCurrentPhone(request: VerifyCurrentPhoneRequest): Promise<PhoneChangeProofResponse> {
+    return this.http.post<PhoneChangeProofResponse>('api/account/phone/current', request as Object)
+  }
+
+  async sendPhoneCode(request: SendNewPhoneCodeRequest): Promise<SendSmsResponse> {
+    return this.http.post<SendSmsResponse>('api/account/phone/code', request as Object)
+  }
+
+  async changePhone(request: ChangePhoneRequest): Promise<PatchMeResponse> {
     return this.http.post<PatchMeResponse>('api/account/phone', request as Object)
   }
 

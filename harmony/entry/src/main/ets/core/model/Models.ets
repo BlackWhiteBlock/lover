@@ -964,6 +964,25 @@ export interface SendSmsRequest {
   phone: string
 }
 
+export interface VerifyCurrentPhoneRequest {
+  code: string
+}
+
+export interface PhoneChangeProofResponse {
+  proof: string
+}
+
+export interface SendNewPhoneCodeRequest {
+  phone: string
+  proof: string
+}
+
+export interface ChangePhoneRequest {
+  phone: string
+  code: string
+  proof: string
+}
+
 export interface SendSmsResponse {
   ok: boolean
   cooldownSeconds: number
