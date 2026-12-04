@@ -33,6 +33,14 @@ val honorAppId = providers.gradleProperty("HONOR_APP_ID")
     .orElse(providers.environmentVariable("HONOR_APP_ID"))
     .orElse("")
 
+val xiaomiAppId = providers.gradleProperty("XIAOMI_APP_ID")
+    .orElse(providers.environmentVariable("XIAOMI_APP_ID"))
+    .orElse("")
+
+val xiaomiAppKey = providers.gradleProperty("XIAOMI_APP_KEY")
+    .orElse(providers.environmentVariable("XIAOMI_APP_KEY"))
+    .orElse("")
+
 // Release signing: android/keystore.properties（勿提交）+ lover-release.jks
 val keystorePropertiesFile = rootProject.file("keystore.properties")
 val keystoreProperties = Properties()
@@ -76,6 +84,8 @@ android {
             manifestPlaceholders["JPUSH_APPKEY"] = jpushAppKey.get()
             manifestPlaceholders["JPUSH_CHANNEL"] = "developer-default"
             manifestPlaceholders["HONOR_APPID"] = honorAppId.get()
+            manifestPlaceholders["XIAOMI_APPID"] = xiaomiAppId.get()
+            manifestPlaceholders["XIAOMI_APPKEY"] = xiaomiAppKey.get()
         }
         release {
             isMinifyEnabled = true
@@ -84,6 +94,8 @@ android {
             manifestPlaceholders["JPUSH_APPKEY"] = jpushAppKey.get()
             manifestPlaceholders["JPUSH_CHANNEL"] = "developer-default"
             manifestPlaceholders["HONOR_APPID"] = honorAppId.get()
+            manifestPlaceholders["XIAOMI_APPID"] = xiaomiAppId.get()
+            manifestPlaceholders["XIAOMI_APPKEY"] = xiaomiAppKey.get()
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("release")
         }
@@ -172,6 +184,7 @@ dependencies {
     implementation("cn.jiguang.sdk:jpush:6.3.1")
     implementation("cn.jiguang.sdk.plugin:huawei:6.3.1")
     implementation("cn.jiguang.sdk.plugin:honor:6.3.1")
+    implementation("cn.jiguang.sdk.plugin:xiaomi:6.3.1")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.1")

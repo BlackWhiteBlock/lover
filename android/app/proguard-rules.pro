@@ -13,6 +13,10 @@
 -keep class cn.jiguang.** { *; }
 -dontwarn cn.jpush.**
 -dontwarn cn.jiguang.**
+-keep class com.xiaomi.push.** { *; }
+-keep class com.xiaomi.mipush.** { *; }
+-dontwarn com.xiaomi.push.**
+-dontwarn com.xiaomi.mipush.**
 
 # 阿里云号码认证 SDK（授权页依赖 AppCompat）
 -keep class androidx.appcompat.app.AppCompatActivity
