@@ -1,8 +1,9 @@
 /**
  * Auth — mirrors Android AuthScreen (一键登录为主 + 短信兜底)
  */
-import { common, Want } from '@kit.AbilityKit'
+import { common } from '@kit.AbilityKit'
 import { Constants } from '../common/Constants'
+import { LegalDocumentPage } from './AboutPages'
 import { AppNav } from '../core/nav/AppNav'
 import { AppViewModel } from '../core/data/AppViewModel'
 import { CoupleMood, Colors, FontSizes } from '../core/design/Theme'
@@ -26,6 +27,8 @@ struct AuthPage {
   @State pnvsReady: boolean = false
   @State showSms: boolean = false
   @State agreed: boolean = false
+  @State legalTitle: string = ''
+  @State legalUrl: string = ''
   @State pnvsBusy: boolean = false
   /** launching=拉授权页；loggingIn=已拿 token，正在服务端取号/建会话 */
   @State pnvsPhase: string = ''
@@ -188,16 +191,17 @@ struct AuthPage {
     return false
   }
 
-  private openLegal(path: string): void {
-    const base = Constants.API_BASE_URL.replace(/\/$/, '')
-    const want: Want = {
-      action: 'ohos.want.action.viewData',
-      uri: `${base}${path}`,
+  private toggleAgreement(): void {
+    this.agreed = !this.agreed
+    if (this.agreed) {
+      this.errorMsg = ''
     }
-    const context = getContext(this) as common.UIAbilityContext
-    context.startAbility(want).catch(() => {
-      this.errorMsg = '暂时打不开协议页面'
-    })
+  }
+
+  private showLegal(title: string, path: string): void {
+    const base = Constants.API_BASE_URL.replace(/\/$/, '')
+    this.legalTitle = title
+    this.legalUrl = `${base}${path}`
   }
 
   async sendSms(): Promise<void> {
@@ -325,33 +329,6 @@ struct AuthPage {
           }
 
           if (this.showSms) {
-            Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center }) {
-              Checkbox()
-                .select(this.agreed)
-                .selectedColor(Colors.rose)
-                .onChange((checked: boolean) => {
-                  this.agreed = checked
-                  if (checked) {
-                    this.errorMsg = ''
-                  }
-                })
-              Text('我已阅读并同意')
-                .fontSize(FontSizes.bodySmall)
-                .fontColor(Colors.stone)
-              Text('《用户协议》')
-                .fontSize(FontSizes.bodySmall)
-                .fontColor(Colors.rose)
-                .onClick(() => this.openLegal('/legal/terms'))
-              Text('和')
-                .fontSize(FontSizes.bodySmall)
-                .fontColor(Colors.stone)
-              Text('《隐私政策》')
-                .fontSize(FontSizes.bodySmall)
-                .fontColor(Colors.rose)
-                .onClick(() => this.openLegal('/legal/privacy'))
-            }
-            .width('100%')
-
             SoftTextField({
               mood: this.mood,
               label: '手机号',
@@ -395,6 +372,38 @@ struct AuthPage {
               isEnabled: this.canLogin(),
               onTap: () => this.login(),
             })
+            Row() {
+              Stack({ alignContent: Alignment.Center }) {
+                Text(this.agreed ? '✓' : '')
+                  .fontSize(10)
+                  .fontColor(Color.White)
+              }
+              .width(14)
+              .height(14)
+              .borderRadius(3)
+              .border({ width: 1, color: this.agreed ? Colors.rose : Colors.stone })
+              .backgroundColor(this.agreed ? Colors.rose : Color.Transparent)
+              .onClick(() => this.toggleAgreement())
+              Text('我已阅读并同意')
+                .fontSize(11)
+                .fontColor(Colors.stone)
+                .margin({ left: 4 })
+                .onClick(() => this.toggleAgreement())
+              Text('《用户协议》')
+                .fontSize(11)
+                .fontColor(Colors.rose)
+                .onClick(() => this.showLegal('用户协议', '/legal/terms'))
+              Text('和')
+                .fontSize(11)
+                .fontColor(Colors.stone)
+              Text('《隐私政策》')
+                .fontSize(11)
+                .fontColor(Colors.rose)
+                .onClick(() => this.showLegal('隐私政策', '/legal/privacy'))
+            }
+            .width('100%')
+            .justifyContent(FlexAlign.Center)
+            .alignItems(VerticalAlign.Center)
           }
 
           if (this.errorMsg.length > 0) {
@@ -417,6 +426,14 @@ struct AuthPage {
       .alignItems(HorizontalAlign.Center)
       .justifyContent(FlexAlign.Center)
       .height('100%')
+      if (this.legalUrl.length > 0) {
+        LegalDocumentPage({
+          mood: this.mood,
+          title: this.legalTitle,
+          url: this.legalUrl,
+          onBack: () => { this.legalUrl = '' },
+        })
+      }
     }
     .width('100%')
     .height('100%')

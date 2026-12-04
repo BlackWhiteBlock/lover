@@ -49,6 +49,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Article
 import androidx.compose.material.icons.automirrored.rounded.Chat
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -2184,7 +2185,7 @@ private fun AccountPage(
         SettingRow(Icons.Rounded.Smartphone, "修改手机号", "更换后用新号码登录") { onChangePhone() }
         Spacer(Modifier.height(8.dp))
         Text("登录", style = MaterialTheme.typography.titleMedium)
-        SettingRow(Icons.Rounded.Logout, "退出登录", "退出后可用手机号再次进入") { onLogout() }
+        SettingRow(Icons.AutoMirrored.Rounded.Logout, "退出登录", "退出后可用手机号再次进入") { onLogout() }
         Spacer(Modifier.weight(1f))
         when {
             pendingTheirs -> {
@@ -2308,22 +2309,32 @@ private fun maskPhone(phone: String): String {
 }
 
 @Composable
-private fun LegalDocumentPage(title: String, url: String, onBack: () -> Unit) {
+internal fun LegalDocumentPage(title: String, url: String, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     Column(
         Modifier
             .fillMaxSize()
-            .background(LocalMood.current.background),
+            .background(LocalMood.current.background)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
     ) {
-        TextButton(onClick = onBack, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
-            Text("返回", color = LocalMood.current.stone)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "返回",
+                    tint = LocalMood.current.accent,
+                )
+            }
+            Text(
+                title,
+                style = MaterialTheme.typography.headlineMedium,
+                color = LocalMood.current.accent,
+            )
         }
-        Text(
-            title,
-            style = MaterialTheme.typography.headlineMedium,
-            color = LocalMood.current.accent,
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
-        )
         AndroidView(
             modifier = Modifier.fillMaxWidth().weight(1f),
             factory = { context ->

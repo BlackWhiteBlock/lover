@@ -13,9 +13,14 @@ struct LegalDocumentPage: View {
                 .background(mood.background)
                 .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
+                .navigationBarBackButtonHidden(true)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("返回") { dismiss() }
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { dismiss() } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(mood.accent)
+                        }
                     }
                 }
         }

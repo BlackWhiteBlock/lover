@@ -1,9 +1,8 @@
 package com.lover.app.feature.auth
 
-import android.content.Intent
-import android.net.Uri
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,13 +19,14 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,11 +38,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.lover.app.BuildConfig
+import com.lover.app.feature.main.LegalDocumentPage
 import com.lover.app.core.design.Blush
 import com.lover.app.core.design.LoverWordmark
 import com.lover.app.core.design.Peach
@@ -56,13 +60,8 @@ fun AuthScreen(viewModel: AuthViewModel) {
     var code by rememberSaveable { mutableStateOf("") }
     var agreed by rememberSaveable { mutableStateOf(false) }
     var agreementHint by rememberSaveable { mutableStateOf<String?>(null) }
-    val context = LocalContext.current
-    fun openLegal(path: String) {
-        val base = BuildConfig.API_BASE_URL.trimEnd('/')
-        runCatching {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$base$path")))
-        }
-    }
+    var legalTitle by rememberSaveable { mutableStateOf("") }
+    var legalUrl by rememberSaveable { mutableStateOf("") }
     fun requireAgreement(): Boolean {
         if (agreed) {
             agreementHint = null
@@ -146,39 +145,6 @@ fun AuthScreen(viewModel: AuthViewModel) {
                     }
 
                     if (showSms) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(
-                                checked = agreed,
-                                onCheckedChange = {
-                                    agreed = it
-                                    if (it) agreementHint = null
-                                },
-                                colors = CheckboxDefaults.colors(checkedColor = Rose, uncheckedColor = Stone),
-                            )
-                            Column {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("我已阅读并同意", color = Stone, style = MaterialTheme.typography.bodySmall)
-                                    Text(
-                                        "《用户协议》",
-                                        color = Rose,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        modifier = Modifier.clickable { openLegal("/legal/terms") },
-                                    )
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("和", color = Stone, style = MaterialTheme.typography.bodySmall)
-                                    Text(
-                                        "《隐私政策》",
-                                        color = Rose,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        modifier = Modifier.clickable { openLegal("/legal/privacy") },
-                                    )
-                                }
-                            }
-                        }
-                        agreementHint?.let {
-                            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                        }
                         SoftTextField(
                             value = phone,
                             onValueChange = { phone = it.filter(Char::isDigit).take(11) },
@@ -217,6 +183,73 @@ fun AuthScreen(viewModel: AuthViewModel) {
                             shape = RoundedCornerShape(22.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Rose),
                         ) { Text("登录 / 注册") }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            val mark = RoundedCornerShape(3.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .clip(mark)
+                                    .border(1.dp, if (agreed) Rose else Stone, mark)
+                                    .background(if (agreed) Rose else Color.Transparent)
+                                    .clickable {
+                                        agreed = !agreed
+                                        if (agreed) agreementHint = null
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (agreed) {
+                                    Icon(
+                                        Icons.Rounded.Check,
+                                        contentDescription = "已同意",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(10.dp),
+                                    )
+                                }
+                            }
+                            Text(
+                                "我已阅读并同意",
+                                color = Stone,
+                                fontSize = 11.sp,
+                                modifier = Modifier
+                                    .padding(start = 4.dp)
+                                    .clickable {
+                                        agreed = !agreed
+                                        if (agreed) agreementHint = null
+                                    },
+                            )
+                            Text(
+                                "《用户协议》",
+                                color = Rose,
+                                fontSize = 11.sp,
+                                modifier = Modifier.clickable {
+                                    legalTitle = "用户协议"
+                                    legalUrl = "${BuildConfig.API_BASE_URL.trimEnd('/')}/legal/terms"
+                                },
+                            )
+                            Text("和", color = Stone, fontSize = 11.sp)
+                            Text(
+                                "《隐私政策》",
+                                color = Rose,
+                                fontSize = 11.sp,
+                                modifier = Modifier.clickable {
+                                    legalTitle = "隐私政策"
+                                    legalUrl = "${BuildConfig.API_BASE_URL.trimEnd('/')}/legal/privacy"
+                                },
+                            )
+                        }
+                        agreementHint?.let {
+                            Text(
+                                it,
+                                color = MaterialTheme.colorScheme.error,
+                                fontSize = 11.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
 
                     message?.let {
@@ -229,6 +262,13 @@ fun AuthScreen(viewModel: AuthViewModel) {
                     }
                 }
             }
+        }
+        if (legalUrl.isNotBlank()) {
+            LegalDocumentPage(
+                title = legalTitle,
+                url = legalUrl,
+                onBack = { legalUrl = "" },
+            )
         }
     }
 }
