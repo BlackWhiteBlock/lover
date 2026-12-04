@@ -22,6 +22,6 @@ SwiftUI 工程，界面与交互对齐安卓 `android/app/src/main/java/com/love
 
 短信登录、建档、五 Tab 的真实内容都已接上：空间（相爱天数、日签、掠影）、时光（列表、年份、未读、发布、详情、长按排序）、纪念、信封（拆信动效）、我们（绑定、解绑、头像、合照、退出），以及可拖动的出行浮球。启动动画是约 6.8 秒的花瓣合心。
 
-登录页以「本机号码一键登录」为主按钮。把阿里云 iOS SDK（`ATAuthSDK.framework`）加入 Lover target 并 Embed，同时在后端配置 `PNVS_IOS_SDK_SECRET` 后，授权页才能拉起。没有 SDK 时按钮显示暂不可用，并展开短信登录。
+登录页以「本机号码一键登录」为主按钮。阿里云号码认证动态库在 `ios/Vendor/AliyunNumberAuth/ATAuthSDK_D.xcframework`，工程已链接并 Embed。后端配好 `PNVS_IOS_SDK_SECRET` 后，真机才能拉起授权页。模拟器没有蜂窝网络，按钮会走短信。
 
 对齐记录见 `docs/ios-alignment-log.md`。

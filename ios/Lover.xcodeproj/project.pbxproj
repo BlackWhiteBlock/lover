@@ -8,6 +8,7 @@
 
 /* Begin PBXFileReference section */
 		B10000012E00000100000001 /* Lover.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Lover.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B30000012E00000300000001 /* ATAuthSDK_D.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = ATAuthSDK_D.xcframework; path = Vendor/AliyunNumberAuth/ATAuthSDK_D.xcframework; sourceTree = "<group>"; };
 		B20000012E00000200000001 /* LoverTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = LoverTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -20,6 +21,11 @@
 			remoteInfo = Lover;
 		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXBuildFile section */
+		B30000022E00000300000001 /* ATAuthSDK_D.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = B30000012E00000300000001 /* ATAuthSDK_D.xcframework */; };
+		B30000032E00000300000001 /* ATAuthSDK_D.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = B30000012E00000300000001 /* ATAuthSDK_D.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+/* End PBXBuildFile section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
 		B10000032E00000100000001 /* Exceptions for "Lover" folder in "Lover" target */ = {
@@ -52,6 +58,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B30000022E00000300000001 /* ATAuthSDK_D.xcframework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -64,12 +71,27 @@
 		};
 /* End PBXFrameworksBuildPhase section */
 
+/* Begin PBXCopyFilesBuildPhase section */
+		B30000042E00000300000001 /* Embed Frameworks */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+				B30000032E00000300000001 /* ATAuthSDK_D.xcframework in Embed Frameworks */,
+			);
+			name = "Embed Frameworks";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXGroup section */
 		B10000062E00000100000001 = {
 			isa = PBXGroup;
 			children = (
 				B10000022E00000100000001 /* Lover */,
 				B20000022E00000200000001 /* LoverTests */,
+				B30000012E00000300000001 /* ATAuthSDK_D.xcframework */,
 				B10000072E00000100000001 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -93,6 +115,7 @@
 				B10000092E00000100000001 /* Sources */,
 				B100000A2E00000100000001 /* Frameworks */,
 				B100000B2E00000100000001 /* Resources */,
+				B30000042E00000300000001 /* Embed Frameworks */,
 			);
 			buildRules = (
 			);
@@ -274,6 +297,10 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-ObjC",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.loverlyy.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -301,6 +328,10 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-ObjC",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.loverlyy.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
