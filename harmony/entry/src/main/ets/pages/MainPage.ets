@@ -1741,57 +1741,46 @@ struct ProfileTabContent {
           }
 
           Text('账号')
-            .fontSize(FontSizes.titleLarge)
-            .fontFamily(Fonts.GARAMOND)
-            .fontColor(this.mood.onSurface)
+            .fontSize(13)
+            .fontFamily(Fonts.LATO)
+            .fontColor(this.mood.stone)
             .width('100%')
-            .margin({ top: 20, bottom: 4 })
-          ProfileSettingRow({
-            mood: this.mood,
-            title: '账号',
-            detail: this.maskPhone(this.vm.data.user?.phone ?? ''),
-            iconGlyph: '◎',
-            onTap: () => {
+            .margin({ top: 22, left: 6, bottom: 8 })
+          Column() {
+            this.ProfileMenuLine('账号', this.accountPhoneLabel(), () => {
               this.accountOpen = true
-            },
-          })
+            })
+          }
+          .width('100%')
+          .borderRadius(24)
+          .backgroundColor(this.mood.softSurface)
+          .border({ width: 1, color: this.mood.softOutline })
 
           Text('关于 Lover')
-            .fontSize(FontSizes.titleLarge)
-            .fontFamily(Fonts.GARAMOND)
-            .fontColor(this.mood.onSurface)
+            .fontSize(13)
+            .fontFamily(Fonts.LATO)
+            .fontColor(this.mood.stone)
             .width('100%')
-            .margin({ top: 20, bottom: 4 })
-
-          ProfileSettingRow({
-            mood: this.mood,
-            title: '用户协议',
-            detail: '查看用户协议',
-            iconGlyph: '▤',
-            onTap: () => {
+            .margin({ top: 22, left: 6, bottom: 8 })
+          Column() {
+            this.ProfileMenuLine('用户协议', '', () => {
               this.legalTitle = '用户协议'
               this.legalUrl = this.termsUrl
-            },
-          })
-          ProfileSettingRow({
-            mood: this.mood,
-            title: '隐私政策',
-            detail: '查看隐私政策',
-            iconGlyph: '◈',
-            onTap: () => {
+            })
+            Divider().color(this.mood.softOutline).strokeWidth(1).margin({ left: 16, right: 16 })
+            this.ProfileMenuLine('隐私政策', '', () => {
               this.legalTitle = '隐私政策'
               this.legalUrl = this.privacyUrl
-            },
-          })
-          ProfileSettingRow({
-            mood: this.mood,
-            title: '意见反馈',
-            detail: '帮助我们做得更好',
-            iconGlyph: '◇',
-            onTap: () => {
+            })
+            Divider().color(this.mood.softOutline).strokeWidth(1).margin({ left: 16, right: 16 })
+            this.ProfileMenuLine('意见反馈', '', () => {
               this.feedbackOpen = true
-            },
-          })
+            })
+          }
+          .width('100%')
+          .borderRadius(24)
+          .backgroundColor(this.mood.softSurface)
+          .border({ width: 1, color: this.mood.softOutline })
 
           Column({ space: 10 }) {
             if (this.hasPartner() && this.pendingUnbind() !== null &&
@@ -2122,6 +2111,36 @@ struct ProfileTabContent {
     }
     await this.vm.logout()
     AppNav.replace('pages/AuthPage')
+  }
+
+  @Builder
+  ProfileMenuLine(title: string, value: string, onTap: () => void) {
+    Row() {
+      Text(title)
+        .fontSize(FontSizes.bodyLarge)
+        .fontFamily(Fonts.LATO)
+        .fontColor(this.mood.onSurface)
+        .layoutWeight(1)
+      if (value.length > 0) {
+        Text(value)
+          .fontSize(FontSizes.bodySmall)
+          .fontFamily(Fonts.LATO)
+          .fontColor(this.mood.stone)
+          .margin({ right: 6 })
+      }
+      Text('›')
+        .fontSize(18)
+        .fontColor(this.mood.stone)
+        .opacity(0.45)
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, top: 16, bottom: 16 })
+    .onClick(() => { onTap() })
+  }
+
+  private accountPhoneLabel(): string {
+    const phone = this.maskPhone(this.vm.data.user?.phone ?? '')
+    return phone.length > 0 ? phone : '未记录'
   }
 
   private maskPhone(phone: string): string {

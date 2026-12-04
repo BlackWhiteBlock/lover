@@ -47,8 +47,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.Article
-import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -1896,28 +1894,26 @@ private fun ProfilePage(
                 )
             }
         }
-        item { Spacer(Modifier.height(20.dp)); Text("账号", style = MaterialTheme.typography.titleLarge) }
         item {
-            SettingRow(Icons.Rounded.Person, "账号", maskPhone(state.user?.phone.orEmpty())) {
-                showAccount = true
-            }
-        }
-        item { Spacer(Modifier.height(20.dp)); Text("关于 Lover", style = MaterialTheme.typography.titleLarge) }
-        item {
-            SettingRow(Icons.AutoMirrored.Rounded.Article, "用户协议", "查看用户协议") {
-                documentTitle = "用户协议"
-                documentUrl = termsUrl
-            }
-        }
-        item {
-            SettingRow(Icons.Rounded.Shield, "隐私政策", "查看隐私政策") {
-                documentTitle = "隐私政策"
-                documentUrl = privacyUrl
-            }
-        }
-        item {
-            SettingRow(Icons.AutoMirrored.Rounded.Chat, "意见反馈", "帮助我们做得更好") {
-                showFeedback = true
+            Column(Modifier.fillMaxWidth()) {
+                SettingsGroup("账号") {
+                    SettingsLine(
+                        title = "账号",
+                        value = maskPhone(state.user?.phone.orEmpty()).ifBlank { "未记录" },
+                        onClick = { showAccount = true },
+                    )
+                }
+                SettingsGroup("关于 Lover") {
+                    SettingsLine(title = "用户协议", onClick = {
+                        documentTitle = "用户协议"
+                        documentUrl = termsUrl
+                    })
+                    SettingsLine(title = "隐私政策", divided = true, onClick = {
+                        documentTitle = "隐私政策"
+                        documentUrl = privacyUrl
+                    })
+                    SettingsLine(title = "意见反馈", divided = true, onClick = { showFeedback = true })
+                }
             }
         }
         item {
@@ -3547,6 +3543,67 @@ private fun PhoneBindSheet(
                 shape = RoundedCornerShape(22.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = LocalMood.current.soft),
             ) { Text("发送绑定请求") }
+        }
+    }
+}
+
+@Composable
+private fun SettingsGroup(
+    label: String,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val mood = LocalMood.current
+    Column(Modifier.fillMaxWidth().padding(top = 22.dp)) {
+        Text(
+            label,
+            color = mood.stone,
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.padding(start = 6.dp, bottom = 8.dp),
+        )
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp))
+                .background(mood.softSurface)
+                .border(1.dp, mood.softOutline.copy(alpha = 0.45f), RoundedCornerShape(24.dp)),
+            content = content,
+        )
+    }
+}
+
+@Composable
+private fun SettingsLine(
+    title: String,
+    value: String = "",
+    divided: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val mood = LocalMood.current
+    Column(Modifier.fillMaxWidth()) {
+        if (divided) {
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                color = mood.softOutline.copy(alpha = 0.7f),
+            )
+        }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(title, modifier = Modifier.weight(1f))
+            if (value.isNotBlank()) {
+                Text(value, color = mood.stone, style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.width(4.dp))
+            }
+            Icon(
+                Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = mood.stone.copy(alpha = 0.45f),
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }

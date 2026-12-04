@@ -586,23 +586,20 @@ struct ProfilePage: View {
                 }
                 .padding(.horizontal, 22)
 
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("账号").font(.system(size: 22, design: .serif))
-                    settingRow(systemImage: "person", title: "账号", detail: maskedPhone) {
-                        aboutPage = .account
+                VStack(alignment: .leading, spacing: 22) {
+                    settingsGroup("账号") {
+                        settingsLine("账号", value: maskedPhone.isEmpty ? "未记录" : maskedPhone) {
+                            aboutPage = .account
+                        }
                     }
-                    Text("关于 Lover").font(.system(size: 22, design: .serif))
-                    settingRow(systemImage: "doc.text", title: "用户协议", detail: "查看用户协议") {
-                        aboutPage = .terms
-                    }
-                    settingRow(systemImage: "shield", title: "隐私政策", detail: "查看隐私政策") {
-                        aboutPage = .privacy
-                    }
-                    settingRow(systemImage: "bubble.left", title: "意见反馈", detail: "帮助我们做得更好") {
-                        aboutPage = .feedback
+                    settingsGroup("关于 Lover") {
+                        settingsLine("用户协议") { aboutPage = .terms }
+                        settingsLine("隐私政策", divided: true) { aboutPage = .privacy }
+                        settingsLine("意见反馈", divided: true) { aboutPage = .feedback }
                     }
                 }
-                .padding(.horizontal, 22)
+                .padding(.horizontal, 18)
+                .padding(.top, 4)
                 if hasPartner, let pending = session.pendingUnbinding {
                     if pending.requestedBy == session.user?.id {
                         Text("你提出了分开，还在等对方。在那之前，你们还在一起。")
@@ -723,34 +720,52 @@ struct ProfilePage: View {
         }
     }
 
-    private func settingRow(
-        systemImage: String,
-        title: String,
-        detail: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 14) {
-                Image(systemName: systemImage)
-                    .frame(width: 40, height: 40)
-                    .foregroundStyle(mood.soft)
-                    .background(mood.blush, in: Circle())
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).fontWeight(.semibold).foregroundStyle(mood.ink)
-                    Text(detail).font(.footnote).foregroundStyle(mood.stone)
-                }
-                Spacer()
-                Image(systemName: "chevron.right").foregroundStyle(mood.stone.opacity(0.7))
+    private func settingsGroup<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(label)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(mood.stone)
+                .padding(.leading, 6)
+            VStack(spacing: 0) {
+                content()
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .background(mood.softSurface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .background(mood.softSurface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .stroke(mood.softOutline.opacity(0.65), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .stroke(mood.softOutline.opacity(0.45), lineWidth: 1)
             }
         }
-        .buttonStyle(.plain)
+    }
+
+    private func settingsLine(
+        _ title: String,
+        value: String = "",
+        divided: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        VStack(spacing: 0) {
+            if divided {
+                Rectangle()
+                    .fill(mood.softOutline.opacity(0.7))
+                    .frame(height: 1)
+                    .padding(.horizontal, 16)
+            }
+            Button(action: action) {
+                HStack(spacing: 8) {
+                    Text(title).foregroundStyle(mood.ink)
+                    Spacer(minLength: 8)
+                    if !value.isEmpty {
+                        Text(value).font(.footnote).foregroundStyle(mood.stone)
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(mood.stone.opacity(0.45))
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 16)
+            }
+            .buttonStyle(.plain)
+        }
     }
 
     private var confirmTitle: String {
