@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -145,7 +146,17 @@ class PnvsLoginHelper(
             return
         }
         onLog("getLoginToken: timeout=${timeoutMs}ms activity=${activity.javaClass.simpleName}")
+        // 上次授权页关掉时如果没走 quit，SDK 会一直认为页面还在，再次拉起就报「授权页已存在」。
+        quitLoginPage()
         runCatching {
+            val delivered = java.util.concurrent.atomic.AtomicBoolean(false)
+            val quitting = java.util.concurrent.atomic.AtomicBoolean(false)
+            fun deliver(result: Result<String>) {
+                if (delivered.compareAndSet(false, true)) onResult(result)
+            }
+            fun closePage() {
+                if (quitting.compareAndSet(false, true)) quitLoginPage()
+            }
             val listener = tokenListener(onLog) { payload ->
                 val code = payloadCode(payload)
                 val msg = payload.optString("msg", payload.optString("message", "本机号登录失败"))
@@ -154,25 +165,27 @@ class PnvsLoginHelper(
                 when (code) {
                     "600000" -> {
                         val token = payload.optString("token", payload.optString("_token", ""))
+                        closePage()
                         if (token.isNotBlank()) {
-                            quitLoginPage()
-                            onResult(Result.success(token))
+                            deliver(Result.success(token))
                         } else {
-                            onResult(Result.failure(IllegalStateException("取号失败，请使用短信验证码")))
+                            deliver(Result.failure(IllegalStateException("取号失败，请使用短信验证码")))
                         }
                     }
                     "600001" -> Unit // auth page shown
-                    "700000", "700001" ->
-                        onResult(Result.failure(IllegalStateException("已取消本机号登录")))
+                    "700000", "700001" -> {
+                        closePage()
+                        deliver(Result.failure(IllegalStateException("已取消本机号登录")))
+                    }
                     else -> {
                         if (code.isNotBlank() && !code.startsWith("700")) {
-                            quitLoginPage()
+                            closePage()
                             val detail = buildString {
                                 append(msg.ifBlank { "本机号登录失败，请使用短信验证码" })
                                 if (code.isNotBlank()) append(" [$code]")
                                 if (vendor.isNotBlank()) append(" ($vendor)")
                             }
-                            onResult(Result.failure(IllegalStateException(detail)))
+                            deliver(Result.failure(IllegalStateException(detail)))
                         }
                     }
                 }
@@ -217,17 +230,22 @@ class PnvsLoginHelper(
         builderClass.getMethod("setAppPrivacyTwo", String::class.java, String::class.java)
             .invoke(builder, "《用户协议》", termsUrl)
         builderClass.getMethod("setAppPrivacyColor", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-            .invoke(builder, Color.GRAY, Color.parseColor("#C45C5C"))
+            .invoke(builder, STONE_COLOR, BUTTON_COLOR)
         builderClass.getMethod("setSwitchAccHidden", Boolean::class.javaPrimitiveType)
             .invoke(builder, true)
         builderClass.getMethod("setLogBtnToastHidden", Boolean::class.javaPrimitiveType)
             .invoke(builder, true)
-        builderClass.getMethod("setNavColor", Int::class.javaPrimitiveType)
-            .invoke(builder, Color.parseColor("#C45C5C"))
+        builderClass.getMethod("setNavHidden", Boolean::class.javaPrimitiveType)
+            .invoke(builder, true)
+        builderClass.getMethod("setLogoHidden", Boolean::class.javaPrimitiveType)
+            .invoke(builder, true)
         builderClass.getMethod("setStatusBarColor", Int::class.javaPrimitiveType)
-            .invoke(builder, Color.parseColor("#C45C5C"))
+            .invoke(builder, Color.TRANSPARENT)
+        builderClass.getMethod("setBottomNavColor", Int::class.javaPrimitiveType)
+            .invoke(builder, CARD_COLOR)
         builderClass.getMethod("setLightColor", Boolean::class.javaPrimitiveType)
             .invoke(builder, true)
+        applyBottomCard(builderClass, builder)
         builderClass.getMethod("setVendorPrivacyPrefix", String::class.java)
             .invoke(builder, "《")
         builderClass.getMethod("setVendorPrivacySuffix", String::class.java)
@@ -243,6 +261,56 @@ class PnvsLoginHelper(
         val config = builderClass.getMethod("create").invoke(builder)
         h.javaClass.getMethod("setAuthUIConfig", Class.forName(UI_CONFIG))
             .invoke(h, config)
+    }
+
+    /** 授权页改成贴在屏幕底部的卡片。宽高单位是 dp，两个都大于 0 才会进入弹层。 */
+    private fun applyBottomCard(builderClass: Class<*>, builder: Any) {
+        val density = appContext.resources.displayMetrics.density
+        val metrics = appContext.resources.displayMetrics
+        val screenWidthDp = (metrics.widthPixels / density).toInt().coerceAtLeast(280)
+        val screenHeightDp = metrics.heightPixels / density
+        val cardHeightDp = minOf(440, (screenHeightDp * 0.62f).toInt()).coerceAtLeast(360)
+        val corner = 28f * density
+        val card = GradientDrawable().apply {
+            setColor(CARD_COLOR)
+            cornerRadii = floatArrayOf(corner, corner, corner, corner, 0f, 0f, 0f, 0f)
+        }
+        val button = GradientDrawable().apply {
+            setColor(BUTTON_COLOR)
+            cornerRadius = 22f * density
+        }
+        fun call(name: String, type: Class<*>, value: Any) {
+            builderClass.getMethod(name, type).invoke(builder, value)
+        }
+        call("setDialogBottom", Boolean::class.javaPrimitiveType!!, true)
+        call("setDialogCenterm", Boolean::class.javaPrimitiveType!!, false)
+        call("setDialogWidth", Int::class.javaPrimitiveType!!, screenWidthDp)
+        call("setDialogHeight", Int::class.javaPrimitiveType!!, cardHeightDp)
+        call("setDialogOffsetX", Int::class.javaPrimitiveType!!, 0)
+        call("setDialogOffsetY", Int::class.javaPrimitiveType!!, 0)
+        call("setDialogAlpha", Float::class.javaPrimitiveType!!, 0.45f)
+        call("setTapAuthPageMaskClosePage", Boolean::class.javaPrimitiveType!!, true)
+        call("setPageBackgroundDrawable", android.graphics.drawable.Drawable::class.java, card)
+        call("setLogBtnBackgroundDrawable", android.graphics.drawable.Drawable::class.java, button)
+        call("setLogBtnText", String::class.java, "一键登录")
+        call("setLogBtnTextColor", Int::class.javaPrimitiveType!!, Color.WHITE)
+        call("setLogBtnTextSizeDp", Int::class.javaPrimitiveType!!, 16)
+        call("setLogBtnHeight", Int::class.javaPrimitiveType!!, 52)
+        call("setLogBtnMarginLeftAndRight", Int::class.javaPrimitiveType!!, 24)
+        call("setLogBtnOffsetY", Int::class.javaPrimitiveType!!, 168)
+        call("setSloganOffsetY", Int::class.javaPrimitiveType!!, 36)
+        call("setSloganTextColor", Int::class.javaPrimitiveType!!, STONE_COLOR)
+        call("setSloganTextSizeDp", Int::class.javaPrimitiveType!!, 13)
+        call("setNumberColor", Int::class.javaPrimitiveType!!, INK_COLOR)
+        call("setNumberSizeDp", Int::class.javaPrimitiveType!!, 28)
+        call("setNumFieldOffsetY", Int::class.javaPrimitiveType!!, 84)
+        call("setPrivacyOffsetY_B", Int::class.javaPrimitiveType!!, 28)
+        call("setPrivacyMargin", Int::class.javaPrimitiveType!!, 24)
+        call("setPrivacyTextSizeDp", Int::class.javaPrimitiveType!!, 12)
+        builderClass.getMethod("setAuthPageActIn", String::class.java, String::class.java)
+            .invoke(builder, "pnvs_slide_in_bottom", "pnvs_stay")
+        builderClass.getMethod("setAuthPageActOut", String::class.java, String::class.java)
+            .invoke(builder, "pnvs_stay", "pnvs_slide_out_bottom")
     }
 
     private fun tokenListener(
@@ -316,5 +384,9 @@ class PnvsLoginHelper(
         private const val PRE_LOGIN_LISTENER = "com.mobile.auth.gatewayauth.PreLoginResultListener"
         private const val UI_CONFIG = "com.mobile.auth.gatewayauth.AuthUIConfig"
         private const val UI_CONFIG_BUILDER = "com.mobile.auth.gatewayauth.AuthUIConfig\$Builder"
+        private const val CARD_COLOR = 0xFFFFFCFB.toInt()
+        private const val BUTTON_COLOR = 0xFFE88998.toInt()
+        private const val STONE_COLOR = 0xFF857A78.toInt()
+        private const val INK_COLOR = 0xFF332927.toInt()
     }
 }
