@@ -82,6 +82,7 @@ class TokenStore @Inject constructor(
         val persisted = disk[stateKey]
         val tokenRecord = disk[tokenKey]?.let(::decodeTokenRecord)
         if (persisted == null && tokenRecord == null) {
+            Log.w(LOG_TAG, "本地没有会话记录，显示登录页")
             _state.value = AppState(sessionLoaded = true)
             return true
         }
@@ -95,12 +96,17 @@ class TokenStore @Inject constructor(
         currentAccessToken = ready.accessToken
         currentRefreshToken = ready.refreshToken
         _state.value = ready
+        Log.w(
+            LOG_TAG,
+            if (ready.accessToken != null) "会话已从本地恢复" else "本地记录里没有访问令牌，显示登录页",
+        )
         // 兼容旧版本的明文状态；读到后立即改写为 Keystore 加密格式。
         if (persisted != null && !persisted.startsWith(ENCRYPTED_PREFIX)) {
             try {
                 persist(ready)
             } catch (error: Throwable) {
                 // 加密失败时宁可要求重新登录，也不能继续保留明文敏感状态。
+                Log.w(LOG_TAG, "明文会话改加密失败，已清除 ${error.javaClass.simpleName}")
                 currentAccessToken = null
                 currentRefreshToken = null
                 _state.value = AppState(sessionLoaded = true)
@@ -207,6 +213,7 @@ class TokenStore @Inject constructor(
         currentRefreshToken = null
         val cleared = AppState(sessionLoaded = true)
         _state.value = cleared
+        Log.w(LOG_TAG, "会话已清除", Throwable("clearSession"))
     }
 
     private suspend fun persistAndPublish(next: AppState) {

@@ -42,6 +42,25 @@ final class APIClientTests: XCTestCase {
         }
     }
 
+    func testRetryAfterRefreshKeepsSession() async {
+        let session = SessionStub(accessTokens: ["expired-access"], refreshToken: "valid-refresh")
+        URLProtocolStub.handler = { request in
+            if request.url?.path == "/api/auth/refresh" {
+                let body = Data("{\"accessToken\":\"new-access\",\"refreshToken\":\"new-refresh\"}".utf8)
+                return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, body)
+            }
+            return (HTTPURLResponse(url: request.url!, statusCode: 401, httpVersion: nil, headerFields: nil)!, Data())
+        }
+
+        do {
+            try await makeClient(session: session).cancelOuting(id: "outing-1")
+            XCTFail("Expected request to fail")
+        } catch {
+            XCTAssertFalse(session.didClear)
+            XCTAssertEqual(session.refreshToken, "new-refresh")
+        }
+    }
+
     func testRefreshServerErrorKeepsSession() async {
         let session = SessionStub(accessTokens: ["expired-access"], refreshToken: "valid-refresh")
         URLProtocolStub.handler = { request in

@@ -95,6 +95,31 @@ class TokenAuthenticatorTest {
     }
 
     @Test
+    fun `missing bearer still refreshes the stored session`() {
+        val store = FakeSessionStore()
+        val authenticator = TokenAuthenticator(
+            store,
+            refreshApi {
+                TokenResponse("new-access", "new-refresh", "Bearer", "15m")
+            },
+        )
+        val request = Request.Builder()
+            .url("https://api.lover.example/api/me")
+            .build()
+        val response = Response.Builder()
+            .request(request)
+            .protocol(Protocol.HTTP_1_1)
+            .code(401)
+            .message("Unauthorized")
+            .build()
+
+        val retry = authenticator.authenticate(null, response)
+
+        assertEquals("Bearer new-access", retry?.header("Authorization"))
+        assertEquals(SessionTokens("new-access", "new-refresh"), store.sessionTokens)
+    }
+
+    @Test
     fun `refresh finishing after logout cannot restore tokens`() {
         val store = FakeSessionStore()
         val authenticator = TokenAuthenticator(

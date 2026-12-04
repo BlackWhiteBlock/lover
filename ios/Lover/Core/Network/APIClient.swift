@@ -426,9 +426,6 @@ final class APIClient {
             try await refreshSingleFlight(failedAccessToken: usedToken)
             return try await sendJSON(type, method: method, path: path, body: body, retryUnauthorized: false)
         }
-        if status == 401 {
-            sessionStore.clearSession()
-        }
         if (200..<300).contains(status) {
             if data.isEmpty || T.self == DiscardBody.self {
                 return DiscardBody() as! T
@@ -481,9 +478,6 @@ final class APIClient {
             try await refreshSingleFlight(failedAccessToken: usedToken)
             return try await send(type, method: method, path: path, body: body, authorize: true, retryUnauthorized: false)
         }
-        if status == 401 && authorize {
-            sessionStore.clearSession()
-        }
         if (200..<300).contains(status) {
             do {
                 return try decoder.decode(T.self, from: data)
@@ -512,8 +506,7 @@ final class APIClient {
         }
         let refresh = sessionStore.refreshToken
         guard let refresh, !refresh.isEmpty else {
-            sessionStore.clearSession()
-            throw BackendError(code: "UNAUTHORIZED", message: "请先登录")
+            throw BackendError(code: "UNAUTHORIZED", message: "访问令牌无效或已过期")
         }
         do {
             let (data, status) = try await execute(

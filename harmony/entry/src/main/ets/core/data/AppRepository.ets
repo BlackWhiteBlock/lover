@@ -1416,9 +1416,6 @@ export class AppRepository {
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error))
       const facing = toUserFacing(err)
-      if (facing.code === 'UNAUTHORIZED' || facing.code === 'HTTP_401') {
-        await this.tokenStore.clearSession()
-      }
       return Promise.reject(facing)
     }
   }

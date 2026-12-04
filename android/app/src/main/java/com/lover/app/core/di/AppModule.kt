@@ -85,6 +85,9 @@ object AppModule {
             BuildConfig.API_BASE_URL.toHttpUrl(),
         ) { tokenStore.snapshot.accessToken }
         val client = OkHttpClients.builder()
+            // 应用拦截器先写入令牌，Authenticator 才能在 401 里看见它。
+            // 网络拦截器在每次实际发送和跳转时重写，避免重试仍带过期令牌，并去掉发往其他域名的令牌。
+            .addInterceptor(authInterceptor)
             .addNetworkInterceptor(authInterceptor)
             .authenticator(tokenAuthenticator)
             .addInterceptor(logging)

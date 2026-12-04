@@ -95,8 +95,7 @@ export class HttpClient {
       const respData = response.result as string
       if (response.responseCode === 401) {
         if (authRetry >= MAX_AUTH_RETRY) {
-          await this.sessionClearer?.()
-          throw new BackendException('UNAUTHORIZED', '会话已失效，请重新登录')
+          throw new BackendException('UNAUTHORIZED', '访问令牌无效或已过期')
         }
         let newToken: string | null = null
         try {
@@ -105,13 +104,15 @@ export class HttpClient {
           if (refreshError instanceof BackendException && refreshError.code === 'REFRESH_UNAVAILABLE') {
             throw new BackendException('NETWORK_ERROR', '暂时无法刷新会话，请稍后再试')
           }
+          if (refreshError instanceof BackendException && refreshError.code === 'REFRESH_REJECTED') {
+            throw new BackendException('UNAUTHORIZED', '会话已失效，请重新登录')
+          }
           throw refreshError
         }
         if (newToken) {
           return this.doRequest(url, method, body, extraHeaders, authRetry + 1, withJsonContentType)
         }
-        await this.sessionClearer?.()
-        throw new BackendException('UNAUTHORIZED', '会话已失效，请重新登录')
+        throw new BackendException('UNAUTHORIZED', '访问令牌无效或已过期')
       }
       if (response.responseCode < 200 || response.responseCode >= 300) {
         throw this.parseError(respData, response.responseCode, this.methodName(method), this.requestTarget(url))
@@ -191,7 +192,7 @@ export class HttpClient {
             return
           }
           if (permanent) {
-            resolve(null)
+            reject(new BackendException('REFRESH_REJECTED', '会话已失效，请重新登录'))
             return
           }
           reject(new BackendException('REFRESH_UNAVAILABLE', '暂时无法刷新会话，请稍后再试'))
@@ -219,8 +220,9 @@ export class HttpClient {
 
       const status = response.responseCode
       if (status === 401 || status === 403) {
+        await this.sessionClearer?.()
         this.finishRefreshQueue(null, true)
-        return null
+        throw new BackendException('REFRESH_REJECTED', '会话已失效，请重新登录')
       }
       if (status < 200 || status >= 300) {
         this.finishRefreshQueue(null, false)
