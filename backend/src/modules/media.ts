@@ -5,6 +5,7 @@ import { badRequest, forbidden, notFound } from '../errors.js';
 import { notifyUser } from '../push.js';
 import { emitPartnerActivity } from './activity.js';
 import { getActiveCoupleLink, partnerIdFromLink, readableSpaceIds, writeSpaceId } from './spaces.js';
+import { createStorageProvider } from '../storage/provider.js';
 
 const MAX_MEDIA_ASSETS = 20;
 /** 未完成的邀约时光不进瀑布、掠影和未读。 */
@@ -445,11 +446,47 @@ export function registerMedia(app: FastifyInstance, context: AppContext, auth: A
     if (current.uploaderId !== request.user.id && !coupleEditable) {
       throw notFound('媒体记录不存在或无权删除');
     }
-    const result = await db.query(
-      `delete from media_items where id = $1 and space_id = any($2::uuid[])`,
-      [id, spaceIds],
-    );
-    if (!result.rowCount) throw notFound('媒体记录不存在或无权删除');
+    const removedKeys = await db.transaction(async (client) => {
+      const assets = await client.query<{ id: string; objectKey: string }>(
+        `select id, object_key as "objectKey"
+         from media_assets
+         where id in (
+           select asset_id from media_item_assets where media_item_id = $1
+           union
+           select thumbnail_asset_id from media_item_assets
+           where media_item_id = $1 and thumbnail_asset_id is not null
+         )`,
+        [id],
+      );
+      const result = await client.query(
+        `delete from media_items where id = $1 and space_id = any($2::uuid[])`,
+        [id, spaceIds],
+      );
+      if (!result.rowCount) throw notFound('媒体记录不存在或无权删除');
+      if (!assets.rows.length) return [];
+      const deleted = await client.query<{ objectKey: string }>(
+        `delete from media_assets a
+         where a.id = any($1::uuid[])
+           and not exists (
+             select 1 from media_item_assets x
+             where x.asset_id = a.id or x.thumbnail_asset_id = a.id
+           )
+           and not exists (
+             select 1 from users u
+             where u.avatar_asset_id = a.id or u.couple_cover_asset_id = a.id
+           )
+           and not exists (
+             select 1 from anniversaries n where n.cover_asset_id = a.id
+           )
+         returning object_key as "objectKey"`,
+        [assets.rows.map((row) => row.id)],
+      );
+      return deleted.rows.map((row) => row.objectKey);
+    });
+    const storage = createStorageProvider(context.config);
+    await Promise.all(removedKeys.map((key) => storage.deleteObject(key).catch((error) => {
+      request.log.warn({ err: error, objectKey: key }, 'media storage delete failed');
+    })));
     return { ok: true };
   });
 }

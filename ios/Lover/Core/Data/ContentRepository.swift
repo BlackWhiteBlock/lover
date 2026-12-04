@@ -368,6 +368,21 @@ extension AppRepository {
         session.clearSession()
     }
 
+    func deleteAccount() async throws {
+        try await api.deleteAccount()
+        mediaUploadTasks.values.forEach { $0.cancel() }
+        mediaUploadTasks.removeAll()
+        pendingMediaUploads.removeAll()
+        mediaRequestEpoch += 1
+        mediaLoading = false
+        loadingMore = false
+        mediaCursor = nil
+        mediaHasMore = false
+        mediaYear = nil
+        letterHistoryFilter = "all"
+        session.clearSession()
+    }
+
     func requestBind(phone: String) async throws {
         let created = try await api.createBind(phone: phone)
         session.outgoingBind = created

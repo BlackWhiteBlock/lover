@@ -10,6 +10,7 @@ import { createDatabase, type Database } from './db.js';
 import { AppError, errorHandler } from './errors.js';
 import { openApiDocument } from './openapi.js';
 import { createAuthHandler, registerAuth } from './modules/auth.js';
+import { registerAccount } from './modules/account.js';
 import { registerActivity } from './modules/activity.js';
 import { registerOutings } from './modules/outings.js';
 import { registerPush } from './modules/push.js';
@@ -87,6 +88,7 @@ export async function buildApp(config: Config, database?: Database) {
 
   const auth = createAuthHandler(context);
   registerAuth(app, context);
+  registerAccount(app, context, auth);
   registerCouples(app, context, auth);
   registerAssets(app, context, auth);
   registerMedia(app, context, auth);

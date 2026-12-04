@@ -67,6 +67,10 @@ export class ApiService {
     return this.http.post<OkResponse>('api/auth/logout')
   }
 
+  async deleteAccount(): Promise<OkResponse> {
+    return this.http.post<OkResponse>('api/account/deletion', { confirm: true })
+  }
+
   async registerPushDevice(request: RegisterPushRequest): Promise<OkResponse> {
     return this.http.put<OkResponse>('api/push/device', request as Object)
   }

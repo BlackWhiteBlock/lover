@@ -445,6 +445,19 @@ export function getLegalLinks() {
   return requestClient.get<LegalLinks>('/admin/legal-links');
 }
 
+export interface ReviewLoginSetting {
+  enabled: boolean;
+  phone: string;
+}
+
+export function getReviewLogin() {
+  return requestClient.get<ReviewLoginSetting>('/admin/review-login');
+}
+
+export function saveReviewLogin(enabled: boolean) {
+  return requestClient.post<ReviewLoginSetting>('/admin/review-login', { enabled });
+}
+
 export function saveLegalLinks(body: LegalLinks) {
   return requestClient.post<LegalLinks>('/admin/legal-links', body);
 }

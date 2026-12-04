@@ -10,10 +10,10 @@ export class Constants {
   static readonly API_BASE_URL: string = 'https://api.loverlyy.space/'
 
   /**
-   * Debug flag for verbose error surfaces.
-   * Keep true for DevEco debug HAPs; set false before AppGallery release.
+   * 为 true 时，网络失败会把接口地址显示在错误文案里，方便排查。
+   * 上架包保持 false，避免把地址暴露给用户。
    */
-  static readonly DEBUG: boolean = true
+  static readonly DEBUG: boolean = false
 
   /** Media page size for cursor pagination */
   static readonly MEDIA_PAGE_SIZE: number = 30

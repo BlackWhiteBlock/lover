@@ -302,6 +302,11 @@ final class APIClient {
         _ = try await sendJSON(DiscardBody.self, method: "POST", path: "api/auth/logout", body: EmptyJSON())
     }
 
+    func deleteAccount() async throws {
+        struct ConfirmDelete: Encodable { let confirm: Bool }
+        _ = try await sendJSON(DiscardBody.self, method: "POST", path: "api/account/deletion", body: ConfirmDelete(confirm: true))
+    }
+
     func createBind(phone: String) async throws -> OutgoingBind {
         try await sendJSON(OutgoingBind.self, method: "POST", path: "api/couple-binds", body: ["phone": phone])
     }

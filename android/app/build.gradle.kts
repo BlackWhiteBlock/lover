@@ -78,7 +78,7 @@ android {
             manifestPlaceholders["HONOR_APPID"] = honorAppId.get()
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
             manifestPlaceholders["usesCleartextTraffic"] = "false"
             manifestPlaceholders["JPUSH_PKGNAME"] = "com.loverlyy.app"
             manifestPlaceholders["JPUSH_APPKEY"] = jpushAppKey.get()

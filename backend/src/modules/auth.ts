@@ -14,7 +14,8 @@ import { AppError, badRequest, forbidden, unauthorized } from '../errors.js';
 import { personalSpaceId } from './spaces.js';
 import { presentUserAvatar } from './userAvatar.js';
 import { resolveLegalLinks } from './legal-links.js';
-import { isReviewCode, isReviewPhone, isReviewRequest } from '../review-account.js';
+import { isReviewCode } from '../review-account.js';
+import { reviewBypassActive } from '../review-login.js';
 
 const require = createRequire(import.meta.url);
 const legalDir = path.resolve(process.cwd(), 'legal');
@@ -116,11 +117,43 @@ async function assertPersonalImageAsset(
 }
 
 function reviewRateLimit(max: number, timeWindow: string) {
-  return {
-    max,
-    timeWindow,
-    allowList: (request: FastifyRequest) => isReviewRequest(request),
-  };
+  return { max, timeWindow };
+}
+
+const SMS_LOCK_FAILURES = 5;
+
+async function assertSmsNotLocked(db: AppContext['db'], phone: string) {
+  const guard = await db.query<{ lockedUntil: Date | string | null }>(
+    `select locked_until as "lockedUntil" from sms_login_guards where phone = $1`,
+    [phone],
+  );
+  const until = guard.rows[0]?.lockedUntil;
+  if (until && new Date(until).getTime() > Date.now()) {
+    throw unauthorized('验证码尝试次数过多，请 15 分钟后再试');
+  }
+}
+
+async function recordSmsFailure(db: AppContext['db'], phone: string) {
+  await db.query(
+    `insert into sms_login_guards(phone, failures, locked_until, updated_at)
+     values ($1, 1, null, now())
+     on conflict (phone) do update set
+       failures = case
+         when sms_login_guards.locked_until is not null and sms_login_guards.locked_until <= now() then 1
+         else sms_login_guards.failures + 1
+       end,
+       locked_until = case
+         when sms_login_guards.locked_until is not null and sms_login_guards.locked_until <= now() then null
+         when sms_login_guards.failures + 1 >= $2 then now() + interval '15 minutes'
+         else null
+       end,
+       updated_at = now()`,
+    [phone, SMS_LOCK_FAILURES],
+  );
+}
+
+async function clearSmsFailures(db: AppContext['db'], phone: string) {
+  await db.query(`delete from sms_login_guards where phone = $1`, [phone]);
 }
 
 function normalizePhone(value: string) {
@@ -214,8 +247,8 @@ export function registerAuth(app: FastifyInstance, context: AppContext) {
     },
   }, async (request) => {
     const { phone } = sendSchema.parse(request.body);
-    // 审核账号不发短信。审核人员直接填写固定验证码。
-    if (isReviewPhone(phone)) return { ok: true, cooldownSeconds: 0 };
+    // 审核开关打开时不发短信。审核人员直接填写固定验证码。
+    if (await reviewBypassActive(db, phone)) return { ok: true, cooldownSeconds: 0 };
     // 开发/测试短信模式不限流、不冷却，避免联调反复取码被拦住
     if (config.sms.provider !== 'dev') {
       const recent = await db.query(
@@ -244,11 +277,12 @@ export function registerAuth(app: FastifyInstance, context: AppContext) {
     config: { rateLimit: reviewRateLimit(10, '10 minutes') },
   }, async (request, reply) => {
     const input = loginSchema.parse(request.body);
-    // 固定验证码可重复使用，不消耗短信记录，也不要求先点发送。
-    if (isReviewCode(input.phone, input.code)) {
+    // 固定验证码可重复使用，不消耗短信记录，也不要求先点发送。开关关闭后按普通验证码处理。
+    if (await reviewBypassActive(db, input.phone) && isReviewCode(input.phone, input.code)) {
       const result = await issueAuthSession(context, input.phone, input.nickname);
       return reply.code(result.isNewUser ? 201 : 200).send(result);
     }
+    await assertSmsNotLocked(db, input.phone);
     const matches = await db.query<{ id: string; code_hash: string }>(
       `select id, code_hash from sms_codes
        where phone = $1 and consumed_at is null and expires_at > now()
@@ -262,7 +296,11 @@ export function registerAuth(app: FastifyInstance, context: AppContext) {
         break;
       }
     }
-    if (!codeId) throw unauthorized('验证码错误或已过期');
+    if (!codeId) {
+      await recordSmsFailure(db, input.phone);
+      throw unauthorized('验证码错误或已过期');
+    }
+    await clearSmsFailures(db, input.phone);
 
     const result = await db.transaction(async (client) => {
       const consumed = await client.query(

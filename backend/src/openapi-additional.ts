@@ -159,6 +159,11 @@ export const additionalOpenApiPaths = {
     ...ok('查看协议地址'),
     ...ok('保存协议地址', 'post'),
   },
+  '/api/admin/review-login': {
+    ...ok('查看审核账号开关'),
+    ...ok('保存审核账号开关', 'post'),
+  },
+  '/api/account/deletion': ok('注销账号', 'post'),
   '/api/feedback': {
     post: {
       summary: '官网寄出一条意见',

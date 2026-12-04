@@ -36,7 +36,7 @@
 	<key>UIUserInterfaceStyle</key>
 	<string>Light</string>
 	<key>LoverAPIBaseURL</key>
-	<string>http://127.0.0.1:4000/</string>
+	<string>https://api.loverlyy.space/</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>用于判断所在城市和按距离挑选附近地点；使用相关功能时，定位坐标会发送给服务端处理。</string>
 	<key>NSAppTransportSecurity</key>

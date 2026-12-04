@@ -1,5 +1,7 @@
 package com.lover.app.feature.auth
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,6 +22,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -34,9 +38,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.lover.app.BuildConfig
 import com.lover.app.core.design.Blush
 import com.lover.app.core.design.LoverWordmark
 import com.lover.app.core.design.Peach
@@ -48,6 +54,23 @@ import com.lover.app.core.design.Stone
 fun AuthScreen(viewModel: AuthViewModel) {
     var phone by rememberSaveable { mutableStateOf("") }
     var code by rememberSaveable { mutableStateOf("") }
+    var agreed by rememberSaveable { mutableStateOf(false) }
+    var agreementHint by rememberSaveable { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    fun openLegal(path: String) {
+        val base = BuildConfig.API_BASE_URL.trimEnd('/')
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$base$path")))
+        }
+    }
+    fun requireAgreement(): Boolean {
+        if (agreed) {
+            agreementHint = null
+            return true
+        }
+        agreementHint = "请先阅读并同意用户协议和隐私政策"
+        return false
+    }
     val message by viewModel.message.collectAsState()
     val cooldown by viewModel.cooldownSeconds.collectAsState()
     val pnvsReady by viewModel.pnvsReady.collectAsState()
@@ -123,6 +146,39 @@ fun AuthScreen(viewModel: AuthViewModel) {
                     }
 
                     if (showSms) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = agreed,
+                                onCheckedChange = {
+                                    agreed = it
+                                    if (it) agreementHint = null
+                                },
+                                colors = CheckboxDefaults.colors(checkedColor = Rose, uncheckedColor = Stone),
+                            )
+                            Column {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("我已阅读并同意", color = Stone, style = MaterialTheme.typography.bodySmall)
+                                    Text(
+                                        "《用户协议》",
+                                        color = Rose,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.clickable { openLegal("/legal/terms") },
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("和", color = Stone, style = MaterialTheme.typography.bodySmall)
+                                    Text(
+                                        "《隐私政策》",
+                                        color = Rose,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.clickable { openLegal("/legal/privacy") },
+                                    )
+                                }
+                            }
+                        }
+                        agreementHint?.let {
+                            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        }
                         SoftTextField(
                             value = phone,
                             onValueChange = { phone = it.filter(Char::isDigit).take(11) },
@@ -142,7 +198,7 @@ fun AuthScreen(viewModel: AuthViewModel) {
                                 modifier = Modifier.weight(1f),
                             )
                             FilledTonalButton(
-                                onClick = { viewModel.sendCode(phone) },
+                                onClick = { if (requireAgreement()) viewModel.sendCode(phone) },
                                 enabled = phone.length == 11 && cooldown == 0,
                                 modifier = Modifier.padding(top = 8.dp).height(56.dp),
                                 shape = RoundedCornerShape(20.dp),
@@ -155,7 +211,7 @@ fun AuthScreen(viewModel: AuthViewModel) {
                             }
                         }
                         Button(
-                            onClick = { viewModel.login(phone, code) },
+                            onClick = { if (requireAgreement()) viewModel.login(phone, code) },
                             modifier = Modifier.fillMaxWidth().height(52.dp),
                             enabled = phone.length == 11 && code.length == 6,
                             shape = RoundedCornerShape(22.dp),

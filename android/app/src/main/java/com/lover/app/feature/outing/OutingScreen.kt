@@ -104,6 +104,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lover.app.BuildConfig
 import com.lover.app.R
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -1535,6 +1536,7 @@ private fun describeFix(label: String, location: Location?): String {
 private const val HERE_LOG = "LoverHere"
 
 private fun hereLog(message: String) {
+    if (!BuildConfig.DEBUG) return
     runCatching { Log.w(HERE_LOG, message) }
 }
 

@@ -897,6 +897,12 @@ class AppRepository @Inject constructor(
         tokenStore.clearSession()
     }
 
+    suspend fun deleteAccount() {
+        call { api.deleteAccount(DeleteAccountRequest()) }
+        letterHistoryFilter = "all"
+        tokenStore.clearSession()
+    }
+
     private suspend fun uploadAvatar(uri: Uri): String {
         val source = withContext(Dispatchers.IO) { mediaResolver.resolve(uri) }
         require(!source.isVideo) { "头像仅支持图片" }

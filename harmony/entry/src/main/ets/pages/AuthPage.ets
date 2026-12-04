@@ -1,7 +1,8 @@
 /**
  * Auth — mirrors Android AuthScreen (一键登录为主 + 短信兜底)
  */
-import { common } from '@kit.AbilityKit'
+import { common, Want } from '@kit.AbilityKit'
+import { Constants } from '../common/Constants'
 import { AppNav } from '../core/nav/AppNav'
 import { AppViewModel } from '../core/data/AppViewModel'
 import { CoupleMood, Colors, FontSizes } from '../core/design/Theme'
@@ -24,6 +25,7 @@ struct AuthPage {
   @State fontEpoch: number = 0
   @State pnvsReady: boolean = false
   @State showSms: boolean = false
+  @State agreed: boolean = false
   @State pnvsBusy: boolean = false
   /** launching=拉授权页；loggingIn=已拿 token，正在服务端取号/建会话 */
   @State pnvsPhase: string = ''
@@ -178,7 +180,30 @@ struct AuthPage {
     return '本机号码一键登录（暂不可用）'
   }
 
+  private acceptTerms(): boolean {
+    if (this.agreed) {
+      return true
+    }
+    this.errorMsg = '请先阅读并同意用户协议和隐私政策'
+    return false
+  }
+
+  private openLegal(path: string): void {
+    const base = Constants.API_BASE_URL.replace(/\/$/, '')
+    const want: Want = {
+      action: 'ohos.want.action.viewData',
+      uri: `${base}${path}`,
+    }
+    const context = getContext(this) as common.UIAbilityContext
+    context.startAbility(want).catch(() => {
+      this.errorMsg = '暂时打不开协议页面'
+    })
+  }
+
   async sendSms(): Promise<void> {
+    if (!this.acceptTerms()) {
+      return
+    }
     if (!this.canSend()) {
       if (this.phone.length !== 11) {
         this.errorMsg = '请输入正确的手机号'
@@ -211,7 +236,7 @@ struct AuthPage {
   }
 
   async login(): Promise<void> {
-    if (!this.canLogin()) {
+    if (!this.acceptTerms() || !this.canLogin()) {
       return
     }
     this.loading = true
@@ -300,6 +325,33 @@ struct AuthPage {
           }
 
           if (this.showSms) {
+            Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center }) {
+              Checkbox()
+                .select(this.agreed)
+                .selectedColor(Colors.rose)
+                .onChange((checked: boolean) => {
+                  this.agreed = checked
+                  if (checked) {
+                    this.errorMsg = ''
+                  }
+                })
+              Text('我已阅读并同意')
+                .fontSize(FontSizes.bodySmall)
+                .fontColor(Colors.stone)
+              Text('《用户协议》')
+                .fontSize(FontSizes.bodySmall)
+                .fontColor(Colors.rose)
+                .onClick(() => this.openLegal('/legal/terms'))
+              Text('和')
+                .fontSize(FontSizes.bodySmall)
+                .fontColor(Colors.stone)
+              Text('《隐私政策》')
+                .fontSize(FontSizes.bodySmall)
+                .fontColor(Colors.rose)
+                .onClick(() => this.openLegal('/legal/privacy'))
+            }
+            .width('100%')
+
             SoftTextField({
               mood: this.mood,
               label: '手机号',

@@ -433,6 +433,13 @@ export class AppViewModel {
     this.bumpUi()
   }
 
+  async deleteAccount(): Promise<void> {
+    this.clearMessages()
+    await this.repository.deleteAccount()
+    this.letterHistoryFilter = 'all'
+    this.bumpUi()
+  }
+
   async completeOnboarding(
     nickname: string,
     gender: string,

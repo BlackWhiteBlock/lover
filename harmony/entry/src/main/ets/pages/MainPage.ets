@@ -1563,12 +1563,13 @@ struct ProfileTabContent {
   @State togetherDateState: string = ''
   @State boundSpaceName: string = '我们'
   @State hasPartnerState: boolean = false
-  @State versionName: string = '0.9.0'
+  @State versionName: string = '1.0.0'
   @State termsUrl: string = `${Constants.API_BASE_URL}legal/terms`
   @State privacyUrl: string = `${Constants.API_BASE_URL}legal/privacy`
   @State legalTitle: string = ''
   @State legalUrl: string = ''
   @State feedbackOpen: boolean = false
+  @State accountOpen: boolean = false
   private vm: AppViewModel = AppViewModel.getInstance()
 
   aboutToAppear(): void {
@@ -1579,7 +1580,7 @@ struct ProfileTabContent {
         .getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION)
         .versionName
     } catch (_e) {
-      this.versionName = '0.9.0'
+      this.versionName = '1.0.0'
     }
   }
   onEpoch(): void {
@@ -1734,6 +1735,22 @@ struct ProfileTabContent {
             })
           }
 
+          Text('账号')
+            .fontSize(FontSizes.titleLarge)
+            .fontFamily(Fonts.GARAMOND)
+            .fontColor(this.mood.onSurface)
+            .width('100%')
+            .margin({ top: 20, bottom: 4 })
+          ProfileSettingRow({
+            mood: this.mood,
+            title: '账号',
+            detail: this.maskPhone(this.vm.data.user?.phone ?? ''),
+            iconGlyph: '◎',
+            onTap: () => {
+              this.accountOpen = true
+            },
+          })
+
           Text('关于 Lover')
             .fontSize(FontSizes.titleLarge)
             .fontFamily(Fonts.GARAMOND)
@@ -1826,25 +1843,6 @@ struct ProfileTabContent {
               .borderRadius(28)
             }
 
-            Button('退出登录')
-              .width('100%')
-              .height(44)
-              .backgroundColor(Color.Transparent)
-              .fontColor(this.mood.stone)
-              .fontFamily(Fonts.LATO)
-              .onClick(() => { this.confirmAction = 'logout' })
-
-            if (this.hasPartner() && this.pendingUnbind() === null) {
-              Text('如果有一天真的要分开')
-                .fontSize(FontSizes.bodySmall)
-                .fontFamily(Fonts.LATO)
-                .fontColor(this.mood.stone)
-                .opacity(0.72)
-                .textAlign(TextAlign.Center)
-                .width('100%')
-                .padding({ top: 8, bottom: 8 })
-                .onClick(() => { this.relationOpen = true })
-            }
             Text(`版本 ${this.versionName}`)
               .fontSize(FontSizes.bodySmall)
               .fontFamily(Fonts.LATO)
@@ -1865,9 +1863,6 @@ struct ProfileTabContent {
       .height('100%')
       .scrollBar(BarState.Off)
 
-      if (this.relationOpen && this.hasPartner()) {
-        this.RelationOverlay()
-      }
       if (this.legalUrl.length > 0) {
         LegalDocumentPage({
           mood: this.mood,
@@ -1881,6 +1876,12 @@ struct ProfileTabContent {
           mood: this.mood,
           onBack: () => { this.feedbackOpen = false },
         })
+      }
+      if (this.accountOpen) {
+        this.AccountOverlay()
+      }
+      if (this.relationOpen && this.hasPartner()) {
+        this.RelationOverlay()
       }
       if (this.confirmAction.length > 0) {
         this.ConfirmOverlay()
@@ -1970,14 +1971,14 @@ struct ProfileTabContent {
           .width('100%')
 
         Row({ space: 12 }) {
-          if (this.confirmAction === 'logout') {
+          if (this.confirmAction === 'logout' || this.confirmAction === 'delete' || this.confirmAction === 'delete-blocked') {
             Button('取消')
               .layoutWeight(1)
               .height(44)
               .backgroundColor(Color.Transparent)
               .fontColor(this.mood.stone)
               .onClick(() => { this.confirmAction = '' })
-            Button('确认')
+            Button(this.confirmAction === 'delete' ? '注销' : (this.confirmAction === 'delete-blocked' ? '知道了' : '确认'))
               .layoutWeight(1)
               .height(44)
               .backgroundColor(Color.Transparent)
@@ -2021,6 +2022,9 @@ struct ProfileTabContent {
     if (this.confirmAction === 'cancel') {
       return '收回分开的申请？'
     }
+    if (this.confirmAction === 'delete' || this.confirmAction === 'delete-blocked') {
+      return '注销账号？'
+    }
     return '确认退出？'
   }
 
@@ -2033,6 +2037,12 @@ struct ProfileTabContent {
     }
     if (this.confirmAction === 'cancel') {
       return '收回之后，对方就不会再被问到。你们还是现在这样。'
+    }
+    if (this.confirmAction === 'delete-blocked') {
+      return '请先解除关系，再注销账号。'
+    }
+    if (this.confirmAction === 'delete') {
+      return '注销后账号和其中的内容都会删掉，不能恢复。'
     }
     return '退出后可再次使用手机号登录。'
   }
@@ -2086,8 +2096,148 @@ struct ProfileTabContent {
   }
 
   private async runConfirm(): Promise<void> {
+    const action = this.confirmAction
     this.confirmAction = ''
+    if (action === 'delete-blocked') {
+      return
+    }
+    if (action === 'delete') {
+      try {
+        await this.vm.deleteAccount()
+        this.accountOpen = false
+        AppNav.replace('pages/AuthPage')
+      } catch (error) {
+        this.vm.errorMessage = error instanceof Error ? error.message : '注销失败'
+        this.vm.bumpUi()
+      }
+      return
+    }
     await this.vm.logout()
     AppNav.replace('pages/AuthPage')
+  }
+
+  private maskPhone(phone: string): string {
+    const digits = phone.replace(/\D/g, '')
+    if (digits.length < 7) {
+      return phone.length > 0 ? phone : '未记录'
+    }
+    return `${digits.substring(0, 3)}****${digits.substring(digits.length - 4)}`
+  }
+
+  @Builder
+  AccountOverlay() {
+    Column() {
+      Scroll() {
+        Column({ space: 12 }) {
+          Text('返回')
+            .fontSize(FontSizes.bodyMedium)
+            .fontFamily(Fonts.LATO)
+            .fontColor(this.mood.stone)
+            .padding({ top: 8, bottom: 8 })
+            .onClick(() => { this.accountOpen = false })
+          Text('账号')
+            .fontSize(FontSizes.headlineMedium)
+            .fontFamily(Fonts.GARAMOND)
+            .fontColor(this.mood.accent)
+            .width('100%')
+          Text('手机号')
+            .fontSize(FontSizes.bodySmall)
+            .fontFamily(Fonts.LATO)
+            .fontColor(this.mood.stone)
+            .width('100%')
+          Text(this.maskPhone(this.vm.data.user?.phone ?? ''))
+            .fontSize(FontSizes.titleLarge)
+            .fontFamily(Fonts.LATO)
+            .fontColor(this.mood.onSurface)
+            .width('100%')
+          Text('登录')
+            .fontSize(FontSizes.titleMedium)
+            .fontFamily(Fonts.GARAMOND)
+            .fontColor(this.mood.onSurface)
+            .width('100%')
+            .margin({ top: 8 })
+          ProfileSettingRow({
+            mood: this.mood,
+            title: '退出登录',
+            detail: '退出后可用手机号再次进入',
+            iconGlyph: '↪',
+            onTap: () => { this.confirmAction = 'logout' },
+          })
+          Text('关系')
+            .fontSize(FontSizes.titleMedium)
+            .fontFamily(Fonts.GARAMOND)
+            .fontColor(this.mood.onSurface)
+            .width('100%')
+            .margin({ top: 8 })
+          if (this.hasPartner() && this.pendingUnbind() !== null &&
+            this.pendingUnbind()!.requestedBy === this.vm.data.user?.id) {
+            ProfileSettingRow({
+              mood: this.mood,
+              title: '收回分开的申请',
+              detail: '对方还没回应',
+              iconGlyph: '♡',
+              onTap: () => { this.confirmAction = 'cancel' },
+            })
+          } else if (this.hasPartner() && this.pendingUnbind() !== null) {
+            Text('对方提起了分开。')
+              .fontSize(FontSizes.bodyMedium)
+              .fontFamily(Fonts.LATO)
+              .fontColor(this.mood.stone)
+              .width('100%')
+            Button('我们继续')
+              .width('100%')
+              .height(44)
+              .backgroundColor(this.mood.soft)
+              .fontColor(this.mood.onSurface)
+              .fontFamily(Fonts.LATO)
+              .onClick(() => {
+                const id = this.pendingUnbind()?.id
+                if (id) {
+                  void this.vm.cancelUnbinding(id)
+                }
+              })
+            Text('若也决定分开')
+              .fontSize(FontSizes.bodySmall)
+              .fontFamily(Fonts.LATO)
+              .fontColor(this.mood.stone)
+              .textAlign(TextAlign.Center)
+              .width('100%')
+              .onClick(() => { this.confirmAction = 'confirm' })
+          } else if (this.hasPartner()) {
+            ProfileSettingRow({
+              mood: this.mood,
+              title: '解除关系',
+              detail: '若有一天真的要分开',
+              iconGlyph: '♡',
+              onTap: () => { this.relationOpen = true },
+            })
+          } else {
+            Text('还没有绑定另一半。')
+              .fontSize(FontSizes.bodyMedium)
+              .fontFamily(Fonts.LATO)
+              .fontColor(this.mood.stone)
+              .width('100%')
+          }
+          Text('注销账号')
+            .fontSize(FontSizes.bodySmall)
+            .fontFamily(Fonts.LATO)
+            .fontColor(this.mood.stone)
+            .textAlign(TextAlign.Center)
+            .width('100%')
+            .padding({ top: 36, bottom: 20 })
+            .onClick(() => {
+              this.confirmAction = this.hasPartner() ? 'delete-blocked' : 'delete'
+            })
+        }
+        .width('100%')
+        .padding({ left: 20, right: 20, bottom: 24 })
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .scrollBar(BarState.Off)
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(this.mood.background)
   }
 }

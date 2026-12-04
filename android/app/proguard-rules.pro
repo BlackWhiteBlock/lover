@@ -1,5 +1,18 @@
 # Retrofit interfaces and Kotlin serialization are retained by generated serializers.
--keepattributes Signature, InnerClasses, EnclosingMethod
+-keepattributes Signature, InnerClasses, EnclosingMethod, *Annotation*
+
+-keepclassmembers class com.lover.app.core.model.** {
+    <fields>;
+}
+-keep class com.lover.app.core.model.**$$serializer { *; }
+-keepclassmembers class com.lover.app.core.network.** {
+    <methods>;
+}
+
+-keep class cn.jpush.** { *; }
+-keep class cn.jiguang.** { *; }
+-dontwarn cn.jpush.**
+-dontwarn cn.jiguang.**
 
 # 阿里云号码认证 SDK（授权页依赖 AppCompat）
 -keep class androidx.appcompat.app.AppCompatActivity

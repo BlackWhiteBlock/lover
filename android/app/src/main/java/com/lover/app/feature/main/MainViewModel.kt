@@ -473,6 +473,15 @@ class MainViewModel @Inject constructor(
             }
     }
 
+    fun deleteAccount() = viewModelScope.launch {
+        noticeStore.clear()
+        runCatching { repository.unregisterPushDevice(LoverPush.savedId(appContext)) }
+        runCatching { repository.deleteAccount() }
+            .onFailure { error ->
+                noticeStore.error(error.message ?: "注销失败")
+            }
+    }
+
     fun logout() = viewModelScope.launch {
         noticeStore.clear()
         runCatching { repository.unregisterPushDevice(LoverPush.savedId(appContext)) }

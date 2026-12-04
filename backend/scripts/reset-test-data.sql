@@ -48,6 +48,8 @@ TRUNCATE TABLE
   media_assets,
   auth_sessions,
   sms_codes,
+  sms_login_guards,
+  review_login,
   users,
   couple_spaces
 RESTART IDENTITY CASCADE;

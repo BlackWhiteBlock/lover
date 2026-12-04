@@ -40,3 +40,4 @@
 \ir migrations/032_feedback_source.sql
 \ir migrations/033_feedback_status.sql
 \ir migrations/034_refresh_token_grace.sql
+\ir migrations/035_review_login_and_sms_guard.sql

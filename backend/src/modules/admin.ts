@@ -13,6 +13,7 @@ import { createStorageProvider } from '../storage/provider.js';
 import { registerAppReleases } from './app-releases.js';
 import { registerFeedback } from './feedback.js';
 import { registerLegalLinks } from './legal-links.js';
+import { registerReviewLoginAdmin } from './review-login-admin.js';
 import type { AppContext } from '../types.js';
 
 const SESSION_DAYS = 7;
@@ -1072,6 +1073,7 @@ export async function registerAdmin(app: FastifyInstance, context: AppContext) {
 
   registerAppReleases(app, context, auth);
   registerLegalLinks(app, context, auth);
+  registerReviewLoginAdmin(app, context, auth);
   registerFeedback(app, context, auth);
 }
 

@@ -527,7 +527,7 @@ struct ProfilePage: View {
     @State private var avatarItem: PhotosPickerItem?
     @State private var coverItem: PhotosPickerItem?
     private enum AboutPage: String, Identifiable {
-        case terms, privacy, feedback
+        case terms, privacy, feedback, account
         var id: String { rawValue }
     }
     @State private var aboutPage: AboutPage?
@@ -587,6 +587,10 @@ struct ProfilePage: View {
                 .padding(.horizontal, 22)
 
                 VStack(alignment: .leading, spacing: 8) {
+                    Text("账号").font(.system(size: 22, design: .serif))
+                    settingRow(systemImage: "person", title: "账号", detail: maskedPhone) {
+                        aboutPage = .account
+                    }
                     Text("关于 Lover").font(.system(size: 22, design: .serif))
                     settingRow(systemImage: "doc.text", title: "用户协议", detail: "查看用户协议") {
                         aboutPage = .terms
@@ -627,14 +631,6 @@ struct ProfilePage: View {
                         .background(mood.blush, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
                     }
                 }
-                Button("退出登录") { confirm = "logout" }.frame(maxWidth: .infinity)
-                if hasPartner && session.pendingUnbinding == nil {
-                    Button("如果有一天真的要分开") { showRelation = true }
-                        .font(.footnote)
-                        .foregroundStyle(mood.stone.opacity(0.72))
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 8)
-                }
                 Text("版本 \(versionName)")
                     .font(.footnote)
                     .foregroundStyle(mood.stone.opacity(0.72))
@@ -662,6 +658,11 @@ struct ProfilePage: View {
             } else if confirm == "confirm" {
                 Button("我们继续") { Task { await rejectUnbind() } }
                 Button("答应分开", role: .destructive) { Task { await confirmAction() } }
+            } else if confirm == "delete" {
+                Button("取消", role: .cancel) { confirm = nil }
+                Button("注销", role: .destructive) { Task { await confirmAction() } }
+            } else if confirm == "delete-blocked" {
+                Button("知道了", role: .cancel) { confirm = nil }
             } else {
                 Button("取消", role: .cancel) { confirm = nil }
                 Button("确认") { Task { await confirmAction() } }
@@ -677,6 +678,8 @@ struct ProfilePage: View {
                 LegalDocumentPage(title: "隐私政策", url: privacyURL)
             case .feedback:
                 FeedbackPage()
+            case .account:
+                AccountSettingsPage(phone: maskedPhone)
             }
         }
         .task { await loadLegalLinks() }
@@ -698,6 +701,12 @@ struct ProfilePage: View {
                 }
             }
         }
+    }
+
+    private var maskedPhone: String {
+        let digits = (repository.session.user?.phone ?? "").filter(\.isNumber)
+        guard digits.count >= 7 else { return digits.isEmpty ? "未记录" : digits }
+        return "\(digits.prefix(3))****\(digits.suffix(4))"
     }
 
     private var versionName: String {
@@ -748,6 +757,7 @@ struct ProfilePage: View {
         switch confirm {
         case "confirm": return "确定要答应分开吗"
         case "cancel": return "收回分开的申请？"
+        case "delete", "delete-blocked": return "注销账号？"
         default: return "确认退出？"
         }
     }
@@ -756,6 +766,8 @@ struct ProfilePage: View {
         switch confirm {
         case "confirm": return "点头之后就不能撤回。这些日子会留下，但你们都无法再查看。如果还想走下去，就选择继续。"
         case "cancel": return "收回之后，对方就不会再被问到。你们还是现在这样。"
+        case "delete-blocked": return "请先解除关系，再注销账号。"
+        case "delete": return "注销后账号和其中的内容都会删掉，不能恢复。"
         default: return "退出后可再次使用手机号登录。"
         }
     }
@@ -770,6 +782,7 @@ struct ProfilePage: View {
             case "cancel":
                 if let id = repository.session.pendingUnbinding?.id { try await repository.cancelUnbinding(id: id) }
             case "logout": await repository.logout()
+            case "delete": try await repository.deleteAccount()
             default: break
             }
         }
@@ -800,6 +813,173 @@ struct ProfilePage: View {
         do { try await work() } catch {
             notices.error((error as? BackendError)?.message ?? "操作失败")
         }
+    }
+}
+
+private struct AccountSettingsPage: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.mood) private var mood
+    @Environment(AppRepository.self) private var repository
+    @Environment(NoticeCenter.self) private var notices
+    let phone: String
+    @State private var confirm: String?
+    @State private var showRelation = false
+    @State private var reason = ""
+
+    private var hasPartner: Bool { repository.session.linked }
+    private var pendingMine: Bool {
+        guard let pending = repository.session.pendingUnbinding else { return false }
+        return pending.requestedBy == repository.session.user?.id
+    }
+    private var pendingTheirs: Bool {
+        guard let pending = repository.session.pendingUnbinding else { return false }
+        return pending.requestedBy != repository.session.user?.id
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Button { dismiss() } label: {
+                        Image(systemName: "chevron.left").foregroundStyle(mood.soft)
+                    }
+                    Text("账号").font(.system(size: 28, weight: .semibold, design: .serif)).foregroundStyle(mood.soft)
+                    Spacer()
+                }
+                Text("手机号").font(.footnote).foregroundStyle(mood.stone)
+                Text(phone).font(.title2)
+                Text("登录").font(.title3).padding(.top, 8)
+                Button {
+                    confirm = "logout"
+                } label: {
+                    settingLine("rectangle.portrait.and.arrow.right", "退出登录", "退出后可用手机号再次进入")
+                }
+                .buttonStyle(.plain)
+                Text("关系").font(.title3).padding(.top, 8)
+                if pendingTheirs {
+                    Text("对方提起了分开。").foregroundStyle(mood.stone)
+                    Button("我们继续") { Task { await keepTogether() } }
+                        .buttonStyle(LoverPrimaryButtonStyle())
+                    Button("若也决定分开") { confirm = "confirm" }
+                        .frame(maxWidth: .infinity)
+                        .foregroundStyle(mood.stone)
+                } else if pendingMine {
+                    Button { confirm = "cancel" } label: {
+                        settingLine("heart", "收回分开的申请", "对方还没回应")
+                    }
+                    .buttonStyle(.plain)
+                } else if hasPartner {
+                    Button { showRelation = true } label: {
+                        settingLine("heart", "解除关系", "若有一天真的要分开")
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Text("还没有绑定另一半。").foregroundStyle(mood.stone)
+                }
+                Spacer(minLength: 48)
+                Button("注销账号") {
+                    confirm = hasPartner ? "delete-blocked" : "delete"
+                }
+                .frame(maxWidth: .infinity)
+                .foregroundStyle(mood.stone)
+            }
+            .padding(20)
+        }
+        .background(mood.background.ignoresSafeArea())
+        .fullScreenCover(isPresented: $showRelation) {
+            LeaveRelationshipPage(reason: $reason) { note in
+                showRelation = false
+                Task { await leave(note) }
+            }
+        }
+        .alert(confirmTitle, isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } })) {
+            if confirm == "cancel" {
+                Button("先留着", role: .cancel) { confirm = nil }
+                Button("收回申请") { Task { await applyConfirm() } }
+            } else if confirm == "confirm" {
+                Button("我们继续") { Task { await keepTogether() } }
+                Button("答应分开", role: .destructive) { Task { await applyConfirm() } }
+            } else if confirm == "delete" {
+                Button("取消", role: .cancel) { confirm = nil }
+                Button("注销", role: .destructive) { Task { await applyConfirm() } }
+            } else if confirm == "delete-blocked" {
+                Button("知道了", role: .cancel) { confirm = nil }
+            } else {
+                Button("取消", role: .cancel) { confirm = nil }
+                Button("确认") { Task { await applyConfirm() } }
+            }
+        } message: {
+            Text(confirmMessage)
+        }
+    }
+
+    private var confirmTitle: String {
+        switch confirm {
+        case "confirm": return "确定要答应分开吗"
+        case "cancel": return "收回分开的申请？"
+        case "delete", "delete-blocked": return "注销账号？"
+        default: return "确认退出？"
+        }
+    }
+
+    private var confirmMessage: String {
+        switch confirm {
+        case "confirm": return "点头之后就不能撤回。这些日子会留下，但你们都无法再查看。如果还想走下去，就选择继续。"
+        case "cancel": return "收回之后，对方就不会再被问到。你们还是现在这样。"
+        case "delete-blocked": return "请先解除关系，再注销账号。"
+        case "delete": return "注销后账号和其中的内容都会删掉，不能恢复。"
+        default: return "退出后可再次使用手机号登录。"
+        }
+    }
+
+    private func settingLine(_ system: String, _ title: String, _ detail: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: system).foregroundStyle(mood.soft)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).foregroundStyle(mood.ink)
+                Text(detail).font(.footnote).foregroundStyle(mood.stone)
+            }
+            Spacer()
+        }
+        .padding(14)
+        .background(mood.softSurface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    private func applyConfirm() async {
+        let action = confirm
+        confirm = nil
+        do {
+            switch action {
+            case "logout":
+                await repository.logout()
+            case "delete":
+                try await repository.deleteAccount()
+            case "cancel":
+                if let id = repository.session.pendingUnbinding?.id {
+                    try await repository.cancelUnbinding(id: id)
+                }
+            case "confirm":
+                if let id = repository.session.pendingUnbinding?.id {
+                    try await repository.confirmUnbinding(id: id)
+                }
+            default:
+                break
+            }
+        } catch {
+            notices.error((error as? BackendError)?.message ?? "操作失败")
+        }
+    }
+
+    private func keepTogether() async {
+        confirm = nil
+        guard let id = repository.session.pendingUnbinding?.id else { return }
+        do { try await repository.cancelUnbinding(id: id) }
+        catch { notices.error((error as? BackendError)?.message ?? "操作失败") }
+    }
+
+    private func leave(_ note: String) async {
+        do { try await repository.requestUnbinding(reason: note.nilIfEmpty) }
+        catch { notices.error((error as? BackendError)?.message ?? "操作失败") }
     }
 }
 

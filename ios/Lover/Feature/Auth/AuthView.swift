@@ -12,6 +12,7 @@ struct AuthView: View {
     @State private var cooldown = 0
     @State private var busy = false
     @State private var showSms = false
+    @State private var agreed = false
     @State private var pnvsReady = false
     @State private var pnvsHint: String?
 
@@ -75,10 +76,12 @@ struct AuthView: View {
 
     private var smsForm: some View {
         VStack(alignment: .leading, spacing: 16) {
+            agreementRow
             SoftField(label: "手机号", text: $phone, placeholder: "请输入手机号", keyboard: .phonePad, limit: 11)
             HStack(alignment: .bottom, spacing: 10) {
                 SoftField(label: "验证码", text: $code, keyboard: .numberPad, limit: 6)
                 Button(cooldown > 0 ? "\(cooldown)s" : "获取") {
+                    guard requireAgreement() else { return }
                     Task { await sendCode() }
                 }
                 .buttonStyle(LoverTonalButtonStyle())
@@ -86,6 +89,7 @@ struct AuthView: View {
                 .padding(.bottom, 2)
             }
             Button(busy ? "登录中…" : "登录 / 注册") {
+                guard requireAgreement() else { return }
                 Task { await login() }
             }
             .buttonStyle(LoverPrimaryButtonStyle())
@@ -151,6 +155,43 @@ struct AuthView: View {
             showSms = true
             message = (error as? BackendError)?.message ?? "登录失败"
         }
+    }
+
+    private var agreementRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .center, spacing: 6) {
+                Button {
+                    agreed.toggle()
+                    if agreed { message = nil }
+                } label: {
+                    Image(systemName: agreed ? "checkmark.square.fill" : "square")
+                        .foregroundStyle(agreed ? mood.soft : mood.stone)
+                }
+                .buttonStyle(.plain)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 2) {
+                        Text("我已阅读并同意")
+                            .font(.system(size: 13))
+                            .foregroundStyle(mood.stone)
+                        Link("《用户协议》", destination: AppConfig.apiBaseURL.appendingPathComponent("legal").appendingPathComponent("terms"))
+                            .font(.system(size: 13))
+                    }
+                    HStack(spacing: 2) {
+                        Text("和")
+                            .font(.system(size: 13))
+                            .foregroundStyle(mood.stone)
+                        Link("《隐私政策》", destination: AppConfig.apiBaseURL.appendingPathComponent("legal").appendingPathComponent("privacy"))
+                            .font(.system(size: 13))
+                    }
+                }
+            }
+        }
+    }
+
+    private func requireAgreement() -> Bool {
+        if agreed { return true }
+        message = "请先阅读并同意用户协议和隐私政策"
+        return false
     }
 
     private func sendCode() async {

@@ -45,6 +45,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Article
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.*
@@ -304,6 +305,7 @@ fun MainScreen(
                             state = state,
                             viewModel = viewModel,
                             onLogout = viewModel::logout,
+                            onDeleteAccount = viewModel::deleteAccount,
                             onRequestUnbinding = viewModel::requestUnbinding,
                             onConfirmUnbinding = viewModel::confirmUnbinding,
                             onCancelUnbinding = viewModel::cancelUnbinding,
@@ -1799,6 +1801,7 @@ private fun ProfilePage(
     state: AppState,
     viewModel: MainViewModel,
     onLogout: () -> Unit,
+    onDeleteAccount: () -> Unit,
     onRequestUnbinding: (String?) -> Unit,
     onConfirmUnbinding: (String) -> Unit,
     onCancelUnbinding: (String) -> Unit,
@@ -1815,6 +1818,7 @@ private fun ProfilePage(
     var documentTitle by rememberSaveable { mutableStateOf("") }
     var documentUrl by rememberSaveable { mutableStateOf("") }
     var showFeedback by rememberSaveable { mutableStateOf(false) }
+    var showAccount by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         runCatching { viewModel.legalLinks() }.onSuccess { links ->
             if (links.termsUrl.isNotBlank()) termsUrl = links.termsUrl
@@ -1907,6 +1911,11 @@ private fun ProfilePage(
             }
         }
         item {
+            SettingRow(Icons.Rounded.Person, "账号", maskPhone(state.user?.phone.orEmpty())) {
+                showAccount = true
+            }
+        }
+        item {
             Spacer(Modifier.height(20.dp))
             if (hasPartner && pending != null && pending.requestedBy == state.user?.id) {
                 Text(
@@ -1943,20 +1952,6 @@ private fun ProfilePage(
                     }
                 }
             }
-            TextButton(onClick = { confirm = "logout" }, modifier = Modifier.fillMaxWidth()) { Text("退出登录") }
-            if (hasPartner && pending == null) {
-                Text(
-                    "如果有一天真的要分开",
-                    color = LocalMood.current.stone.copy(alpha = 0.72f),
-                    style = MaterialTheme.typography.bodySmall,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { showRelation = true }
-                        .padding(vertical = 14.dp),
-                )
-            }
             Text(
                 "版本 ${BuildConfig.VERSION_NAME}",
                 color = LocalMood.current.stone.copy(alpha = 0.72f),
@@ -1966,19 +1961,35 @@ private fun ProfilePage(
             )
         }
     }
+    if (documentUrl.isNotBlank()) {
+        LegalDocumentPage(
+            title = documentTitle,
+            url = documentUrl,
+            onBack = { documentUrl = "" },
+        )
+    }
+    if (showAccount) {
+        AccountPage(
+            phone = maskPhone(state.user?.phone.orEmpty()),
+            hasPartner = hasPartner,
+            partnerName = partner?.nickname.orEmpty(),
+            pendingMine = hasPartner && pending != null && pending.requestedBy == state.user?.id,
+            pendingTheirs = hasPartner && pending != null && pending.requestedBy != state.user?.id,
+            onBack = { showAccount = false },
+            onLogout = { confirm = "logout" },
+            onLeave = { showRelation = true },
+            onCancelLeave = { confirm = "cancel" },
+            onKeep = { pending?.id?.let(onCancelUnbinding) },
+            onAcceptLeave = { confirm = "confirm" },
+            onDelete = { confirm = "delete" },
+        )
+    }
     if (showRelation && hasPartner) {
         LeaveRelationshipPage(
             reason = reason,
             onReason = { reason = it.take(300) },
             onBack = { showRelation = false },
             onAskToLeave = { confirm = "request" },
-        )
-    }
-    if (documentUrl.isNotBlank()) {
-        LegalDocumentPage(
-            title = documentTitle,
-            url = documentUrl,
-            onBack = { documentUrl = "" },
         )
     }
     if (showFeedback) {
@@ -2050,6 +2061,7 @@ private fun ProfilePage(
                         "request" -> "再留一留，好吗"
                         "confirm" -> "确定要答应分开吗"
                         "cancel" -> "收回分开的申请？"
+                        "delete" -> "注销账号？"
                         else -> "确认退出？"
                     },
                 )
@@ -2060,6 +2072,11 @@ private fun ProfilePage(
                         "request" -> "申请送出后，对方会看到。对方拒绝的话，这段关系就继续。对方同意之后，时光、信件和纪念日都还留着，但你们谁也打不开了。"
                         "confirm" -> "点头之后就不能撤回。这些日子会留下，但你们都无法再查看。如果还想走下去，就选择继续。"
                         "cancel" -> "收回之后，对方就不会再被问到。你们还是现在这样。"
+                        "delete" -> if (hasPartner) {
+                            "还在一段关系里。请先解除关系，再注销账号。"
+                        } else {
+                            "注销后，这个账号和个人时光、信件都会被删除，无法恢复。"
+                        }
                         else -> "退出后可再次使用手机号登录。"
                     },
                     color = LocalMood.current.stone,
@@ -2072,6 +2089,7 @@ private fun ProfilePage(
                             "confirm" -> pending?.id?.let(onCancelUnbinding)
                             "cancel" -> pending?.id?.let(onCancelUnbinding)
                             "logout" -> onLogout()
+                            "delete" -> if (!hasPartner) onDeleteAccount()
                         }
                         confirm = null
                     },
@@ -2082,6 +2100,7 @@ private fun ProfilePage(
                             "request" -> "再留一留"
                             "confirm" -> "我们继续"
                             "cancel" -> "收回申请"
+                            "delete" -> if (hasPartner) "知道了" else "注销"
                             else -> "确认"
                         },
                     )
@@ -2113,6 +2132,79 @@ private fun ProfilePage(
             },
         )
     }
+}
+
+@Composable
+private fun AccountPage(
+    phone: String,
+    hasPartner: Boolean,
+    partnerName: String,
+    pendingMine: Boolean,
+    pendingTheirs: Boolean,
+    onBack: () -> Unit,
+    onLogout: () -> Unit,
+    onLeave: () -> Unit,
+    onCancelLeave: () -> Unit,
+    onKeep: () -> Unit,
+    onAcceptLeave: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val mood = LocalMood.current
+    BackHandler(onBack = onBack)
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(mood.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = mood.accent)
+            }
+            Text("账号", style = MaterialTheme.typography.headlineMedium, color = mood.accent)
+        }
+        Spacer(Modifier.height(8.dp))
+        Text("手机号", style = MaterialTheme.typography.labelLarge, color = mood.stone)
+        Text(phone.ifBlank { "未记录" }, style = MaterialTheme.typography.titleLarge)
+        Spacer(Modifier.height(18.dp))
+        Text("登录", style = MaterialTheme.typography.titleMedium)
+        SettingRow(Icons.Rounded.Logout, "退出登录", "退出后可用手机号再次进入") { onLogout() }
+        Spacer(Modifier.height(8.dp))
+        Text("关系", style = MaterialTheme.typography.titleMedium)
+        when {
+            pendingTheirs -> {
+                Text("对方提起了分开。", color = mood.stone, modifier = Modifier.padding(vertical = 8.dp))
+                Button(
+                    onClick = onKeep,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = mood.soft),
+                ) { Text("我们继续") }
+                TextButton(onClick = onAcceptLeave, modifier = Modifier.fillMaxWidth()) {
+                    Text("若也决定分开", color = mood.stone)
+                }
+            }
+            pendingMine -> SettingRow(Icons.Rounded.FavoriteBorder, "收回分开的申请", "对方还没回应") { onCancelLeave() }
+            hasPartner -> SettingRow(
+                Icons.Rounded.FavoriteBorder,
+                "解除关系",
+                if (partnerName.isBlank()) "若有一天真的要分开" else "和 $partnerName",
+            ) { onLeave() }
+            else -> Text("还没有绑定另一半。", color = mood.stone, modifier = Modifier.padding(vertical = 8.dp))
+        }
+        Spacer(Modifier.weight(1f))
+        TextButton(onClick = onDelete, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+            Text("注销账号", color = mood.stone)
+        }
+    }
+}
+
+private fun maskPhone(phone: String): String {
+    val digits = phone.filter(Char::isDigit)
+    if (digits.length < 7) return phone.ifBlank { "" }
+    return digits.take(3) + "****" + digits.takeLast(4)
 }
 
 @Composable

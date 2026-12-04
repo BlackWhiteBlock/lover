@@ -1328,6 +1328,18 @@ export class AppRepository {
     await this.tokenStore.clearSession()
   }
 
+  async deleteAccount(): Promise<void> {
+    await this.api.deleteAccount()
+    this.mediaCursor = null
+    this.mediaYearFilter = null
+    this.mediaHasMore = false
+    this.letterHistoryFilter = 'all'
+    this.mediaYears = []
+    this.mediaUnreadCount = 0
+    this.letterUnreadCount = 0
+    await this.tokenStore.clearSession()
+  }
+
   // ─── Activity ───────────────────────────────────────
 
   async fetchUnreadPartnerActivity(): Promise<PartnerActivityEvent[]> {
