@@ -34,6 +34,7 @@ class TokenStore @Inject constructor(
     private val cipher: SessionStateCipher,
 ) : AuthSessionStore {
     private val stateKey = stringPreferencesKey("app_state_v2")
+    private val tokenKey = stringPreferencesKey("session_tokens_v1")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
     private val loaded = CompletableDeferred<Unit>()
@@ -46,31 +47,21 @@ class TokenStore @Inject constructor(
     init {
         scope.launch {
             try {
-                val disk = context.sessionDataStore.data
-                    .catch { emit(emptyPreferences()) }
-                    .first()
-                val persisted = disk[stateKey]
-                val decoded = persisted
-                    ?.let(::decodePersistedState)
-                    ?.withoutEphemeralSignedUrls()
-                val ready = (decoded ?: AppState()).copy(sessionLoaded = true)
-                currentAccessToken = ready.accessToken
-                currentRefreshToken = ready.refreshToken
-                _state.value = ready
-                // 兼容旧版本的明文状态；读到后立即改写为 Keystore 加密格式。
-                if (persisted != null && !persisted.startsWith(ENCRYPTED_PREFIX)) {
+                var loadedState = false
+                var lastError: Throwable? = null
+                repeat(6) { attempt ->
                     try {
-                        persist(ready)
+                        if (loadPersistedSession()) {
+                            loadedState = true
+                            return@launch
+                        }
                     } catch (error: Throwable) {
-                        // 加密失败时宁可要求重新登录，也不能继续保留明文敏感状态。
-                        currentAccessToken = null
-                        currentRefreshToken = null
-                        _state.value = AppState(sessionLoaded = true)
-                        context.sessionDataStore.edit { it.remove(stateKey) }
+                        lastError = error
                     }
-                } else if (persisted != null && decoded == null) {
-                    // 切到后台后进程被杀掉时，密钥库可能暂时读不出。删掉记录会表现为重新登录。
-                    Log.w(LOG_TAG, "会话暂时无法解密，保留本地记录")
+                    if (attempt < 5) kotlinx.coroutines.delay(200L * (attempt + 1))
+                }
+                if (!loadedState) {
+                    Log.w(LOG_TAG, "会话读取失败，保留本地记录 ${lastError?.javaClass?.simpleName ?: "decrypt"}")
                     currentAccessToken = null
                     currentRefreshToken = null
                     _state.value = AppState(sessionLoaded = true)
@@ -82,6 +73,44 @@ class TokenStore @Inject constructor(
                 loaded.complete(Unit)
             }
         }
+    }
+
+    private suspend fun loadPersistedSession(): Boolean {
+        val disk = context.sessionDataStore.data
+            .catch { emit(emptyPreferences()) }
+            .first()
+        val persisted = disk[stateKey]
+        val tokenRecord = disk[tokenKey]?.let(::decodeTokenRecord)
+        if (persisted == null && tokenRecord == null) {
+            _state.value = AppState(sessionLoaded = true)
+            return true
+        }
+        val decoded = persisted?.let(::decodePersistedState)?.withoutEphemeralSignedUrls()
+        if (decoded == null && tokenRecord == null) return false
+        val ready = (decoded ?: AppState()).copy(
+            accessToken = tokenRecord?.accessToken ?: decoded?.accessToken,
+            refreshToken = tokenRecord?.refreshToken ?: decoded?.refreshToken,
+            sessionLoaded = true,
+        )
+        currentAccessToken = ready.accessToken
+        currentRefreshToken = ready.refreshToken
+        _state.value = ready
+        // 兼容旧版本的明文状态；读到后立即改写为 Keystore 加密格式。
+        if (persisted != null && !persisted.startsWith(ENCRYPTED_PREFIX)) {
+            try {
+                persist(ready)
+            } catch (error: Throwable) {
+                // 加密失败时宁可要求重新登录，也不能继续保留明文敏感状态。
+                currentAccessToken = null
+                currentRefreshToken = null
+                _state.value = AppState(sessionLoaded = true)
+                context.sessionDataStore.edit {
+                    it.remove(stateKey)
+                    it.remove(tokenKey)
+                }
+            }
+        }
+        return true
     }
 
     val snapshot: AppState
@@ -134,14 +163,17 @@ class TokenStore @Inject constructor(
         loaded.await()
         return mutex.withLock {
             if (currentRefreshToken != expectedRefreshToken) return@withLock false
-            persistAndPublish(
-                snapshot.copy(
-                    accessToken = accessToken,
-                    refreshToken = refreshToken,
-                    loading = false,
-                    sessionLoaded = true,
-                ),
-            )
+            // 先单独写下令牌。正文很大，写入失败或进程被杀掉时，不能把服务器已换发的刷新令牌弄丢。
+            persistTokenRecord(accessToken, refreshToken)
+            currentAccessToken = accessToken
+            currentRefreshToken = refreshToken
+            val next = snapshot.copy(loading = false, sessionLoaded = true)
+            try {
+                persist(next)
+            } catch (error: Throwable) {
+                Log.w(LOG_TAG, "会话正文写入失败，令牌已单独保存 ${error.javaClass.simpleName}")
+            }
+            _state.value = next
             true
         }
     }
@@ -167,7 +199,10 @@ class TokenStore @Inject constructor(
 
     private suspend fun clearSessionLocked() {
         // 先确认磁盘状态已删除，再发布内存登出，避免“看似登出、重启又恢复”。
-        context.sessionDataStore.edit { it.remove(stateKey) }
+        context.sessionDataStore.edit {
+            it.remove(stateKey)
+            it.remove(tokenKey)
+        }
         currentAccessToken = null
         currentRefreshToken = null
         val cleared = AppState(sessionLoaded = true)
@@ -175,10 +210,25 @@ class TokenStore @Inject constructor(
     }
 
     private suspend fun persistAndPublish(next: AppState) {
+        if (next.accessToken != null && next.refreshToken != null) {
+            persistTokenRecord(next.accessToken, next.refreshToken)
+        }
         persist(next)
         currentAccessToken = next.accessToken
         currentRefreshToken = next.refreshToken
         _state.value = next
+    }
+
+    private suspend fun persistTokenRecord(accessToken: String, refreshToken: String) {
+        val encrypted = cipher.encrypt(json.encodeToString(SessionTokens(accessToken, refreshToken)))
+        context.sessionDataStore.edit { preferences ->
+            preferences[tokenKey] = encrypted
+        }
+    }
+
+    private fun decodeTokenRecord(value: String): SessionTokens? {
+        val serialized = cipher.decrypt(value) ?: return null
+        return runCatching { json.decodeFromString<SessionTokens>(serialized) }.getOrNull()
     }
 
     private suspend fun persist(state: AppState) {

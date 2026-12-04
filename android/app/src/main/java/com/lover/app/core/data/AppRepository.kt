@@ -1048,12 +1048,9 @@ class AppRepository @Inject constructor(
             block()
         } catch (error: Throwable) {
             val facing = error.toUserFacing(json)
-            val currentAccessToken = tokenStore.sessionTokens.accessToken
-            if (facing.isUnauthorized() && currentAccessToken == sentAccessToken) {
-                Log.w(SESSION_LOG, "未登录且令牌未更新，清除会话 ${facing.message}")
-                runCatching { tokenStore.clearSession() }
-            } else if (facing.isUnauthorized()) {
-                Log.w(SESSION_LOG, "未登录但令牌已更新，保留会话")
+            if (facing.isUnauthorized()) {
+                val refreshed = tokenStore.sessionTokens.accessToken != sentAccessToken
+                Log.w(SESSION_LOG, if (refreshed) "未登录但令牌已更新，保留会话" else "接口未登录，保留会话 ${facing.message}")
             }
             throw facing
         }

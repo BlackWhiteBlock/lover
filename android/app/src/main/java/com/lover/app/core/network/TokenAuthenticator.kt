@@ -22,8 +22,7 @@ class TokenAuthenticator @Inject constructor(
     override fun authenticate(route: Route?, response: Response): Request? {
         val failedToken = response.request.bearerToken()
         if (responseCount(response) >= 2) {
-            android.util.Log.w("LoverSession", "刷新重试后仍未授权")
-            failedToken?.let { clearMatchingSession(accessToken = it) }
+            android.util.Log.w("LoverSession", "刷新重试后仍未授权，保留本地登录")
             return null
         }
         if (failedToken == null) return null
@@ -38,7 +37,7 @@ class TokenAuthenticator @Inject constructor(
 
             val refreshToken = current.refreshToken
             if (refreshToken.isNullOrBlank()) {
-                clearMatchingSession(accessToken = failedToken)
+                android.util.Log.w("LoverSession", "没有刷新令牌，保留本地登录")
                 return@synchronized null
             }
 
@@ -79,10 +78,6 @@ class TokenAuthenticator @Inject constructor(
         }
     }
 
-    private fun clearMatchingSession(accessToken: String) {
-        runBlocking { tokenStore.clearSessionIfMatches(accessToken = accessToken) }
-    }
-
     private fun retry(request: Request, token: String): Request =
         request.newBuilder().header("Authorization", "Bearer $token").build()
 
@@ -93,13 +88,13 @@ class TokenAuthenticator @Inject constructor(
             ?.takeIf { it.isNotEmpty() }
 
     private fun Throwable.isPermanentRefreshFailure(): Boolean =
-        this is HttpException && code() in setOf(400, 401, 403, 422)
+        this is HttpException && code() in setOf(401, 403)
 
     private fun responseCount(response: Response): Int {
         var count = 1
         var prior = response.priorResponse
         while (prior != null) {
-            count++
+            if (prior.code == 401) count++
             prior = prior.priorResponse
         }
         return count

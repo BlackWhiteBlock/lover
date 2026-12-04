@@ -1,5 +1,8 @@
 package com.lover.app.core.data
 
+import kotlinx.serialization.Serializable
+
+@Serializable
 data class SessionTokens(
     val accessToken: String?,
     val refreshToken: String?,
