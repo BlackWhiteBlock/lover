@@ -71,7 +71,36 @@
     [self invoke:handler selector:selector arguments:@[secret ?: @"", complete]];
 }
 
-+ (void)login:(void (^)(NSString *, NSString *))done {
++ (void)assign:(id)model key:(NSString *)key value:(id)value {
+    @try {
+        [model setValue:value forKey:key];
+    } @catch (NSException *exception) {
+    }
+}
+
++ (void)configurePrivacyAlert:(id)model privacy:(NSString *)privacyURL terms:(NSString *)termsURL {
+    if (model == nil || model == [NSNull null]) return;
+    [self assign:model key:@"privacyAlertIsNeedShow" value:@YES];
+    [self assign:model key:@"privacyAlertIsNeedAutoLogin" value:@YES];
+    [self assign:model key:@"privacyAlertMaskIsNeedShow" value:@YES];
+    [self assign:model key:@"privacyAlertMaskAlpha" value:@0.45];
+    [self assign:model key:@"tapPrivacyAlertMaskCloseAlert" value:@YES];
+    [self assign:model key:@"privacyAlertCloseButtonIsNeedShow" value:@NO];
+    [self assign:model key:@"privacyAlertTitleContent" value:@"请阅读并同意以下条款"];
+    [self assign:model key:@"privacyAlertBtnContent" value:@"同意并登录"];
+    [self assign:model key:@"privacyAlertBackgroundColor" value:[UIColor colorWithRed:1 green:0.988 blue:0.984 alpha:1]];
+    [self assign:model key:@"privacyAlertTitleColor" value:[UIColor colorWithRed:0.2 green:0.161 blue:0.153 alpha:1]];
+    if (privacyURL.length > 0) {
+        [self assign:model key:@"privacyOne" value:@[@"《隐私政策》", privacyURL]];
+    }
+    if (termsURL.length > 0) {
+        [self assign:model key:@"privacyTwo" value:@[@"《用户协议》", termsURL]];
+    }
+}
+
++ (void)loginWithPrivacy:(NSString *)privacyURL
+                   terms:(NSString *)termsURL
+                    done:(void (^)(NSString *, NSString *))done {
     id handler = [self handler];
     UIViewController *controller = [self topController];
     SEL selector = NSSelectorFromString(@"getLoginTokenWithTimeout:controller:model:complete:");
@@ -81,6 +110,7 @@
     }
     Class modelClass = NSClassFromString(@"TXCustomModel");
     id model = modelClass ? [[modelClass alloc] init] : [NSNull null];
+    [self configurePrivacyAlert:model privacy:privacyURL terms:termsURL];
     __block BOOL finished = NO;
     void (^complete)(NSDictionary *) = ^(NSDictionary *result) {
         NSString *code = [result[@"resultCode"] description] ?: @"";

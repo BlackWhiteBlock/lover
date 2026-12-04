@@ -6,7 +6,9 @@ NS_ASSUME_NONNULL_BEGIN
 @interface LoverPnvsBridge : NSObject
 + (BOOL)sdkAvailable;
 + (void)prepare:(NSString *)secret done:(void (^)(BOOL ok))done;
-+ (void)login:(void (^)(NSString *_Nullable token, NSString *_Nullable code))done;
++ (void)loginWithPrivacy:(NSString *)privacyURL
+                     terms:(NSString *)termsURL
+                      done:(void (^)(NSString *_Nullable token, NSString *_Nullable code))done;
 @end
 
 NS_ASSUME_NONNULL_END

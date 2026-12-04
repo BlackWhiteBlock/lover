@@ -1571,14 +1571,9 @@ struct ProfileTabContent {
   @State feedbackOpen: boolean = false
   @State accountOpen: boolean = false
   @State phoneEditor: boolean = false
-  @State phoneStep: number = 0
-  @State currentCode: string = ''
-  @State phoneProof: string = ''
   @State nextPhone: string = ''
   @State phoneCode: string = ''
-  @State currentCooldown: number = 0
   @State phoneCooldown: number = 0
-  private currentTimer: number = -1
   private phoneTimer: number = -1
   private vm: AppViewModel = AppViewModel.getInstance()
 
@@ -2273,6 +2268,11 @@ struct ProfileTabContent {
             .fontFamily(Fonts.LATO)
             .fontColor(this.mood.stone)
             .padding({ top: 8, bottom: 8 })
+            .onClick(() => { this.phoneEditor = false })
+          Text('修改手机号')
+            .fontSize(FontSizes.headlineMedium)
+            .fontFamily(Fonts.GARAMOND)
+            .fontColor(this.mood.accent)
             .onClick(() => { this.backFromPhoneChange() })
           Text('修改手机号')
             .fontSize(FontSizes.headlineMedium)
@@ -2516,7 +2516,3 @@ struct ProfileTabContent {
       const message = error instanceof Error ? error.message : '更换失败'
       this.phoneProofExpired(message)
       this.vm.errorMessage = message
-      this.vm.bumpUi()
-    }
-  }
-}

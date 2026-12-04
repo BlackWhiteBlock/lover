@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.view.Gravity
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -246,6 +247,7 @@ class PnvsLoginHelper(
         builderClass.getMethod("setLightColor", Boolean::class.javaPrimitiveType)
             .invoke(builder, true)
         applyBottomCard(builderClass, builder)
+        applyPrivacyAlert(builderClass, builder)
         builderClass.getMethod("setVendorPrivacyPrefix", String::class.java)
             .invoke(builder, "《")
         builderClass.getMethod("setVendorPrivacySuffix", String::class.java)
@@ -311,6 +313,52 @@ class PnvsLoginHelper(
             .invoke(builder, "pnvs_slide_in_bottom", "pnvs_stay")
         builderClass.getMethod("setAuthPageActOut", String::class.java, String::class.java)
             .invoke(builder, "pnvs_stay", "pnvs_slide_out_bottom")
+    }
+
+    /** 未勾选协议时弹出确认框。点同意后由 SDK 勾选并直接登录。 */
+    private fun applyPrivacyAlert(builderClass: Class<*>, builder: Any) {
+        val density = appContext.resources.displayMetrics.density
+        val button = GradientDrawable().apply {
+            setColor(BUTTON_COLOR)
+            cornerRadius = 22f * density
+        }
+        fun call(name: String, type: Class<*>, value: Any) {
+            builderClass.getMethod(name, type).invoke(builder, value)
+        }
+        call("setPrivacyAlertIsNeedShow", Boolean::class.javaPrimitiveType!!, true)
+        call("setPrivacyAlertIsNeedAutoLogin", Boolean::class.javaPrimitiveType!!, true)
+        call("setPrivacyAlertMaskIsNeedShow", Boolean::class.javaPrimitiveType!!, true)
+        call("setPrivacyAlertMaskAlpha", Float::class.javaPrimitiveType!!, 0.45f)
+        call("setTapPrivacyAlertMaskCloseAlert", Boolean::class.javaPrimitiveType!!, true)
+        call("setPrivacyAlertCloseBtnShow", Boolean::class.javaPrimitiveType!!, false)
+        call("setPrivacyAlertAlignment", Int::class.javaPrimitiveType!!, Gravity.CENTER)
+        call("setPrivacyAlertBackgroundColor", Int::class.javaPrimitiveType!!, CARD_COLOR)
+        call("setPrivacyAlertWidth", Int::class.javaPrimitiveType!!, 300)
+        call("setPrivacyAlertHeight", Int::class.javaPrimitiveType!!, 260)
+        call("setPrivacyAlertTitleContent", String::class.java, "请阅读并同意以下条款")
+        call("setPrivacyAlertTitleTextSize", Int::class.javaPrimitiveType!!, 16)
+        call("setPrivacyAlertTitleColor", Int::class.javaPrimitiveType!!, INK_COLOR)
+        call("setPrivacyAlertTitleAlignment", Int::class.javaPrimitiveType!!, Gravity.CENTER)
+        call("setPrivacyAlertContentTextSize", Int::class.javaPrimitiveType!!, 13)
+        call("setPrivacyAlertContentBaseColor", Int::class.javaPrimitiveType!!, STONE_COLOR)
+        call("setPrivacyAlertContentColor", Int::class.javaPrimitiveType!!, BUTTON_COLOR)
+        call("setPrivacyAlertOneColor", Int::class.javaPrimitiveType!!, BUTTON_COLOR)
+        call("setPrivacyAlertTwoColor", Int::class.javaPrimitiveType!!, BUTTON_COLOR)
+        call("setPrivacyAlertOperatorColor", Int::class.javaPrimitiveType!!, BUTTON_COLOR)
+        call("setPrivacyAlertContentAlignment", Int::class.javaPrimitiveType!!, Gravity.CENTER)
+        call("setPrivacyAlertContentHorizontalMargin", Int::class.javaPrimitiveType!!, 20)
+        call("setPrivacyAlertContentVerticalMargin", Int::class.javaPrimitiveType!!, 12)
+        call("setPrivacyAlertBefore", String::class.java, "")
+        call("setPrivacyAlertEnd", String::class.java, "")
+        call("setPrivacyAlertBtnContent", String::class.java, "同意并登录")
+        call("setPrivacyAlertBtnTextColor", Int::class.javaPrimitiveType!!, Color.WHITE)
+        call("setPrivacyAlertBtnTextSize", Int::class.javaPrimitiveType!!, 16)
+        call("setPrivacyAlertBtnHeigth", Int::class.javaPrimitiveType!!, 44)
+        call("setPrivacyAlertBtnHorizontalMargin", Int::class.javaPrimitiveType!!, 24)
+        call("setPrivacyAlertBtnVerticalMargin", Int::class.javaPrimitiveType!!, 12)
+        call("setPrivacyAlertBtnBackgroundImgDrawable", android.graphics.drawable.Drawable::class.java, button)
+        builderClass.getMethod("setPrivacyAlertCornerRadiusArray", IntArray::class.java)
+            .invoke(builder, intArrayOf(20, 20, 20, 20))
     }
 
     private fun tokenListener(

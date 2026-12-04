@@ -27,6 +27,7 @@ struct AuthPage {
   @State pnvsReady: boolean = false
   @State showSms: boolean = false
   @State agreed: boolean = false
+  @State agreementAction: string = ''
   @State legalTitle: string = ''
   @State legalUrl: string = ''
   @State pnvsBusy: boolean = false
@@ -181,6 +182,30 @@ struct AuthPage {
       return '本机号码一键登录'
     }
     return '本机号码一键登录（暂不可用）'
+  }
+
+  private askAgreement(action: string): void {
+    if (this.agreed) {
+      if (action === 'send') {
+        void this.sendSms()
+      } else {
+        void this.login()
+      }
+      return
+    }
+    this.agreementAction = action
+  }
+
+  private confirmAgreement(): void {
+    const action = this.agreementAction
+    this.agreed = true
+    this.agreementAction = ''
+    this.errorMsg = ''
+    if (action === 'send') {
+      void this.sendSms()
+    } else if (action === 'login') {
+      void this.login()
+    }
   }
 
   private acceptTerms(): boolean {
@@ -361,7 +386,7 @@ struct AuthPage {
                 .fontSize(FontSizes.bodyMedium)
                 .fontFamily(Fonts.LATO)
                 .enabled(this.canSend())
-                .onClick(() => this.sendSms())
+                .onClick(() => this.askAgreement('send'))
             }
             .width('100%')
             .alignItems(VerticalAlign.Bottom)
@@ -370,7 +395,7 @@ struct AuthPage {
               mood: this.mood,
               label: this.loading ? '登录中…' : '登录 / 注册',
               isEnabled: this.canLogin(),
-              onTap: () => this.login(),
+              onTap: () => this.askAgreement('login'),
             })
             Row() {
               Stack({ alignContent: Alignment.Center }) {
@@ -426,6 +451,61 @@ struct AuthPage {
       .alignItems(HorizontalAlign.Center)
       .justifyContent(FlexAlign.Center)
       .height('100%')
+      if (this.agreementAction.length > 0) {
+        Stack({ alignContent: Alignment.Center }) {
+          Column()
+            .width('100%')
+            .height('100%')
+            .backgroundColor('rgba(51,41,39,0.45)')
+            .onClick(() => { this.agreementAction = '' })
+          Column({ space: 14 }) {
+            Text('请阅读并同意以下条款')
+              .fontSize(FontSizes.titleLarge)
+              .fontFamily(Fonts.GARAMOND)
+              .fontColor(Colors.onSurface)
+              .width('100%')
+              .textAlign(TextAlign.Center)
+            Text() {
+              Span('继续即表示同意')
+                .fontSize(14)
+                .fontColor(Colors.stone)
+              Span('《用户协议》')
+                .fontSize(14)
+                .fontColor(Colors.rose)
+                .onClick(() => this.showLegal('用户协议', '/legal/terms'))
+              Span('和')
+                .fontSize(14)
+                .fontColor(Colors.stone)
+              Span('《隐私政策》')
+                .fontSize(14)
+                .fontColor(Colors.rose)
+                .onClick(() => this.showLegal('隐私政策', '/legal/privacy'))
+            }
+            .width('100%')
+            .textAlign(TextAlign.Center)
+            Button(this.agreementAction === 'send' ? '同意并获取' : '同意并登录')
+              .width('100%')
+              .height(48)
+              .borderRadius(22)
+              .backgroundColor(Colors.rose)
+              .fontColor(Color.White)
+              .onClick(() => this.confirmAgreement())
+            Text('取消')
+              .fontSize(FontSizes.bodyMedium)
+              .fontColor(Colors.stone)
+              .width('100%')
+              .textAlign(TextAlign.Center)
+              .padding({ top: 4, bottom: 4 })
+              .onClick(() => { this.agreementAction = '' })
+          }
+          .width('86%')
+          .padding(22)
+          .borderRadius(28)
+          .backgroundColor('#FFFCFB')
+        }
+        .width('100%')
+        .height('100%')
+      }
       if (this.legalUrl.length > 0) {
         LegalDocumentPage({
           mood: this.mood,

@@ -193,6 +193,36 @@ export class PnvsAuthHelper {
     config.vendorPrivacyPrefix = '《'
     config.vendorPrivacySuffix = '》'
     config.needShowPrivacyAlert = true
+    config.privacyAlertAutoCancel = true
+    config.privacyAlertWidth = '86%'
+    config.privacyAlertHeight = '42%'
+    config.privacyAlertBackgroundColor = '#FFFCFB'
+    config.privacyAlertBorderRadius = 20
+    config.privacyAlertTitleText = '请阅读并同意以下条款'
+    config.privacyAlertTitleFontColor = '#332927'
+    config.privacyAlertTitleFontSize = 18
+    config.privacyAlertSpanBeforeText = '我已阅读并同意'
+    config.privacyAlertSpanBeforeFontSize = 14
+    config.privacyAlertSpanBeforeFontColor = '#857A78'
+    config.privacyAlertSpanOneText = '隐私政策'
+    config.privacyAlertSpanOneUrl = privacyUrl
+    config.privacyAlertSpanOneFontSize = 14
+    config.privacyAlertSpanOneFontColor = brand
+    config.privacyAlertSpanTwoText = '用户协议'
+    config.privacyAlertSpanTwoUrl = termsUrl
+    config.privacyAlertSpanTwoFontSize = 14
+    config.privacyAlertSpanTwoFontColor = brand
+    config.privacyAlertOperatorFontColor = brand
+    config.privacyAlertOperatorFontSize = 14
+    config.privacyAlertConfirmBtnText = '同意并登录'
+    config.privacyAlertConfirmBtnFontColor = Color.White
+    config.privacyAlertConfirmBtnBackGroundColor = brand
+    config.privacyAlertConfirmBtnBorder = 22
+    config.privacyAlertConfirmBtnWidth = '70%'
+    config.privacyAlertCancelBtnText = '取消'
+    config.privacyAlertCancelBtnFontColor = '#857A78'
+    config.privacyAlertCancelBtnBackGroundColor = '#FFFCFB'
+    config.privacyAlertCancelBtnBorderColor = '#FFFCFB'
 
     return config
   }

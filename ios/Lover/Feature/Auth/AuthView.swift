@@ -13,6 +13,7 @@ struct AuthView: View {
     @State private var busy = false
     @State private var showSms = false
     @State private var agreed = false
+    @State private var agreementAction: String?
     @State private var legalPage: LegalPage?
     @State private var pnvsReady = false
     @State private var pnvsHint: String?
@@ -60,6 +61,11 @@ struct AuthView: View {
             .padding(24)
         }
         .task { await preparePnvs() }
+        .overlay {
+            if agreementAction != nil {
+                agreementConfirm
+            }
+        }
         .fullScreenCover(item: $legalPage) { page in
             LegalDocumentPage(title: page.title, url: page.url)
         }
@@ -84,16 +90,14 @@ struct AuthView: View {
             HStack(alignment: .bottom, spacing: 10) {
                 SoftField(label: "验证码", text: $code, keyboard: .numberPad, limit: 6)
                 Button(cooldown > 0 ? "\(cooldown)s" : "获取") {
-                    guard requireAgreement() else { return }
-                    Task { await sendCode() }
+                    continueWithAgreement("send")
                 }
                 .buttonStyle(LoverTonalButtonStyle())
                 .disabled(phone.count != 11 || cooldown > 0 || busy)
                 .padding(.bottom, 2)
             }
             Button(busy ? "登录中…" : "登录 / 注册") {
-                guard requireAgreement() else { return }
-                Task { await login() }
+                continueWithAgreement("login")
             }
             .buttonStyle(LoverPrimaryButtonStyle())
             .disabled(phone.count != 11 || code.count != 6 || busy)
@@ -139,7 +143,10 @@ struct AuthView: View {
         busy = true
         defer { busy = false }
         let ticket = await once(timeout: 30) { done in
-            LoverPnvsBridge.login { token, code in
+            let base = AppConfig.apiBaseURL
+            let privacy = base.appendingPathComponent("legal").appendingPathComponent("privacy").absoluteString
+            let terms = base.appendingPathComponent("legal").appendingPathComponent("terms").absoluteString
+            LoverPnvsBridge.login(withPrivacy: privacy, terms: terms) { token, code in
                 done(PnvsTicket(token: token, code: code))
             }
         }
@@ -207,10 +214,57 @@ struct AuthView: View {
         }
     }
 
-    private func requireAgreement() -> Bool {
-        if agreed { return true }
-        message = "请先阅读并同意用户协议和隐私政策"
-        return false
+    private func continueWithAgreement(_ action: String) {
+        if agreed {
+            runAgreementAction(action)
+        } else {
+            agreementAction = action
+        }
+    }
+
+    private func runAgreementAction(_ action: String) {
+        if action == "send" {
+            Task { await sendCode() }
+        } else if action == "login" {
+            Task { await login() }
+        }
+    }
+
+    private var agreementConfirm: some View {
+        ZStack {
+            Color.black.opacity(0.45)
+                .ignoresSafeArea()
+                .onTapGesture { agreementAction = nil }
+            VStack(spacing: 14) {
+                Text("请阅读并同意以下条款")
+                    .font(.system(size: 20, weight: .semibold, design: .serif))
+                    .foregroundStyle(mood.ink)
+                    .frame(maxWidth: .infinity)
+                HStack(spacing: 0) {
+                    Text("继续即表示同意").foregroundStyle(mood.stone)
+                    Button("《用户协议》") { legalPage = .terms }
+                        .foregroundStyle(mood.soft)
+                        .buttonStyle(.plain)
+                    Text("和").foregroundStyle(mood.stone)
+                    Button("《隐私政策》") { legalPage = .privacy }
+                        .foregroundStyle(mood.soft)
+                        .buttonStyle(.plain)
+                }
+                .font(.system(size: 14))
+                Button(agreementAction == "send" ? "同意并获取" : "同意并登录") {
+                    let action = agreementAction
+                    agreed = true
+                    agreementAction = nil
+                    if let action { runAgreementAction(action) }
+                }
+                .buttonStyle(LoverPrimaryButtonStyle())
+                Button("取消") { agreementAction = nil }
+                    .foregroundStyle(mood.stone)
+            }
+            .padding(22)
+            .frame(maxWidth: 320)
+            .background(mood.background, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        }
     }
 
     private func sendCode() async {

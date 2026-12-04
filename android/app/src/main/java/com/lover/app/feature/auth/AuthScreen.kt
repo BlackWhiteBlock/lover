@@ -42,7 +42,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lover.app.BuildConfig
@@ -59,16 +58,21 @@ fun AuthScreen(viewModel: AuthViewModel) {
     var phone by rememberSaveable { mutableStateOf("") }
     var code by rememberSaveable { mutableStateOf("") }
     var agreed by rememberSaveable { mutableStateOf(false) }
-    var agreementHint by rememberSaveable { mutableStateOf<String?>(null) }
+    var agreementAction by rememberSaveable { mutableStateOf("") }
     var legalTitle by rememberSaveable { mutableStateOf("") }
     var legalUrl by rememberSaveable { mutableStateOf("") }
-    fun requireAgreement(): Boolean {
-        if (agreed) {
-            agreementHint = null
-            return true
+    fun runAgreementAction(action: String) {
+        when (action) {
+            "send" -> viewModel.sendCode(phone)
+            "login" -> viewModel.login(phone, code)
         }
-        agreementHint = "请先阅读并同意用户协议和隐私政策"
-        return false
+    }
+    fun continueWithAgreement(action: String) {
+        if (agreed) {
+            runAgreementAction(action)
+        } else {
+            agreementAction = action
+        }
     }
     val message by viewModel.message.collectAsState()
     val cooldown by viewModel.cooldownSeconds.collectAsState()
@@ -164,7 +168,7 @@ fun AuthScreen(viewModel: AuthViewModel) {
                                 modifier = Modifier.weight(1f),
                             )
                             FilledTonalButton(
-                                onClick = { if (requireAgreement()) viewModel.sendCode(phone) },
+                                onClick = { continueWithAgreement("send") },
                                 enabled = phone.length == 11 && cooldown == 0,
                                 modifier = Modifier.padding(top = 8.dp).height(56.dp),
                                 shape = RoundedCornerShape(20.dp),
@@ -177,7 +181,7 @@ fun AuthScreen(viewModel: AuthViewModel) {
                             }
                         }
                         Button(
-                            onClick = { if (requireAgreement()) viewModel.login(phone, code) },
+                            onClick = { continueWithAgreement("login") },
                             modifier = Modifier.fillMaxWidth().height(52.dp),
                             enabled = phone.length == 11 && code.length == 6,
                             shape = RoundedCornerShape(22.dp),
@@ -195,10 +199,7 @@ fun AuthScreen(viewModel: AuthViewModel) {
                                     .clip(mark)
                                     .border(1.dp, if (agreed) Rose else Stone, mark)
                                     .background(if (agreed) Rose else Color.Transparent)
-                                    .clickable {
-                                        agreed = !agreed
-                                        if (agreed) agreementHint = null
-                                    },
+                                    .clickable { agreed = !agreed },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 if (agreed) {
@@ -216,10 +217,7 @@ fun AuthScreen(viewModel: AuthViewModel) {
                                 fontSize = 11.sp,
                                 modifier = Modifier
                                     .padding(start = 4.dp)
-                                    .clickable {
-                                        agreed = !agreed
-                                        if (agreed) agreementHint = null
-                                    },
+                                    .clickable { agreed = !agreed },
                             )
                             Text(
                                 "《用户协议》",
@@ -241,15 +239,6 @@ fun AuthScreen(viewModel: AuthViewModel) {
                                 },
                             )
                         }
-                        agreementHint?.let {
-                            Text(
-                                it,
-                                color = MaterialTheme.colorScheme.error,
-                                fontSize = 11.sp,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
                     }
 
                     message?.let {
@@ -259,6 +248,66 @@ fun AuthScreen(viewModel: AuthViewModel) {
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.clickable { },
                         )
+                    }
+                }
+            }
+        }
+        if (agreementAction.isNotBlank() && legalUrl.isBlank()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x73332927))
+                    .clickable { agreementAction = "" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .padding(horizontal = 28.dp)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(Color(0xFFFFFCFB))
+                        .clickable { }
+                        .padding(horizontal = 22.dp, vertical = 22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text("请阅读并同意以下条款", style = MaterialTheme.typography.titleLarge, color = Color(0xFF332927))
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.Center) {
+                        Text("继续即表示同意", color = Stone, fontSize = 14.sp)
+                        Text(
+                            "《用户协议》",
+                            color = Rose,
+                            fontSize = 14.sp,
+                            modifier = Modifier.clickable {
+                                legalTitle = "用户协议"
+                                legalUrl = "${BuildConfig.API_BASE_URL.trimEnd('/')}/legal/terms"
+                            },
+                        )
+                        Text("和", color = Stone, fontSize = 14.sp)
+                        Text(
+                            "《隐私政策》",
+                            color = Rose,
+                            fontSize = 14.sp,
+                            modifier = Modifier.clickable {
+                                legalTitle = "隐私政策"
+                                legalUrl = "${BuildConfig.API_BASE_URL.trimEnd('/')}/legal/privacy"
+                            },
+                        )
+                    }
+                    Spacer(Modifier.height(18.dp))
+                    Button(
+                        onClick = {
+                            val action = agreementAction
+                            agreed = true
+                            agreementAction = ""
+                            runAgreementAction(action)
+                        },
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        shape = RoundedCornerShape(22.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Rose),
+                    ) { Text(if (agreementAction == "send") "同意并获取" else "同意并登录") }
+                    TextButton(onClick = { agreementAction = "" }) {
+                        Text("取消", color = Stone)
                     }
                 }
             }
