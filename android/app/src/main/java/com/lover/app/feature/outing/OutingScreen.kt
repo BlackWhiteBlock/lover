@@ -1,6 +1,7 @@
 package com.lover.app.feature.outing
 
 import android.Manifest
+import android.icu.text.Transliterator
 import android.content.Context
 import android.location.Location
 import android.location.LocationListener
@@ -44,6 +45,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -85,6 +87,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -440,9 +443,8 @@ fun OutingScreen(
             Spacer(modifier = Modifier.height(20.dp))
         }
         if (showCity && cityChoices.isNotEmpty()) {
-            ChoiceSheet(
-                title = "选择城市",
-                labels = cityChoices,
+            CityChoiceSheet(
+                cities = cityChoices,
                 selected = city,
                 onPick = { label ->
                     if (label != city) hereDetail = ""
@@ -1237,6 +1239,93 @@ private fun ChoiceField(
             style = MaterialTheme.typography.bodyLarge,
         )
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CityChoiceSheet(
+    cities: List<String>,
+    selected: String,
+    onPick: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val mood = LocalMood.current
+    var query by rememberSaveable { mutableStateOf("") }
+    val shown = remember(cities, query) { cities.filter { cityMatchesQuery(it, query) } }
+    val listMax = (LocalConfiguration.current.screenHeightDp * 0.46f).dp.coerceIn(220.dp, 420.dp)
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = mood.background,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 12.dp, bottom = 4.dp)
+                    .height(4.dp)
+                    .fillMaxWidth(0.12f)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(mood.softOutline),
+            )
+        },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = listMax + 168.dp)
+                .padding(horizontal = 22.dp)
+                .padding(bottom = 28.dp),
+        ) {
+            Text(
+                "选择城市",
+                color = mood.accent,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Medium,
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            SoftTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = "城市或首字母",
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (shown.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = listMax)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    shown.forEach { label ->
+                        FilterOption(label, label == selected) { onPick(label) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val cityPinyin: Transliterator by lazy(LazyThreadSafetyMode.NONE) {
+    Transliterator.getInstance("Han-Latin/Names; Latin-ASCII; Lower")
+}
+
+private fun cityMatchesQuery(city: String, rawQuery: String): Boolean {
+    val query = rawQuery.trim()
+    if (query.isEmpty()) return true
+    if (city.contains(query, ignoreCase = true)) return true
+    val letters = query.lowercase().filter { it in 'a'..'z' }
+    if (letters.isEmpty() || letters.length != query.count { !it.isWhitespace() }) return false
+    val spelling = runCatching { cityPinyin.transliterate(city) }.getOrDefault("")
+    val full = spelling.filter { it in 'a'..'z' }
+    if (full.isEmpty()) return false
+    val initials = spelling
+        .split(Regex("[^a-zA-Z]+"))
+        .filter { it.isNotEmpty() }
+        .map { it.first().lowercaseChar() }
+        .joinToString("")
+    return full.contains(letters) || initials.contains(letters)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

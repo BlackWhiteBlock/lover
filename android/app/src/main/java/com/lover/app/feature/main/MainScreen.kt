@@ -2,6 +2,7 @@
 
 package com.lover.app.feature.main
 
+import android.content.Intent
 import android.net.Uri
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -2458,6 +2459,23 @@ private fun FeedbackPage(
             "你觉得哪里别扭、缺了什么、或哪一句写得不对，都可以寄过来。",
             color = Color(0xFF3F3836),
             lineHeight = 24.sp,
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "如果有好的建议，也可以直接发邮件联系我们。",
+            color = Color(0xFF3F3836),
+            lineHeight = 24.sp,
+        )
+        Text(
+            "zhouzhuheyuan@zzhysmart.cn",
+            color = LocalMood.current.accent,
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier
+                .padding(top = 6.dp)
+                .clickable {
+                    val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:zhouzhuheyuan@zzhysmart.cn"))
+                    runCatching { context.startActivity(intent) }
+                },
         )
         Spacer(Modifier.height(18.dp))
         SoftTextField(

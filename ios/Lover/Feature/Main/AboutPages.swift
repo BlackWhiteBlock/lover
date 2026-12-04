@@ -32,6 +32,7 @@ struct FeedbackPage: View {
     @Environment(\.mood) private var mood
     @Environment(AppRepository.self) private var repository
     @Environment(NoticeCenter.self) private var notices
+    @Environment(\.openURL) private var openURL
     @State private var name = ""
     @State private var contact = ""
     @State private var message = ""
@@ -47,6 +48,17 @@ struct FeedbackPage: View {
                     Text("你觉得哪里别扭、缺了什么、或哪一句写得不对，都可以寄过来。")
                         .foregroundStyle(mood.ink)
                         .lineSpacing(4)
+                    Text("如果有好的建议，也可以直接发邮件联系我们。")
+                        .foregroundStyle(mood.ink)
+                        .lineSpacing(4)
+                    Button("zhouzhuheyuan@zzhysmart.cn") {
+                        if let url = URL(string: "mailto:zhouzhuheyuan@zzhysmart.cn") {
+                            openURL(url)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 16))
+                    .foregroundStyle(mood.accent)
                     field(title: "怎么称呼你  选填", text: $name, prompt: "可以不填", limit: 40)
                     field(title: "邮箱或手机  必填", text: $contact, prompt: "用于回复", limit: 80)
                     VStack(alignment: .leading, spacing: 6) {

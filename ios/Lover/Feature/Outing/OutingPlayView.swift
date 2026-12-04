@@ -189,6 +189,7 @@ struct OutingPlayView: View {
     @State private var invite: OutingInviteDTO?
     @State private var category = ""
     @State private var city = "南京"
+    @State private var cityQuery = ""
     @State private var cities: [String] = []
     @State private var skipVisited = false
     @State private var showSkipHint = false
@@ -283,9 +284,12 @@ struct OutingPlayView: View {
         .background(mood.background.ignoresSafeArea())
         .sheet(item: $openSheet) { kind in
             choiceSheet(kind)
-                .presentationDetents(kind == .distance ? [.medium] : [.medium, .large])
+                .presentationDetents(kind == .city ? [.fraction(0.62)] : kind == .distance ? [.medium] : [.medium, .large])
                 .presentationDragIndicator(.visible)
                 .presentationBackground(mood.background)
+        }
+        .onChange(of: openSheet) { _, kind in
+            if kind == nil { cityQuery = "" }
         }
         .sheet(item: $clockSheet) { kind in
             clockPicker(kind)
@@ -448,23 +452,64 @@ struct OutingPlayView: View {
     }
 
     private func choiceSheet(_ kind: FilterKind) -> some View {
+        Group {
+            if kind == .city {
+                cityChoiceSheet
+            } else {
+                otherChoiceSheet(kind)
+            }
+        }
+    }
+
+    private var cityChoiceSheet: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("选择城市")
+                .font(.system(size: 22, weight: .medium, design: .serif))
+                .foregroundStyle(mood.accent)
+                .padding(.bottom, 12)
+            TextField("城市或首字母", text: $cityQuery)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .font(.system(size: 16))
+                .padding(.horizontal, 16)
+                .frame(height: 52)
+                .background(mood.softSurface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .stroke(mood.softOutline, lineWidth: 1)
+                }
+            if !filteredCities.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(filteredCities, id: \.self) { item in
+                            optionRow(item, selected: city == item) {
+                                if item != city { hereDetail = "" }
+                                city = item
+                                if !canPickFavorites { fromFavorites = false }
+                                keepDrawn(in: drawPool)
+                                openSheet = nil
+                            }
+                        }
+                    }
+                }
+                .padding(.top, 8)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 22)
+        .padding(.top, 8)
+        .padding(.bottom, 28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private func otherChoiceSheet(_ kind: FilterKind) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text(kind == .category ? "类型" : kind == .distance ? "距离" : "选择城市")
+                Text(kind == .category ? "类型" : "距离")
                     .font(.system(size: 22, weight: .medium, design: .serif))
                     .foregroundStyle(mood.accent)
                     .padding(.bottom, 8)
-                if kind == .city {
-                    ForEach(cityChoices, id: \.self) { item in
-                        optionRow(item, selected: city == item) {
-                            if item != city { hereDetail = "" }
-                            city = item
-                            if !canPickFavorites { fromFavorites = false }
-                            keepDrawn(in: drawPool)
-                            openSheet = nil
-                        }
-                    }
-                } else if kind == .category {
+                if kind == .category {
                     optionRow("全部", selected: category.isEmpty) {
                         category = ""
                         keepDrawn(in: drawPool)
@@ -968,6 +1013,44 @@ struct OutingPlayView: View {
             names.append(place.city)
         }
         return names
+    }
+
+    private var filteredCities: [String] {
+        let query = cityQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        if query.isEmpty { return cityChoices }
+        return cityChoices.filter { cityMatches($0, query) }
+    }
+
+    private func cityMatches(_ city: String, _ rawQuery: String) -> Bool {
+        let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        if query.isEmpty { return true }
+        if city.localizedCaseInsensitiveContains(query) { return true }
+        let letters = query.lowercased().filter { $0 >= "a" && $0 <= "z" }
+        let compact = query.filter { !$0.isWhitespace }
+        guard !letters.isEmpty, letters.count == compact.count else { return false }
+        let spelling = latinSpelling(city).lowercased()
+        let full = spelling.filter { $0 >= "a" && $0 <= "z" }
+        guard !full.isEmpty else { return false }
+        var initials = ""
+        var atWord = true
+        for character in spelling {
+            if character >= "a" && character <= "z" {
+                if atWord {
+                    initials.append(character)
+                    atWord = false
+                }
+            } else {
+                atWord = true
+            }
+        }
+        return full.contains(letters) || initials.contains(letters)
+    }
+
+    private func latinSpelling(_ text: String) -> String {
+        let mutable = NSMutableString(string: text)
+        CFStringTransform(mutable, nil, kCFStringTransformToLatin, false)
+        CFStringTransform(mutable, nil, kCFStringTransformStripCombiningMarks, false)
+        return mutable as String
     }
 
     private func keepSelectedCity() {

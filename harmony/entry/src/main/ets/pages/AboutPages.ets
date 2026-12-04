@@ -1,3 +1,4 @@
+import { common, Want } from '@kit.AbilityKit'
 import { promptAction } from '@kit.ArkUI'
 import { webview } from '@kit.ArkWeb'
 import { AppViewModel } from '../core/data/AppViewModel'
@@ -75,6 +76,18 @@ export struct FeedbackPage {
             .fontFamily(Fonts.LATO)
             .fontColor(this.mood.onSurface)
             .width('100%')
+          Text('如果有好的建议，也可以直接发邮件联系我们。')
+            .fontSize(FontSizes.bodyMedium)
+            .fontFamily(Fonts.LATO)
+            .fontColor(this.mood.onSurface)
+            .width('100%')
+          Text('zhouzhuheyuan@zzhysmart.cn')
+            .fontSize(FontSizes.bodyLarge)
+            .fontFamily(Fonts.LATO)
+            .fontColor(this.mood.accent)
+            .width('100%')
+            .copyOption(CopyOptions.LocalDevice)
+            .onClick(() => { this.openMail() })
           SoftTextField({
             mood: this.mood,
             label: '怎么称呼你  选填',
@@ -133,6 +146,17 @@ export struct FeedbackPage {
     .width('100%')
     .height('100%')
     .backgroundColor(this.mood.background)
+  }
+
+  private openMail(): void {
+    const context = getContext(this) as common.UIAbilityContext
+    const want: Want = {
+      action: 'ohos.want.action.sendToData',
+      uri: 'mailto:zhouzhuheyuan@zzhysmart.cn'
+    }
+    context.startAbility(want).catch(() => {
+      promptAction.showToast({ message: '可以长按邮箱复制' })
+    })
   }
 
   private async send(): Promise<void> {

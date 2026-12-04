@@ -9,6 +9,7 @@ import { MediaPicker } from '../core/media/MediaPicker'
 import { HereAddress, MediaFileInput, OutingHistoryItem, OutingInvite, OutingPlace, PendingOutingMemory } from '../core/model/Models'
 import { geoLocationManager } from '@kit.LocationKit'
 import { abilityAccessCtrl, common } from '@kit.AbilityKit'
+import { i18n } from '@kit.LocalizationKit'
 
 class MeetDateValue {
   year: number = 2026
@@ -56,6 +57,7 @@ struct OutingPage {
   @State city: string = '南京'
   @State cities: string[] = []
   @State cityOpen: boolean = false
+  @State cityQuery: string = ''
   @State visitedIds: string[] = []
   @State favoriteIds: string[] = []
   @State skipVisited: boolean = false
@@ -1525,41 +1527,50 @@ struct OutingPage {
         .fontColor(this.mood.accent)
         .width('100%')
         .margin({ bottom: 8 })
-      Scroll() {
-        Column() {
-          ForEach(this.cities, (item: string) => {
-            Row() {
-              Text(item)
-                .fontSize(FontSizes.bodyLarge)
-                .fontWeight(this.city === item ? FontWeight.Medium : FontWeight.Normal)
-                .fontColor(this.city === item ? this.mood.accent : this.mood.stone)
-                .layoutWeight(1)
-              if (this.city === item) {
-                Column().width(8).height(8).borderRadius(4).backgroundColor(this.mood.soft)
+      SoftTextField({
+        mood: this.mood,
+        value: $cityQuery,
+        placeholder: '城市或首字母'
+      })
+      if (this.matchedCities().length > 0) {
+        Scroll() {
+          Column() {
+            ForEach(this.matchedCities(), (item: string) => {
+              Row() {
+                Text(item)
+                  .fontSize(FontSizes.bodyLarge)
+                  .fontWeight(this.city === item ? FontWeight.Medium : FontWeight.Normal)
+                  .fontColor(this.city === item ? this.mood.accent : this.mood.stone)
+                  .layoutWeight(1)
+                if (this.city === item) {
+                  Column().width(8).height(8).borderRadius(4).backgroundColor(this.mood.soft)
+                }
               }
-            }
-            .width('100%')
-            .padding({ top: 12, bottom: 12 })
-            .onClick(() => {
-              if (item !== this.city) {
-                this.hereDetail = ''
-              }
-              this.city = item
-              if (!this.canPickFavorites()) {
-                this.fromFavorites = false
-              }
-              this.ensureDrawnStillValid()
-              this.closeSheets()
-            })
-          }, (item: string) => item)
+              .width('100%')
+              .padding({ top: 12, bottom: 12 })
+              .onClick(() => {
+                if (item !== this.city) {
+                  this.hereDetail = ''
+                }
+                this.city = item
+                if (!this.canPickFavorites()) {
+                  this.fromFavorites = false
+                }
+                this.ensureDrawnStillValid()
+                this.closeSheets()
+              })
+            }, (item: string) => item)
+          }
+          .width('100%')
         }
         .width('100%')
+        .align(Alignment.Top)
+        .constraintSize({ maxHeight: 280 })
+        .margin({ top: 8 })
       }
-      .width('100%')
-      .align(Alignment.Top)
-      .constraintSize({ maxHeight: 360 })
     }
     .width('100%')
+    .constraintSize({ maxHeight: '62%' })
     .padding({ left: 22, right: 22, bottom: 28 })
   }
 
@@ -1743,10 +1754,94 @@ struct OutingPage {
 
   private closeSheets(): void {
     this.cityOpen = false
+    this.cityQuery = ''
     this.categoryOpen = false
     this.distanceOpen = false
     this.dateOpen = false
     this.timeOpen = false
+  }
+
+  private matchedCities(): string[] {
+    const query = this.cityQuery.trim()
+    if (query.length === 0) {
+      return this.cities
+    }
+    const matched: string[] = []
+    for (let i = 0; i < this.cities.length; i++) {
+      if (this.cityMatches(this.cities[i], query)) {
+        matched.push(this.cities[i])
+      }
+    }
+    return matched
+  }
+
+  private cityMatches(city: string, query: string): boolean {
+    const needle = query.toLowerCase()
+    if (city.toLowerCase().indexOf(needle) >= 0) {
+      return true
+    }
+    let letters = ''
+    for (let i = 0; i < needle.length; i++) {
+      const ch = needle.charAt(i)
+      if (ch >= 'a' && ch <= 'z') {
+        letters += ch
+      } else if (ch !== ' ') {
+        return false
+      }
+    }
+    if (letters.length === 0) {
+      return false
+    }
+    const spelling = this.citySpelling(city)
+    if (spelling.length === 0) {
+      return false
+    }
+    let full = ''
+    let initials = ''
+    let atWord = true
+    for (let i = 0; i < spelling.length; i++) {
+      const ch = spelling.charAt(i)
+      if (ch >= 'a' && ch <= 'z') {
+        full += ch
+        if (atWord) {
+          initials += ch
+          atWord = false
+        }
+      } else {
+        atWord = true
+      }
+    }
+    return full.indexOf(letters) >= 0 || initials.indexOf(letters) >= 0
+  }
+
+  private citySpelling(city: string): string {
+    try {
+      const transliterator = i18n.Transliterator.getInstance('Any-Latn')
+      return this.foldLatin(transliterator.transform(city).toLowerCase())
+    } catch (_e) {
+      return ''
+    }
+  }
+
+  private foldLatin(text: string): string {
+    let folded = ''
+    for (let i = 0; i < text.length; i++) {
+      const ch = text.charAt(i)
+      if (ch === 'ā' || ch === 'á' || ch === 'ǎ' || ch === 'à') {
+        folded += 'a'
+      } else if (ch === 'ē' || ch === 'é' || ch === 'ě' || ch === 'è') {
+        folded += 'e'
+      } else if (ch === 'ī' || ch === 'í' || ch === 'ǐ' || ch === 'ì') {
+        folded += 'i'
+      } else if (ch === 'ō' || ch === 'ó' || ch === 'ǒ' || ch === 'ò') {
+        folded += 'o'
+      } else if (ch === 'ū' || ch === 'ú' || ch === 'ǔ' || ch === 'ù' || ch === 'ü' || ch === 'ǖ' || ch === 'ǘ' || ch === 'ǚ' || ch === 'ǜ') {
+        folded += 'u'
+      } else {
+        folded += ch
+      }
+    }
+    return folded
   }
 
   private cityChoices(): string[] {
