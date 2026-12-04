@@ -6,7 +6,7 @@ import { AppViewModel } from '../core/data/AppViewModel'
 import { Colors, CoupleMood, FontSizes, Radii, MoodPalette } from '../core/design/Theme'
 import { SoftTextField, LoverDateField } from '../core/design/SoftInputs'
 import { MediaPicker } from '../core/media/MediaPicker'
-import { MediaFileInput, OutingHistoryItem, OutingInvite, OutingPlace, PendingOutingMemory } from '../core/model/Models'
+import { HereAddress, MediaFileInput, OutingHistoryItem, OutingInvite, OutingPlace, PendingOutingMemory } from '../core/model/Models'
 import { geoLocationManager } from '@kit.LocationKit'
 import { abilityAccessCtrl, common } from '@kit.AbilityKit'
 
@@ -26,6 +26,11 @@ class FavoriteLine {
   heading: boolean = false
   title: string = ''
   detail: string = ''
+}
+
+class StreetReading {
+  location: geoLocationManager.Location | null = null
+  coarse: boolean = false
 }
 
 export class OutingPageParams {
@@ -450,11 +455,12 @@ struct OutingPage {
         'ohos.permission.APPROXIMATELY_LOCATION',
         'ohos.permission.LOCATION',
       ])
-      const location = await geoLocationManager.getCurrentLocation({
-        priority: geoLocationManager.LocationRequestPriority.ACCURACY,
-        scenario: geoLocationManager.LocationRequestScenario.UNSET,
-        maxAccuracy: 100,
-      })
+      const location = await this.readAnyLocation()
+      if (location === null) {
+        this.hasHere = false
+        this.ensureDrawnStillValid()
+        return
+      }
       this.hereLat = location.latitude
       this.hereLng = location.longitude
       this.hasHere = true
@@ -462,6 +468,78 @@ struct OutingPage {
     } catch (_e) {
       this.hasHere = false
       this.ensureDrawnStillValid()
+    }
+  }
+
+  private locationUsable(location: geoLocationManager.Location): boolean {
+    if (location.latitude === 0 && location.longitude === 0) {
+      return false
+    }
+    return location.accuracy >= 0 && location.accuracy <= 50
+  }
+
+  private async readStreetLocation(): Promise<StreetReading> {
+    const reading = new StreetReading()
+    try {
+      const current = await geoLocationManager.getCurrentLocation({
+        priority: geoLocationManager.LocationRequestPriority.ACCURACY,
+        scenario: geoLocationManager.LocationRequestScenario.UNSET,
+      })
+      if (this.locationUsable(current)) {
+        reading.location = current
+        return reading
+      }
+      if (this.coordinatePresent(current) && current.accuracy > 50) {
+        reading.coarse = true
+      }
+    } catch (_e) {
+    }
+    const cached = await this.readCachedLocation(false)
+    if (cached !== null && this.locationUsable(cached)) {
+      reading.location = cached
+      reading.coarse = false
+      return reading
+    }
+    if (cached !== null && cached.accuracy > 50) {
+      reading.coarse = true
+    }
+    return reading
+  }
+
+  private coordinatePresent(location: geoLocationManager.Location): boolean {
+    return location.latitude !== 0 || location.longitude !== 0
+  }
+
+  private async readAnyLocation(): Promise<geoLocationManager.Location | null> {
+    try {
+      const current = await geoLocationManager.getCurrentLocation({
+        priority: geoLocationManager.LocationRequestPriority.ACCURACY,
+        scenario: geoLocationManager.LocationRequestScenario.UNSET,
+      })
+      if (!(current.latitude === 0 && current.longitude === 0)) {
+        return current
+      }
+    } catch (_e) {
+    }
+    return await this.readCachedLocation(false)
+  }
+
+  private async readCachedLocation(street: boolean): Promise<geoLocationManager.Location | null> {
+    try {
+      const cached = await geoLocationManager.getLastLocation()
+      if (cached.latitude === 0 && cached.longitude === 0) {
+        return null
+      }
+      const age = Date.now() - cached.timeStamp
+      if (age < 0 || age >= 120_000) {
+        return null
+      }
+      if (street && !this.locationUsable(cached)) {
+        return null
+      }
+      return cached
+    } catch (_e) {
+      return null
     }
   }
 
@@ -556,16 +634,28 @@ struct OutingPage {
         'ohos.permission.APPROXIMATELY_LOCATION',
         'ohos.permission.LOCATION',
       ])
-      const location = await geoLocationManager.getCurrentLocation({
-        priority: geoLocationManager.LocationRequestPriority.ACCURACY,
-        scenario: geoLocationManager.LocationRequestScenario.UNSET,
-        maxAccuracy: 50,
-      })
-      if (!(location.accuracy > 0 && location.accuracy <= 50)) {
+      const reading = await this.readStreetLocation()
+      const location = reading.location
+      if (location === null) {
         this.hereDetail = ''
+        this.message = reading.coarse ? '当前地理定位有偏差，暂时无法使用' : '没有拿到当前位置'
         return
       }
-      const described = await this.vm.repository.describeHere(location.latitude, location.longitude)
+      let described: HereAddress | null = null
+      try {
+        described = await this.vm.repository.describeHere(location.latitude, location.longitude)
+      } catch (_e) {
+        this.hereLat = location.latitude
+        this.hereLng = location.longitude
+        this.hasHere = true
+        this.hereDetail = ''
+        this.message = '当前位置已拿到，地址没有解析出来'
+        return
+      }
+      if (described === null) {
+        this.message = '当前位置已拿到，地址没有解析出来'
+        return
+      }
       this.hereLat = location.latitude
       this.hereLng = location.longitude
       this.hasHere = true
@@ -579,9 +669,12 @@ struct OutingPage {
         this.ensureDrawnStillValid()
       } else if ((described.city ?? '').length > 0) {
         this.message = `${this.bareCity(described.city ?? '')}还没有可去的地点`
+      } else if ((described.detail ?? '').length === 0) {
+        this.message = '当前位置已拿到，地址没有解析出来'
       }
     } catch (_e) {
       this.hereDetail = ''
+      this.message = '需要允许定位，才能使用当前位置'
     }
   }
 

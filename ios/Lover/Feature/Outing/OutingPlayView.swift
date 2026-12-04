@@ -931,25 +931,33 @@ struct OutingPlayView: View {
     }
 
     private func useCity() async {
-        guard let location = await locator.request(),
-              location.horizontalAccuracy > 0,
-              location.horizontalAccuracy <= 50 else {
+        switch await locator.requestStreet() {
+        case .ready(let location):
+            here = location.coordinate
+            let described = try? await repository.describeHere(
+                latitude: location.coordinate.latitude,
+                longitude: location.coordinate.longitude
+            )
+            hereDetail = described?.detail ?? ""
+            let located = described?.city ?? ""
+            if let matched = matchCity(located) {
+                city = matched
+                if !canPickFavorites { fromFavorites = false }
+                keepDrawn(in: drawPool)
+            } else if !located.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                notice = "\(bareCityName(located))还没有可去的地点"
+            } else if hereDetail.isEmpty {
+                notice = "当前位置已拿到，地址没有解析出来"
+            }
+        case .coarse:
             hereDetail = ""
-            return
-        }
-        here = location.coordinate
-        let described = try? await repository.describeHere(
-            latitude: location.coordinate.latitude,
-            longitude: location.coordinate.longitude
-        )
-        hereDetail = described?.detail ?? ""
-        let located = described?.city ?? ""
-        if let matched = matchCity(located) {
-            city = matched
-            if !canPickFavorites { fromFavorites = false }
-            keepDrawn(in: drawPool)
-        } else if !located.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            notice = "\(bareCityName(located))还没有可去的地点"
+            notice = "当前地理定位有偏差，暂时无法使用"
+        case .denied:
+            hereDetail = ""
+            notice = "需要允许定位，才能使用当前位置"
+        case .unavailable:
+            hereDetail = ""
+            notice = "没有拿到当前位置"
         }
     }
 
@@ -1042,21 +1050,37 @@ private struct MarqueeText: View {
     }
 }
 
+private enum HereOutcome {
+    case ready(CLLocation)
+    case coarse
+    case denied
+    case unavailable
+}
+
 private final class OnceLocation: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
-    private var continuation: CheckedContinuation<CLLocation?, Never>?
+    private var continuation: CheckedContinuation<HereOutcome, Never>?
     private var best: CLLocation?
+    private var coarse: CLLocation?
     private var finished = false
 
     func request() async -> CLLocation? {
+        if case .ready(let location) = await requestStreet() {
+            return location
+        }
+        return nil
+    }
+
+    func requestStreet() async -> HereOutcome {
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyBest
         manager.distanceFilter = kCLDistanceFilterNone
         let status = manager.authorizationStatus
-        if status == .denied || status == .restricted { return nil }
+        if status == .denied || status == .restricted { return .denied }
         return await withCheckedContinuation { continuation in
             self.continuation = continuation
             self.best = nil
+            self.coarse = nil
             self.finished = false
             if status == .notDetermined {
                 manager.requestWhenInUseAuthorization()
@@ -1071,45 +1095,78 @@ private final class OnceLocation: NSObject, CLLocationManagerDelegate {
         case .authorizedAlways, .authorizedWhenInUse:
             start()
         case .denied, .restricted:
-            finish(nil)
+            finish(.denied)
         default:
             break
         }
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard let location = locations.last, location.horizontalAccuracy > 0 else { return }
-        if best == nil || location.horizontalAccuracy < best!.horizontalAccuracy {
-            best = location
-        }
+        guard let location = locations.last, coordinatePresent(location), location.horizontalAccuracy >= 0 else { return }
         if location.horizontalAccuracy <= 50 {
-            finish(location)
+            if best == nil || location.horizontalAccuracy < best!.horizontalAccuracy {
+                best = location
+            }
+            finish(.ready(location))
+            return
+        }
+        if coarse == nil || location.horizontalAccuracy < coarse!.horizontalAccuracy {
+            coarse = location
         }
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        finish(precise(best))
+        finish(outcome(precise(best) ?? recentLocation()))
     }
 
     private func precise(_ location: CLLocation?) -> CLLocation? {
-        guard let location, location.horizontalAccuracy > 0, location.horizontalAccuracy <= 50 else { return nil }
+        guard let location, location.horizontalAccuracy >= 0, location.horizontalAccuracy <= 50 else { return nil }
+        guard location.coordinate.latitude != 0 || location.coordinate.longitude != 0 else { return nil }
         return location
+    }
+
+    private func coordinatePresent(_ location: CLLocation) -> Bool {
+        location.coordinate.latitude != 0 || location.coordinate.longitude != 0
+    }
+
+    private func recentLocation() -> CLLocation? {
+        guard let location = precise(manager.location) else { return nil }
+        let age = Date().timeIntervalSince(location.timestamp)
+        guard age >= 0, age < 120 else { return nil }
+        return location
+    }
+
+    private func recentCoarse() -> CLLocation? {
+        guard let location = manager.location, coordinatePresent(location), location.horizontalAccuracy > 50 else { return nil }
+        let age = Date().timeIntervalSince(location.timestamp)
+        guard age >= 0, age < 120 else { return nil }
+        return location
+    }
+
+    private func outcome(_ location: CLLocation?) -> HereOutcome {
+        if let location { return .ready(location) }
+        if coarse != nil || recentCoarse() != nil { return .coarse }
+        return .unavailable
     }
 
     private func start() {
         guard continuation != nil else { return }
+        if let cached = recentLocation() {
+            finish(.ready(cached))
+            return
+        }
         manager.startUpdatingLocation()
         DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
             guard let self else { return }
-            self.finish(self.precise(self.best))
+            self.finish(self.outcome(self.precise(self.best) ?? self.recentLocation()))
         }
     }
 
-    private func finish(_ location: CLLocation?) {
+    private func finish(_ outcome: HereOutcome) {
         guard !finished else { return }
         finished = true
         manager.stopUpdatingLocation()
-        continuation?.resume(returning: location)
+        continuation?.resume(returning: outcome)
         continuation = nil
     }
 }

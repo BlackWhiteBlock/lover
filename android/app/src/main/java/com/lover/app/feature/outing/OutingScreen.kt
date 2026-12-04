@@ -198,10 +198,13 @@ fun OutingScreen(
     fun checkCity() {
         scope.launch {
             hereLog("开始读取当前位置")
-            val location = withContext(Dispatchers.IO) { preciseLocation(context) }
+            val reading = withContext(Dispatchers.IO) { preciseLocation(context) }
+            val location = reading.location
             if (location == null) {
                 hereDetail = ""
-                hereLog("没有可用的定位点，街道保持空白")
+                val notice = if (reading.coarse) HERE_COARSE else HERE_MISSING
+                hereLog(notice)
+                viewModel.info(notice)
                 return@launch
             }
             val ageSeconds = ((System.currentTimeMillis() - location.time) / 1000).coerceAtLeast(0)
@@ -218,13 +221,15 @@ fun OutingScreen(
             hereDetail = described?.detail.orEmpty()
             if (described != null) {
                 hereLog("地址接口 city=${described.city} detail=${described.detail}")
-                if (described.detail.isBlank()) hereLog("街道为空，界面不显示")
             }
             val locatedCity = described?.city.orEmpty()
             val matched = matchOutingCity(locatedCity, cityChoices)
             if (matched != null) city = matched
             else if (locatedCity.isNotBlank()) {
                 viewModel.info("${bareCityName(locatedCity)}还没有可去的地点")
+            } else if (described == null || described.detail.isBlank()) {
+                hereLog("街道为空，界面不显示")
+                viewModel.info(HERE_ADDRESS)
             }
         }
     }
@@ -234,6 +239,7 @@ fun OutingScreen(
         if (granted[Manifest.permission.ACCESS_FINE_LOCATION] == true) checkCity() else {
             hereDetail = ""
             hereLog("精确定位权限被拒绝")
+            viewModel.info(HERE_PERMISSION)
         }
     }
     fun readHere() {
@@ -1402,12 +1408,14 @@ private fun readFinePoint(context: Context): Pair<Double, Double>? {
     return location.latitude to location.longitude
 }
 
+private data class HereReading(val location: Location?, val coarse: Boolean)
+
 @android.annotation.SuppressLint("MissingPermission")
-private suspend fun preciseLocation(context: Context): Location? {
+private suspend fun preciseLocation(context: Context): HereReading {
     val manager = context.getSystemService(LocationManager::class.java)
     if (manager == null) {
         hereLog("系统没有定位服务")
-        return null
+        return HereReading(null, false)
     }
     val gpsOn = providerEnabled(manager, LocationManager.GPS_PROVIDER)
     val networkOn = providerEnabled(manager, LocationManager.NETWORK_PROVIDER)
@@ -1416,56 +1424,106 @@ private suspend fun preciseLocation(context: Context): Location? {
     hereLog(
         "定位开关 gps=$gpsOn network=$networkOn ${describeFix("gps缓存", gpsKnown)} ${describeFix("网络缓存", networkKnown)}",
     )
-    if (gpsKnown != null && System.currentTimeMillis() - gpsKnown.time < 30_000 && gpsKnown.accuracy in 1f..50f) {
-        hereLog("使用 30 秒内的 GPS 缓存")
-        return gpsKnown
+    val cached = preferFix(null, gpsKnown).let { preferFix(it, networkKnown) }
+    if (cached != null && System.currentTimeMillis() - cached.time < 120_000) {
+        hereLog(acceptMessage("使用两分钟内的缓存", cached))
+        return HereReading(cached, false)
     }
-    if (!gpsOn) {
-        val usable = gpsKnown?.takeIf { it.accuracy in 1f..50f }
-        hereLog(if (usable != null) "GPS 已关闭，改用仍合格的缓存" else "GPS 已关闭，缓存精度不在 1 到 50 米，放弃")
-        return usable
+    if (!gpsOn && !networkOn) {
+        hereLog("GPS 和网络定位都已关闭")
+        return HereReading(null, recentCoarse(gpsKnown) != null || recentCoarse(networkKnown) != null)
     }
-    val holder = LocationHold(gpsKnown)
+    val holder = LocationHold(cached, preferCoarse(recentCoarse(gpsKnown), recentCoarse(networkKnown)))
     try {
         withTimeoutOrNull(15_000) {
             suspendCancellableCoroutine { cont ->
                 val listener = object : LocationListener {
                     override fun onLocationChanged(location: Location) {
-                        if (location.accuracy <= 0f) return
-                        val current = holder.best
-                        if (current == null || location.accuracy < current.accuracy) holder.best = location
-                        if (location.accuracy in 1f..50f && cont.isActive) cont.resume(Unit)
+                        if (!coordinatePresent(location)) return
+                        if (coordinateUsable(location)) {
+                            holder.best = preferFix(holder.best, location)
+                            if (location.accuracy in 1f..50f && cont.isActive) cont.resume(Unit)
+                        } else if (location.accuracy > 50f) {
+                            holder.coarse = preferCoarse(holder.coarse, location)
+                        }
                     }
                 }
                 holder.listener = listener
-                cont.invokeOnCancellation { manager.removeUpdates(listener) }
-                runCatching {
-                    manager.requestLocationUpdates(
-                        LocationManager.GPS_PROVIDER,
-                        500L,
-                        0f,
-                        listener,
-                        Looper.getMainLooper(),
-                    )
-                }.onFailure { error ->
-                    hereLog("GPS 更新失败 ${error.message ?: error.javaClass.simpleName}")
-                    if (cont.isActive) cont.resume(Unit)
+                cont.invokeOnCancellation {
+                    holder.listener?.let { manager.removeUpdates(it) }
                 }
+                var listening = false
+                listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER).forEach { provider ->
+                    if (!providerEnabled(manager, provider)) return@forEach
+                    val started = runCatching {
+                        manager.requestLocationUpdates(
+                            provider,
+                            500L,
+                            0f,
+                            listener,
+                            Looper.getMainLooper(),
+                        )
+                    }.onFailure { error ->
+                        hereLog("$provider 更新失败 ${error.message ?: error.javaClass.simpleName}")
+                    }.isSuccess
+                    listening = listening || started
+                }
+                if (!listening && cont.isActive) cont.resume(Unit)
             }
         }
     } finally {
         holder.listener?.let { manager.removeUpdates(it) }
     }
-    val best = holder.best
-    val accepted = best?.takeIf { it.accuracy in 1f..50f }
+    val best = holder.best?.takeIf { coordinateUsable(it) }
+    val coarse = best == null && holder.coarse != null
     hereLog(
         when {
-            accepted != null -> "GPS 精度 ${accepted.accuracy} 米，采用"
-            best == null -> "15 秒内没有 GPS 点"
-            else -> "最好的 GPS 精度 ${best.accuracy} 米，不在 1 到 50 米，放弃"
+            best != null -> acceptMessage("等到定位", best)
+            coarse -> "最好的定位精度 ${holder.coarse?.accuracy} 米，超过 50 米，不采用"
+            else -> "15 秒内没有可用坐标"
         },
     )
-    return accepted
+    return HereReading(best, coarse)
+}
+
+private fun coordinatePresent(location: Location): Boolean {
+    if (!location.latitude.isFinite() || !location.longitude.isFinite()) return false
+    return location.latitude != 0.0 || location.longitude != 0.0
+}
+
+private fun recentCoarse(location: Location?): Location? {
+    if (location == null || !coordinatePresent(location) || location.accuracy <= 50f) return null
+    val age = System.currentTimeMillis() - location.time
+    if (age < 0 || age >= 120_000) return null
+    return location
+}
+
+private fun preferCoarse(current: Location?, next: Location?): Location? {
+    if (next == null) return current
+    if (current == null || next.accuracy < current.accuracy) return next
+    return current
+}
+
+private fun coordinateUsable(location: Location): Boolean {
+    if (!location.latitude.isFinite() || !location.longitude.isFinite()) return false
+    if (location.latitude == 0.0 && location.longitude == 0.0) return false
+    return location.accuracy <= 0f || location.accuracy <= 50f
+}
+
+private fun preferFix(current: Location?, next: Location?): Location? {
+    if (next == null || !coordinateUsable(next)) return current
+    if (current == null || !coordinateUsable(current)) return next
+    val nextKnown = next.accuracy > 0f
+    val currentKnown = current.accuracy > 0f
+    if (nextKnown && !currentKnown) return next
+    if (nextKnown && currentKnown && next.accuracy < current.accuracy) return next
+    if (!nextKnown && !currentKnown && next.time >= current.time) return next
+    return current
+}
+
+private fun acceptMessage(prefix: String, location: Location): String {
+    val accuracy = if (location.accuracy <= 0f) "系统没给精度" else "精度 ${location.accuracy} 米"
+    return "$prefix provider=${location.provider} $accuracy，采用"
 }
 
 private fun describeFix(label: String, location: Location?): String {
@@ -1480,7 +1538,16 @@ private fun hereLog(message: String) {
     runCatching { Log.w(HERE_LOG, message) }
 }
 
-private class LocationHold(var best: Location?, var listener: LocationListener? = null)
+private class LocationHold(
+    var best: Location?,
+    var coarse: Location? = null,
+    var listener: LocationListener? = null,
+)
+
+private const val HERE_COARSE = "当前地理定位有偏差，暂时无法使用"
+private const val HERE_MISSING = "没有拿到当前位置"
+private const val HERE_PERMISSION = "需要允许定位，才能使用当前位置"
+private const val HERE_ADDRESS = "当前位置已拿到，地址没有解析出来"
 
 private fun providerEnabled(manager: LocationManager, provider: String): Boolean =
     runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false)
