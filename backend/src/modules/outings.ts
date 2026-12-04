@@ -396,7 +396,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
   app.post('/api/outings/here', { preHandler: auth }, async (request) => {
     await requireLink(context, request.user.id);
     const input = hereSchema.parse(request.body);
-    const address = await reverseGeocodeHere(context.config, input.latitude, input.longitude).catch(() => null);
+    const address = await reverseGeocodeHere(context.config, input.latitude, input.longitude, request.log);
     return address ?? { city: '', detail: '' };
   });
 

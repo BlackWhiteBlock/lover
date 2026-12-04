@@ -45,20 +45,72 @@ export function parseTiandituAddress(body: unknown): HereAddress | null {
   return { city: named, detail };
 }
 
+type HereLog = {
+  info(obj: Record<string, unknown>, msg?: string): void;
+  warn(obj: Record<string, unknown>, msg?: string): void;
+};
+
+function roundCoord(value: number) {
+  return Math.round(value * 1e4) / 1e4;
+}
+
+/** 逆地理。失败时记原因后返回 null，不把天地图钥匙写进日志。 */
 export async function reverseGeocodeHere(
   config: Config,
   latitude: number,
   longitude: number,
+  log?: HereLog,
 ): Promise<HereAddress | null> {
   const tk = config.tianditu.tk;
-  if (!tk) return null;
+  const point = {
+    latitude: roundCoord(latitude),
+    longitude: roundCoord(longitude),
+    tkLen: tk.length,
+  };
+  if (!tk) {
+    log?.warn(point, 'outing here skipped, tk empty');
+    return null;
+  }
   const url = new URL('https://api.tianditu.gov.cn/geocoder');
   url.searchParams.set('postStr', JSON.stringify({ lon: longitude, lat: latitude, ver: 1 }));
   url.searchParams.set('type', 'geocode');
   url.searchParams.set('tk', tk);
-  const response = await fetch(url, { signal: AbortSignal.timeout(5000) });
-  if (!response.ok) return null;
-  return parseTiandituAddress(await response.json());
+  let response: Response;
+  try {
+    response = await fetch(url, { signal: AbortSignal.timeout(5000) });
+  } catch (error) {
+    log?.warn({
+      ...point,
+      err: error instanceof Error ? error.message : String(error),
+    }, 'outing here request failed');
+    return null;
+  }
+  const raw = await response.text();
+  const excerpt = raw.replace(/\s+/g, ' ').trim().slice(0, 180);
+  if (!response.ok) {
+    log?.warn({ ...point, httpStatus: response.status, body: excerpt }, 'outing here http error');
+    return null;
+  }
+  let body: unknown;
+  try {
+    body = JSON.parse(raw) as unknown;
+  } catch {
+    log?.warn({ ...point, body: excerpt }, 'outing here not json');
+    return null;
+  }
+  const record = body && typeof body === 'object' ? body as { status?: unknown; msg?: unknown } : {};
+  const address = parseTiandituAddress(body);
+  if (!address) {
+    log?.warn({
+      ...point,
+      tiandituStatus: textOf(record.status),
+      msg: textOf(record.msg),
+      body: excerpt,
+    }, 'outing here empty');
+    return null;
+  }
+  log?.info({ ...point, city: address.city, detail: address.detail }, 'outing here ok');
+  return address;
 }
 
 /** 城市、区域、地址拼成天地图地理编码用的国内地址。地址本身已含城市时不再重复。 */

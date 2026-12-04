@@ -6,6 +6,7 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Looper
+import android.util.Log
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -196,16 +197,29 @@ fun OutingScreen(
     var hereDetail by remember { mutableStateOf("") }
     fun checkCity() {
         scope.launch {
+            hereLog("开始读取当前位置")
             val location = withContext(Dispatchers.IO) { preciseLocation(context) }
             if (location == null) {
                 hereDetail = ""
+                hereLog("没有可用的定位点，街道保持空白")
                 return@launch
             }
+            val ageSeconds = ((System.currentTimeMillis() - location.time) / 1000).coerceAtLeast(0)
+            hereLog(
+                "定位点 provider=${location.provider} accuracy=${location.accuracy}米 age=${ageSeconds}秒 " +
+                    "lat=${"%.4f".format(location.latitude)} lng=${"%.4f".format(location.longitude)}",
+            )
             val described = runCatching {
                 viewModel.describeHere(location.latitude, location.longitude)
+            }.onFailure { error ->
+                hereLog("地址接口失败 ${error.message ?: error.javaClass.simpleName}")
             }.getOrNull()
             here = location.latitude to location.longitude
             hereDetail = described?.detail.orEmpty()
+            if (described != null) {
+                hereLog("地址接口 city=${described.city} detail=${described.detail}")
+                if (described.detail.isBlank()) hereLog("街道为空，界面不显示")
+            }
             val locatedCity = described?.city.orEmpty()
             val matched = matchOutingCity(locatedCity, cityChoices)
             if (matched != null) city = matched
@@ -217,7 +231,10 @@ fun OutingScreen(
     val addressPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { granted ->
-        if (granted[Manifest.permission.ACCESS_FINE_LOCATION] == true) checkCity() else hereDetail = ""
+        if (granted[Manifest.permission.ACCESS_FINE_LOCATION] == true) checkCity() else {
+            hereDetail = ""
+            hereLog("精确定位权限被拒绝")
+        }
     }
     fun readHere() {
         scope.launch {
@@ -339,12 +356,15 @@ fun OutingScreen(
                             Manifest.permission.ACCESS_FINE_LOCATION,
                         ) == android.content.pm.PackageManager.PERMISSION_GRANTED
                         if (granted) checkCity()
-                        else addressPermission.launch(
-                            arrayOf(
-                                Manifest.permission.ACCESS_FINE_LOCATION,
-                                Manifest.permission.ACCESS_COARSE_LOCATION,
-                            ),
-                        )
+                        else {
+                            hereLog("还没有精确定位权限，正在申请")
+                            addressPermission.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                                ),
+                            )
+                        }
                     }
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 style = MaterialTheme.typography.bodyMedium,
@@ -1384,13 +1404,26 @@ private fun readFinePoint(context: Context): Pair<Double, Double>? {
 
 @android.annotation.SuppressLint("MissingPermission")
 private suspend fun preciseLocation(context: Context): Location? {
-    val manager = context.getSystemService(LocationManager::class.java) ?: return null
+    val manager = context.getSystemService(LocationManager::class.java)
+    if (manager == null) {
+        hereLog("系统没有定位服务")
+        return null
+    }
+    val gpsOn = providerEnabled(manager, LocationManager.GPS_PROVIDER)
+    val networkOn = providerEnabled(manager, LocationManager.NETWORK_PROVIDER)
     val gpsKnown = knownLocation(manager, LocationManager.GPS_PROVIDER)
+    val networkKnown = knownLocation(manager, LocationManager.NETWORK_PROVIDER)
+    hereLog(
+        "定位开关 gps=$gpsOn network=$networkOn ${describeFix("gps缓存", gpsKnown)} ${describeFix("网络缓存", networkKnown)}",
+    )
     if (gpsKnown != null && System.currentTimeMillis() - gpsKnown.time < 30_000 && gpsKnown.accuracy in 1f..50f) {
+        hereLog("使用 30 秒内的 GPS 缓存")
         return gpsKnown
     }
-    if (!providerEnabled(manager, LocationManager.GPS_PROVIDER)) {
-        return gpsKnown?.takeIf { it.accuracy in 1f..50f }
+    if (!gpsOn) {
+        val usable = gpsKnown?.takeIf { it.accuracy in 1f..50f }
+        hereLog(if (usable != null) "GPS 已关闭，改用仍合格的缓存" else "GPS 已关闭，缓存精度不在 1 到 50 米，放弃")
+        return usable
     }
     val holder = LocationHold(gpsKnown)
     try {
@@ -1414,7 +1447,8 @@ private suspend fun preciseLocation(context: Context): Location? {
                         listener,
                         Looper.getMainLooper(),
                     )
-                }.onFailure {
+                }.onFailure { error ->
+                    hereLog("GPS 更新失败 ${error.message ?: error.javaClass.simpleName}")
                     if (cont.isActive) cont.resume(Unit)
                 }
             }
@@ -1422,7 +1456,28 @@ private suspend fun preciseLocation(context: Context): Location? {
     } finally {
         holder.listener?.let { manager.removeUpdates(it) }
     }
-    return holder.best?.takeIf { it.accuracy in 1f..50f }
+    val best = holder.best
+    val accepted = best?.takeIf { it.accuracy in 1f..50f }
+    hereLog(
+        when {
+            accepted != null -> "GPS 精度 ${accepted.accuracy} 米，采用"
+            best == null -> "15 秒内没有 GPS 点"
+            else -> "最好的 GPS 精度 ${best.accuracy} 米，不在 1 到 50 米，放弃"
+        },
+    )
+    return accepted
+}
+
+private fun describeFix(label: String, location: Location?): String {
+    if (location == null) return "$label=无"
+    val ageSeconds = ((System.currentTimeMillis() - location.time) / 1000).coerceAtLeast(0)
+    return "$label=${location.accuracy}米/${ageSeconds}秒前"
+}
+
+private const val HERE_LOG = "LoverHere"
+
+private fun hereLog(message: String) {
+    runCatching { Log.w(HERE_LOG, message) }
 }
 
 private class LocationHold(var best: Location?, var listener: LocationListener? = null)
