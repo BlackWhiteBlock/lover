@@ -165,6 +165,7 @@ struct TimelineGalleryView: View {
             .frame(height: 300)
             .background(mood.blush)
             .clipShape(RoundedRectangle(cornerRadius: 40, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 40, style: .continuous))
         }
         .buttonStyle(.plain)
     }
@@ -274,39 +275,24 @@ struct MediaThumb: View {
     let part: MediaAssetPart?
 
     var body: some View {
-        RemoteMediaImage(urlString: part?.previewURL)
-            .background(mood.blush)
-            .clipped()
+        RemoteMediaImage(
+            urlString: part?.previewURL,
+            cacheKey: part.map { "media-thumb-\($0.assetId)" }
+        )
+        .background(mood.blush)
+        .clipped()
     }
 }
 
 struct RemoteMediaImage: View {
     @Environment(\.mood) private var mood
     let urlString: String?
+    var cacheKey: String?
     var fit: ContentMode = .fill
 
     var body: some View {
-        if let raw = urlString?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !raw.isEmpty,
-           let url = URL(string: raw) {
-            AsyncImage(url: url) { phase in
-                switch phase {
-                case .success(let image):
-                    image.resizable().aspectRatio(contentMode: fit)
-                case .failure:
-                    mediaPlaceholder
-                case .empty:
-                    ZStack {
-                        mediaPlaceholder
-                        ProgressView().tint(mood.soft)
-                    }
-                @unknown default:
-                    mediaPlaceholder
-                }
-            }
-        } else {
-            mediaPlaceholder
-        }
+        CachedSignedImage(urlString: urlString, cacheKey: cacheKey, fit: fit)
+            .background { mediaPlaceholder }
     }
 
     private var mediaPlaceholder: some View {

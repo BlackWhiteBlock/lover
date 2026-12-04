@@ -1,6 +1,7 @@
+import PhotosUI
 import SwiftUI
 
-/// 对齐 `OnboardingScreen.kt` 的昵称、性别、生日、空间名。可选头像上传留到头像切片。
+/// 对齐 `OnboardingScreen.kt` 的可选头像、昵称、性别、生日、空间名。
 struct OnboardingView: View {
     @Environment(\.mood) private var mood
     @Environment(AppRepository.self) private var repository
@@ -11,6 +12,9 @@ struct OnboardingView: View {
     @State private var birthday = Calendar.current.date(byAdding: .year, value: -20, to: Date()) ?? Date()
     @State private var spaceName = "我们的小宇宙"
     @State private var submitting = false
+    @State private var avatarPreview: UIImage?
+    @State private var avatarJPEG: Data?
+    @State private var avatarItem: PhotosPickerItem?
 
     var body: some View {
         ScrollView {
@@ -24,6 +28,38 @@ struct OnboardingView: View {
                     .foregroundStyle(mood.stone)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.bottom, 16)
+                PhotosPicker(selection: $avatarItem, matching: .images) {
+                    ZStack(alignment: .bottomTrailing) {
+                        ZStack {
+                            Circle()
+                                .fill(mood.blush)
+                                .overlay {
+                                    Circle().stroke(mood.softOutline.opacity(0.8), lineWidth: 2)
+                                }
+                            if let avatarPreview {
+                                Image(uiImage: avatarPreview)
+                                    .resizable()
+                                    .scaledToFill()
+                            } else {
+                                Image("LoverLogo")
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(width: 52, height: 52)
+                            }
+                        }
+                        .frame(width: 96, height: 96)
+                        .clipShape(Circle())
+                        Image(systemName: "camera.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.white)
+                            .frame(width: 30, height: 30)
+                            .background(mood.soft, in: Circle())
+                            .overlay { Circle().stroke(.white, lineWidth: 2) }
+                    }
+                }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, 8)
                 SoftField(label: "昵称", text: $nickname, placeholder: "怎么称呼你", limit: 30)
                 Text("性别")
                     .font(.system(size: 13))
@@ -70,6 +106,9 @@ struct OnboardingView: View {
             )
             .ignoresSafeArea()
         }
+        .onChange(of: avatarItem) { _, item in
+            Task { await loadAvatar(item) }
+        }
     }
 
     private func submit() async {
@@ -85,9 +124,25 @@ struct OnboardingView: View {
                 birthday: birthdayText,
                 spaceName: name.isEmpty ? "我们的小宇宙" : name
             )
+            if let avatarJPEG {
+                do {
+                    try await repository.updateAvatar(data: avatarJPEG)
+                } catch {
+                    notices.error((error as? BackendError)?.message ?? "头像上传失败，可稍后在资料里重试")
+                }
+            }
         } catch {
             notices.error((error as? BackendError)?.message ?? "创建失败")
         }
+    }
+
+    private func loadAvatar(_ item: PhotosPickerItem?) async {
+        guard let item,
+              let file = try? await item.loadTransferable(type: GalleryFile.self),
+              !file.isVideo,
+              let image = UIImage(data: file.data) else { return }
+        avatarPreview = image
+        avatarJPEG = image.jpegData(compressionQuality: 0.86)
     }
 }
 

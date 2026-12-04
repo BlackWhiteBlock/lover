@@ -4,7 +4,7 @@ import type { AppContext, AuthHandler } from '../types.js';
 
 const deviceSchema = z.object({
   registrationId: z.string().trim().min(1).max(128),
-  platform: z.enum(['android', 'harmony']),
+  platform: z.enum(['android', 'harmony', 'ios']),
 }).strict();
 
 const removeSchema = z.object({

@@ -16,7 +16,6 @@ struct SplashView: View {
     @State private var ripple1: CGFloat = 0
     @State private var ripple2: CGFloat = 0
     @State private var ripple3: CGFloat = 0
-    @State private var glow: Double = 0
     @State private var wordOpacity: Double = 0
     @State private var wordY: CGFloat = 30
 
@@ -30,10 +29,6 @@ struct SplashView: View {
             .ignoresSafeArea()
             VStack(spacing: 12) {
                 ZStack {
-                    Circle()
-                        .fill(Color(hex: 0xFB7185).opacity(0.22 * glow))
-                        .frame(width: 180, height: 180)
-                        .blur(radius: 18)
                     ripple(ripple1)
                     ripple(ripple2)
                     ripple(ripple3)
@@ -43,7 +38,7 @@ struct SplashView: View {
                 .frame(height: 220)
                 VStack(spacing: 8) {
                     Text("Lover")
-                        .font(LoverFont.script(60))
+                        .font(LoverFont.appName(60))
                         .foregroundStyle(Color(hex: 0x9F1239).opacity(0.5))
                     Text("TWO HEARTS · ONE WORLD")
                         .font(.system(size: 9, weight: .medium))
@@ -70,11 +65,14 @@ struct SplashView: View {
 
     private var tip: UnitPoint { UnitPoint(x: 0.5, y: 0.875) }
 
+    @ViewBuilder
     private func ripple(_ progress: CGFloat) -> some View {
-        Circle()
-            .stroke(Color(hex: 0xFB7185).opacity(0.35 * (1 - progress)), lineWidth: 1.5)
-            .frame(width: 110, height: 110)
-            .scaleEffect(0.2 + 2.2 * progress)
+        if progress > 0 {
+            Circle()
+                .stroke(Color(hex: 0xFB7185).opacity(0.35 * (1 - progress)), lineWidth: 1.5)
+                .frame(width: 56, height: 56)
+                .scaleEffect(0.01 + 2.8 * progress)
+        }
     }
 
     private func play() async {
@@ -123,10 +121,6 @@ struct SplashView: View {
             group.addTask { @MainActor in
                 try? await Task.sleep(for: .milliseconds(3200))
                 withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 1.5)) { ripple3 = 1 }
-            }
-            group.addTask { @MainActor in
-                try? await Task.sleep(for: .milliseconds(2900))
-                withAnimation(.timingCurve(0.4, 0, 0.2, 1, duration: 1.1)) { glow = 1 }
             }
             group.addTask { @MainActor in
                 try? await Task.sleep(for: .milliseconds(3550))
@@ -182,7 +176,13 @@ struct HeartPetal: Shape {
 }
 
 struct ThemeRevealOverlay: View {
+    var onFinished: () -> Void
+
     var body: some View {
         Color(hex: 0xE88998).opacity(0.92).ignoresSafeArea()
+            .task {
+                try? await Task.sleep(for: .seconds(1.6))
+                onFinished()
+            }
     }
 }

@@ -1,21 +1,36 @@
 #import "LoverPnvsBridge.h"
-#import <UIKit/UIKit.h>
+#import <ATAuthSDK_D/TXCommonHandler.h>
+#import <ATAuthSDK_D/PNSReturnCode.h>
+
+static UIColor *LoverPnvsColor(unsigned hex) {
+    return [UIColor colorWithRed:((hex >> 16) & 0xFF) / 255.0
+                           green:((hex >> 8) & 0xFF) / 255.0
+                            blue:(hex & 0xFF) / 255.0
+                           alpha:1];
+}
+
+static UIImage *LoverPnvsRoundedImage(UIColor *color, CGFloat radius) {
+    CGSize size = CGSizeMake(radius * 2 + 4, radius * 2 + 4);
+    UIGraphicsBeginImageContextWithOptions(size, NO, 0);
+    UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, size.width, size.height)
+                                                    cornerRadius:radius];
+    [color setFill];
+    [path fill];
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    CGFloat inset = radius;
+    return [image resizableImageWithCapInsets:UIEdgeInsetsMake(inset, inset, inset, inset)];
+}
+
+static NSString *LoverPnvsCode(NSDictionary *result) {
+    id code = result[@"resultCode"] ?: result[@"code"];
+    return code == nil ? @"" : [code description];
+}
 
 @implementation LoverPnvsBridge
 
 + (BOOL)sdkAvailable {
     return NSClassFromString(@"TXCommonHandler") != nil;
-}
-
-+ (id)handler {
-    Class cls = NSClassFromString(@"TXCommonHandler");
-    if (cls == nil) return nil;
-    SEL shared = NSSelectorFromString(@"sharedInstance");
-    if (![cls respondsToSelector:shared]) return nil;
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-    return [cls performSelector:shared];
-#pragma clang diagnostic pop
 }
 
 + (UIViewController *)topController {
@@ -33,97 +48,171 @@
     return controller;
 }
 
-+ (void)invoke:(id)target selector:(SEL)selector arguments:(NSArray *)arguments {
-    NSMethodSignature *signature = [target methodSignatureForSelector:selector];
-    if (signature == nil) return;
-    NSInvocation *invocation = [NSInvocation invocationWithMethodSignature:signature];
-    invocation.target = target;
-    invocation.selector = selector;
-    for (NSUInteger index = 0; index < arguments.count; index++) {
-        id value = arguments[index];
-        if (value == [NSNull null]) {
-            id empty = nil;
-            [invocation setArgument:&empty atIndex:index + 2];
-        } else if ([value isKindOfClass:[NSNumber class]] && strcmp([signature getArgumentTypeAtIndex:index + 2], "d") == 0) {
-            NSTimeInterval number = [value doubleValue];
-            [invocation setArgument:&number atIndex:index + 2];
-        } else {
-            [invocation setArgument:&value atIndex:index + 2];
-        }
-    }
-    [invocation retainArguments];
-    [invocation invoke];
-}
-
 + (void)prepare:(NSString *)secret done:(void (^)(BOOL))done {
-    id handler = [self handler];
-    SEL selector = NSSelectorFromString(@"setAuthSDKInfo:complete:");
-    if (handler == nil || ![handler respondsToSelector:selector]) {
+    if (secret.length == 0 || ![self sdkAvailable]) {
         dispatch_async(dispatch_get_main_queue(), ^{ done(NO); });
         return;
     }
-    void (^complete)(NSDictionary *) = ^(NSDictionary *result) {
-        NSString *code = [result[@"resultCode"] description] ?: @"";
+    TXCommonHandler *handler = [TXCommonHandler sharedInstance];
+    __block BOOL settled = NO;
+    void (^settle)(BOOL) = ^(BOOL ok) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            done([code isEqualToString:@"600000"]);
+            if (settled) return;
+            settled = YES;
+            done(ok);
         });
     };
-    [self invoke:handler selector:selector arguments:@[secret ?: @"", complete]];
+    // 环境检测回调没回来时，和安卓一样先按可用放行，避免按钮一直停在暂不可用。
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        settle(YES);
+    });
+    [handler setAuthSDKInfo:secret complete:^(NSDictionary *result) {
+        if (![LoverPnvsCode(result) isEqualToString:PNSCodeSuccess]) {
+            settle(NO);
+            return;
+        }
+        [handler checkEnvAvailableWithAuthType:PNSAuthTypeLoginToken complete:^(NSDictionary *env) {
+            if (![LoverPnvsCode(env) isEqualToString:PNSCodeSuccess]) {
+                settle(NO);
+                return;
+            }
+            [handler accelerateLoginPageWithTimeout:5 complete:^(NSDictionary *_) {}];
+            settle(YES);
+        }];
+    }];
 }
 
-+ (void)assign:(id)model key:(NSString *)key value:(id)value {
-    @try {
-        [model setValue:value forKey:key];
-    } @catch (NSException *exception) {
-    }
-}
++ (TXCustomModel *)loginModelWithPrivacy:(NSString *)privacyURL terms:(NSString *)termsURL {
+    TXCustomModel *model = [[TXCustomModel alloc] init];
+    UIColor *card = LoverPnvsColor(0xFFFCFB);
+    UIColor *rose = LoverPnvsColor(0xE88998);
+    UIColor *stone = LoverPnvsColor(0x857A78);
+    UIColor *ink = LoverPnvsColor(0x332927);
+    UIImage *button = LoverPnvsRoundedImage(rose, 25);
 
-+ (void)configurePrivacyAlert:(id)model privacy:(NSString *)privacyURL terms:(NSString *)termsURL {
-    if (model == nil || model == [NSNull null]) return;
-    [self assign:model key:@"privacyAlertIsNeedShow" value:@YES];
-    [self assign:model key:@"privacyAlertIsNeedAutoLogin" value:@YES];
-    [self assign:model key:@"privacyAlertMaskIsNeedShow" value:@YES];
-    [self assign:model key:@"privacyAlertMaskAlpha" value:@0.45];
-    [self assign:model key:@"tapPrivacyAlertMaskCloseAlert" value:@YES];
-    [self assign:model key:@"privacyAlertCloseButtonIsNeedShow" value:@NO];
-    [self assign:model key:@"privacyAlertTitleContent" value:@"请阅读并同意以下条款"];
-    [self assign:model key:@"privacyAlertBtnContent" value:@"同意并登录"];
-    [self assign:model key:@"privacyAlertBackgroundColor" value:[UIColor colorWithRed:1 green:0.988 blue:0.984 alpha:1]];
-    [self assign:model key:@"privacyAlertTitleColor" value:[UIColor colorWithRed:0.2 green:0.161 blue:0.153 alpha:1]];
-    if (privacyURL.length > 0) {
-        [self assign:model key:@"privacyOne" value:@[@"《隐私政策》", privacyURL]];
-    }
-    if (termsURL.length > 0) {
-        [self assign:model key:@"privacyTwo" value:@[@"《用户协议》", termsURL]];
-    }
+    model.navIsHidden = YES;
+    model.logoIsHidden = YES;
+    model.changeBtnIsHidden = YES;
+    model.alertBarIsHidden = YES;
+    model.backgroundColor = card;
+    model.alertContentViewColor = card;
+    model.alertCornerRadiusArray = @[@28, @28, @0, @0];
+    model.tapAuthPageMaskClosePage = YES;
+    model.presentDirection = PNSPresentationDirectionBottom;
+    model.supportedInterfaceOrientations = UIInterfaceOrientationMaskPortrait;
+    model.contentViewFrameBlock = ^CGRect(CGSize screenSize, CGSize superViewSize, CGRect frame) {
+        CGFloat height = MIN(440, screenSize.height * 0.62);
+        if (height < 360) height = 360;
+        if (height > screenSize.height) height = screenSize.height;
+        return CGRectMake(0, screenSize.height - height, screenSize.width, height);
+    };
+
+    model.numberColor = ink;
+    model.numberFont = [UIFont systemFontOfSize:28 weight:UIFontWeightSemibold];
+    model.loginBtnText = [[NSAttributedString alloc] initWithString:@"一键登录" attributes:@{
+        NSForegroundColorAttributeName: UIColor.whiteColor,
+        NSFontAttributeName: [UIFont systemFontOfSize:16 weight:UIFontWeightMedium],
+    }];
+    model.loginBtnBgImgs = @[button, button, button];
+
+    model.privacyPreText = @"我已阅读并同意";
+    model.privacyColors = @[stone, rose];
+    model.privacyFont = [UIFont systemFontOfSize:12];
+    model.privacyAlignment = NSTextAlignmentCenter;
+    model.privacyOperatorPreText = @"《";
+    model.privacyOperatorSufText = @"》";
+    model.privacyOperatorColor = rose;
+    model.privacyOneColor = rose;
+    model.privacyTwoColor = rose;
+    if (privacyURL.length > 0) model.privacyOne = @[@"《隐私政策》", privacyURL];
+    if (termsURL.length > 0) model.privacyTwo = @[@"《用户协议》", termsURL];
+
+    model.privacyAlertIsNeedShow = YES;
+    model.privacyAlertIsNeedAutoLogin = YES;
+    model.privacyAlertMaskIsNeedShow = YES;
+    model.privacyAlertMaskAlpha = 0.45;
+    model.tapPrivacyAlertMaskCloseAlert = YES;
+    model.privacyAlertCloseButtonIsNeedShow = NO;
+    model.privacyAlertBackgroundColor = card;
+    model.privacyAlertCornerRadiusArray = @[@20, @20, @20, @20];
+    model.privacyAlertTitleContent = @"请阅读并同意以下条款";
+    model.privacyAlertTitleFont = [UIFont systemFontOfSize:16 weight:UIFontWeightMedium];
+    model.privacyAlertTitleColor = ink;
+    model.privacyAlertTitleAlignment = NSTextAlignmentCenter;
+    model.privacyAlertContentFont = [UIFont systemFontOfSize:13];
+    model.privacyAlertContentColors = @[stone, rose];
+    model.privacyAlertContentAlignment = NSTextAlignmentCenter;
+    model.privacyAlertOneColor = rose;
+    model.privacyAlertTwoColor = rose;
+    model.privacyAlertOperatorColor = rose;
+    model.privacyAlertPreText = @"";
+    model.privacyAlertSufText = @"";
+    model.privacyAlertBtnContent = @"同意并登录";
+    model.privacyAlertBtnCornerRadius = 22;
+    model.privacyAlertButtonFont = [UIFont systemFontOfSize:16 weight:UIFontWeightMedium];
+    model.privacyAlertButtonTextColors = @[UIColor.whiteColor, UIColor.whiteColor];
+    model.privacyAlertBtnBackgroundImages = @[button, button];
+    model.privacyAlertFrameBlock = ^CGRect(CGSize screenSize, CGSize superViewSize, CGRect frame) {
+        CGFloat parentWidth = superViewSize.width > 0 ? superViewSize.width : screenSize.width;
+        CGFloat parentHeight = superViewSize.height > 0 ? superViewSize.height : screenSize.height;
+        CGFloat width = MIN(300, parentWidth - 24);
+        CGFloat height = MIN(260, parentHeight - 24);
+        return CGRectMake((parentWidth - width) / 2, MAX(0, (parentHeight - height) / 2), width, height);
+    };
+    return model;
 }
 
 + (void)loginWithPrivacy:(NSString *)privacyURL
                    terms:(NSString *)termsURL
                     done:(void (^)(NSString *, NSString *))done {
-    id handler = [self handler];
-    UIViewController *controller = [self topController];
-    SEL selector = NSSelectorFromString(@"getLoginTokenWithTimeout:controller:model:complete:");
-    if (handler == nil || controller == nil || ![handler respondsToSelector:selector]) {
+    if (![self sdkAvailable]) {
         dispatch_async(dispatch_get_main_queue(), ^{ done(nil, nil); });
         return;
     }
-    Class modelClass = NSClassFromString(@"TXCustomModel");
-    id model = modelClass ? [[modelClass alloc] init] : [NSNull null];
-    [self configurePrivacyAlert:model privacy:privacyURL terms:termsURL];
+    TXCommonHandler *handler = [TXCommonHandler sharedInstance];
+    UIViewController *controller = [self topController];
+    if (controller == nil) {
+        dispatch_async(dispatch_get_main_queue(), ^{ done(nil, nil); });
+        return;
+    }
+    // 上次授权页没关掉时，SDK 会认为页面还在，再次拉起就失败。
+    [handler cancelLoginVCAnimated:NO complete:nil];
+    TXCustomModel *model = [self loginModelWithPrivacy:privacyURL terms:termsURL];
     __block BOOL finished = NO;
-    void (^complete)(NSDictionary *) = ^(NSDictionary *result) {
-        NSString *code = [result[@"resultCode"] description] ?: @"";
-        if ([code isEqualToString:@"600001"]) return;
+    void (^finish)(NSString *, NSString *) = ^(NSString *token, NSString *code) {
         if (finished) return;
         finished = YES;
-        id tokenValue = result[@"token"];
-        NSString *token = [tokenValue isKindOfClass:[NSString class]] ? tokenValue : nil;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            done(token, code);
-        });
+        [handler cancelLoginVCAnimated:YES complete:^{
+            dispatch_async(dispatch_get_main_queue(), ^{
+                done(token, code);
+            });
+        }];
     };
-    [self invoke:handler selector:selector arguments:@[@8.0, controller, model, complete]];
+    [handler getLoginTokenWithTimeout:8
+                           controller:controller
+                                model:model
+                             complete:^(NSDictionary *result) {
+        NSString *code = LoverPnvsCode(result);
+        if ([code isEqualToString:PNSCodeLoginControllerPresentSuccess]) return;
+        // 700002 点登录、700003 点勾选、700004 点协议，页面还在，不能结束这次取号。
+        if ([code hasPrefix:@"700"] &&
+            ![code isEqualToString:PNSCodeLoginControllerClickCancel] &&
+            ![code isEqualToString:PNSCodeLoginControllerClickChangeBtn]) {
+            return;
+        }
+        if ([code isEqualToString:PNSCodeLoginControllerClickCancel] ||
+            [code isEqualToString:PNSCodeLoginControllerClickChangeBtn]) {
+            finish(nil, code);
+            return;
+        }
+        if ([code isEqualToString:PNSCodeSuccess]) {
+            id tokenValue = result[@"token"];
+            NSString *token = [tokenValue isKindOfClass:[NSString class]] ? tokenValue : nil;
+            finish(token, code);
+            return;
+        }
+        if (code.length > 0) finish(nil, code);
+    }];
 }
 
 @end

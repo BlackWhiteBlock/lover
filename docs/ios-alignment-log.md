@@ -55,6 +55,21 @@
 - 验收结果：空间、时光、纪念、信封、我们、出行邀请都接到同一套 API。本机没有 Xcode，未在模拟器点按。
 - divergence：没有阿里云 iOS SDK，登录仍只有短信。时光不支持长按排序。拆信是按钮，不是安卓的信封动效。出行浮球不能拖动。视频封面生成失败时，这条视频会按后端规则保存失败并提示。
 
+## 我们页、首页、建档头像、上传卡片、版本检查、推送合同 — 2026-12-04
+
+- 安卓参考：`MainScreen.kt` 情侣卡片与上传卡、`HomeSections.kt` 掠影与寄语、`OnboardingScreen.kt`、`AppUpdate.kt`、`LoverPush.kt`
+- iOS 主要文件：`ProfileCards.swift`、`FeedScreens.swift`、`OnboardingView.swift`、`AppUpdateHost.swift`、`SignedMedia.swift`、`LoverPush.swift`
+- 验收结果：我们页改为未绑定、等待确认、收到邀请、已绑定四张人物卡，编辑收进弹层。首页掠影改为拼贴并每 7 秒轮播，未设置在一起日期的天数卡可点开日期层。建档可选头像，上传失败不回滚建档。上传卡补了进度条、说明和张数。Release 包会请求 `platform=ios` 的版本检查并打开 App Store。签名图按去掉易变 query 的键缓存。
+- divergence：iOS 更新不下载安装包，只打开 `storeUrl`。极光 iOS SDK 未放入工程时，登记调用读不到 RegistrationID，不会打登记接口，也没有额外入口。一键登录在没有 `ATAuthSDK.framework` 时仍显示暂不可用并展开短信。Debug 包不做版本检查，与安卓 Debug 一致。
+- 后端：`push_devices.platform` 增加 `ios`，极光下发增加 iOS 通知体。小米厂商通道仍只在安卓。
+
+## 一键登录接入、登录与时光页对照 — 2026-12-04
+
+- 安卓参考：`PnvsLoginHelper.kt`、`AuthViewModel.kt`、`TimelineGallery.kt` 的待完成邀约卡、`UnreadMemoryIcon.kt`、`MainScreen.kt` 纪念日封面
+- iOS 主要文件：`LoverPnvsBridge.m`、`AuthView.swift`、`Models.swift`、`FeedScreens.swift`
+- 验收结果：号码认证改为直接调用已链入的 `ATAuthSDK_D`。准备阶段做鉴权、一键登录环境检测和预取号。授权页是底部卡片，协议未勾选时弹出「请阅读并同意以下条款」，点「同意并登录」继续取号。取消或切换方式展开短信，取号失败也回到短信。时光页待完成邀约改成「待完成 · 邀约」卡片，未读入口改成心形角标，纪念日封面走签名图缓存。
+- divergence：授权页是阿里云 iOS 控件，按钮和协议文案对齐，花瓣和安卓自定义动画不在这一层。未读角标没有安卓那套光点和弹跳。极光 iOS SDK 仍未放入，推送登记保持空操作。绑定转场仍是玫瑰色遮罩。纪念日封面的创建、替换、删除三端都还没做。
+
 ## 补齐启动、排序、拆信、浮球、一键登录入口 — 2026-11-30
 
 - 安卓参考：`SplashScreen.kt`、`heart_petal.xml`、`MediaComposeGrid.kt`、`LetterDetailScreen.kt`、`OutingEntryBall`、`AuthScreen.kt`

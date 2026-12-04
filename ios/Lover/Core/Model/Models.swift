@@ -91,15 +91,19 @@ struct AuthResponse: Decodable {
 struct PnvsSdkInfo: Decodable {
     var enabled: Bool
     var secretInfo: String
+    var privacyUrl: String
+    var termsUrl: String
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         enabled = (try? c.decode(Bool.self, forKey: .enabled)) ?? false
         secretInfo = (try? c.decode(String.self, forKey: .secretInfo)) ?? ""
+        privacyUrl = (try? c.decode(String.self, forKey: .privacyUrl)) ?? ""
+        termsUrl = (try? c.decode(String.self, forKey: .termsUrl)) ?? ""
     }
 
     private enum CodingKeys: String, CodingKey {
-        case enabled, secretInfo
+        case enabled, secretInfo, privacyUrl, termsUrl
     }
 }
 

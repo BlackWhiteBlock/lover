@@ -116,6 +116,7 @@ final class AppRepository {
             } else {
                 session.markReady()
             }
+            await registerPushQuietly()
         } catch {
             session.clearSession()
             throw error
@@ -135,6 +136,7 @@ final class AppRepository {
             } else {
                 session.markReady()
             }
+            await registerPushQuietly()
         } catch {
             session.markReady()
             if let backend = error as? BackendError, backend.isUnauthorized || session.accessToken == nil {
@@ -169,6 +171,7 @@ final class AppRepository {
         do {
             try await refreshHomeEssentials(fetchMe: true)
             await surfacePartnerNotices()
+            await registerPushQuietly()
         } catch {
             if let backend = error as? BackendError, backend.isUnauthorized || session.accessToken == nil {
                 notices.clear()
@@ -187,6 +190,19 @@ final class AppRepository {
             _ = try? await api.markPartnerActivityRead(ids: ids)
         }
         await refreshOutingState()
+    }
+
+    func registerPushQuietly() async {
+        let id = LoverPush.registrationId()
+        guard !id.isEmpty else { return }
+        _ = try? await api.registerPush(registrationId: id)
+    }
+
+    func unregisterPushQuietly() async {
+        let id = LoverPush.savedId()
+        guard !id.isEmpty else { return }
+        _ = try? await api.unregisterPush(registrationId: id)
+        LoverPush.clear()
     }
 
     func markRevealShown(_ linkId: String) {

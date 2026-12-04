@@ -27,6 +27,7 @@ struct PageHeader: View {
 struct JourneyCard: View {
     @Environment(\.mood) private var mood
     @Environment(AppRepository.self) private var repository
+    var onUnset: () -> Void = {}
 
     var body: some View {
         let session = repository.session
@@ -56,12 +57,26 @@ struct JourneyCard: View {
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
-        .padding(28)
+        .padding(30)
         .background(
             LinearGradient(colors: [mood.blush, mood.peach.opacity(0.7)], startPoint: .topLeading, endPoint: .bottomTrailing),
             in: RoundedRectangle(cornerRadius: 34, style: .continuous)
         )
+        .overlay(alignment: .leading) {
+            Image("LoverLogo")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 96, height: 96)
+                .rotationEffect(.degrees(-14))
+                .opacity(0.28)
+                .padding(.leading, 18)
+                .allowsHitTesting(false)
+        }
         .padding(.horizontal, 20)
+        .contentShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
+        .onTapGesture {
+            if togetherUnset { onUnset() }
+        }
     }
 }
 
@@ -73,20 +88,103 @@ struct QuoteCard: View {
         let fallback = mood.solo ? "把今天过成日记里值得留下的一页。" : "平凡的日子，因为有你，每一天都值得被记住。"
         let raw = quote?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let text = raw.isEmpty ? fallback : raw
-        VStack(alignment: .leading, spacing: 12) {
+        let italic = mood.solo && quoteLooksEnglish(text)
+        VStack(alignment: .leading, spacing: 14) {
             Text("每日寄语").font(.system(size: 10, weight: .light)).tracking(4).foregroundStyle(mood.soft.opacity(0.8))
-            Text(text).font(.system(size: 14)).foregroundStyle(mood.stone.opacity(0.9)).lineSpacing(4)
+            Text(text)
+                .font(italic ? .system(size: 16, weight: .light, design: .serif).italic() : .system(size: 14, weight: .light))
+                .foregroundStyle(mood.stone.opacity(0.9))
+                .lineSpacing(6)
             if let author = quote?.author?.trimmingCharacters(in: .whitespacesAndNewlines), !author.isEmpty {
-                Text("— \(author)").font(.system(size: 10)).tracking(2).foregroundStyle(mood.stone.opacity(0.4))
+                Text("— \(author)").font(.system(size: 10, weight: .light)).tracking(2).foregroundStyle(mood.stone.opacity(0.4))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.trailing, 12)
         .padding(24)
         .background(
             LinearGradient(colors: [mood.blush.opacity(0.95), mood.solo ? mood.softSurface : .white, mood.peach.opacity(mood.solo ? 0.55 : 0.45)], startPoint: .topLeading, endPoint: .bottomTrailing),
             in: RoundedRectangle(cornerRadius: 40, style: .continuous)
         )
+        .overlay(alignment: .topTrailing) {
+            Text("“")
+                .font(.system(size: 72, weight: .light, design: mood.solo ? .serif : .default))
+                .foregroundStyle(mood.soft.opacity(0.14))
+                .padding(.trailing, 8)
+                .allowsHitTesting(false)
+        }
+        .overlay(alignment: .bottomTrailing) {
+            Image(systemName: mood.solo ? "feather" : "heart.fill")
+                .font(.system(size: mood.solo ? 16 : 14))
+                .foregroundStyle(mood.solo ? mood.accent.opacity(0.35) : mood.soft.opacity(0.28))
+                .padding(16)
+                .allowsHitTesting(false)
+        }
         .padding(.horizontal, 20)
+    }
+}
+
+func quoteLooksEnglish(_ text: String) -> Bool {
+    let letters = text.filter(\.isLetter)
+    guard !letters.isEmpty else { return false }
+    let latin = letters.filter { $0.unicodeScalars.allSatisfy { $0.value < 0x80 } }.count
+    let cjk = letters.filter { character in
+        character.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) }
+    }.count
+    return latin > 0 && cjk == 0
+}
+
+private enum GlimpseSlide {
+    case featured, vertical, horizontal
+}
+
+private struct GlimpseFractionModifier: ViewModifier, Animatable {
+    var xFraction: CGFloat
+    var yFraction: CGFloat
+    var opacity: Double
+
+    var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, Double> {
+        get { AnimatablePair(AnimatablePair(xFraction, yFraction), opacity) }
+        set {
+            xFraction = newValue.first.first
+            yFraction = newValue.first.second
+            opacity = newValue.second
+        }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(opacity)
+            .visualEffect { view, proxy in
+                view.offset(x: proxy.size.width * xFraction, y: proxy.size.height * yFraction)
+            }
+    }
+}
+
+private extension AnyTransition {
+    static func glimpse(enterX: CGFloat = 0, enterY: CGFloat = 0, exitX: CGFloat = 0, exitY: CGFloat = 0) -> AnyTransition {
+        let rest = GlimpseFractionModifier(xFraction: 0, yFraction: 0, opacity: 1)
+        return .asymmetric(
+            insertion: .modifier(
+                active: GlimpseFractionModifier(xFraction: enterX, yFraction: enterY, opacity: 0),
+                identity: rest
+            ),
+            removal: .modifier(
+                active: GlimpseFractionModifier(xFraction: exitX, yFraction: exitY, opacity: 0),
+                identity: rest
+            )
+        )
+    }
+
+    static func glimpse(_ slide: GlimpseSlide) -> AnyTransition {
+        switch slide {
+        case .featured:
+            return .glimpse(enterX: 0.125, exitX: -0.1)
+        case .vertical:
+            return .glimpse(enterY: 0.2, exitY: -0.2)
+        case .horizontal:
+            return .glimpse(enterX: 1.0 / 6.0, exitX: -1.0 / 6.0)
+        }
     }
 }
 
@@ -95,57 +193,256 @@ struct GlimpseStrip: View {
     var media: [MediaItem]
     var onMedia: (MediaItem) -> Void
     var onAll: () -> Void
+    @State private var featured = 0
+    @State private var motionReady = false
+
+    private var snapshots: [MediaItem] { Array(media.prefix(8)) }
+    private var snapshotKey: String { snapshots.map(\.id).joined(separator: ",") }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("近期掠影").foregroundStyle(mood.accent.opacity(0.55))
-                Spacer()
-                if !media.isEmpty {
-                    Button("查看全部 →", action: onAll).font(.system(size: 12)).foregroundStyle(mood.stone.opacity(0.55))
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center) {
+                Text("近期掠影")
+                    .font(.system(size: 16, weight: .medium))
+                    .tracking(2)
+                    .foregroundStyle(mood.accent.opacity(0.55))
+                Spacer(minLength: 8)
+                if !snapshots.isEmpty {
+                    Button(action: onAll) {
+                        Text("查看全部 →")
+                            .font(.system(size: 11, weight: .light))
+                            .tracking(1.5)
+                            .foregroundStyle(mood.stone.opacity(0.55))
+                    }
+                    .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 22)
-            if media.isEmpty {
+            .padding(.horizontal, 4)
+            .zIndex(1)
+            if snapshots.isEmpty {
                 Text("还没有影像，存下第一个瞬间吧")
                     .font(.system(size: 14))
                     .foregroundStyle(mood.stone)
                     .frame(maxWidth: .infinity)
                     .padding(.top, 12)
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
-                        ForEach(media.prefix(8)) { item in
-                            Button { onMedia(item) } label: {
-                                RemoteImage(urlString: item.cover?.previewURL)
-                                    .frame(width: 140, height: 180)
-                                    .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-                            }
-                            .buttonStyle(.plain)
+                bento
+            }
+        }
+        .padding(.horizontal, 20)
+        .onChange(of: snapshotKey) { _, _ in
+            motionReady = false
+            featured = 0
+        }
+        .task(id: "\(snapshotKey)|\(featured)") {
+            if !motionReady {
+                try? await Task.sleep(for: .milliseconds(80))
+                guard !Task.isCancelled else { return }
+                motionReady = true
+            }
+            guard snapshots.count > 1 else { return }
+            try? await Task.sleep(for: .seconds(7))
+            guard !Task.isCancelled else { return }
+            featured = (featured + 1) % snapshots.count
+        }
+    }
+
+    private var rotated: [MediaItem] {
+        guard !snapshots.isEmpty else { return [] }
+        let start = featured % snapshots.count
+        return Array(snapshots[start...]) + Array(snapshots[..<start])
+    }
+
+    private var motion: Animation? {
+        motionReady ? .timingCurve(0.33, 0, 0.2, 1, duration: 0.92) : nil
+    }
+
+    @ViewBuilder
+    private var bento: some View {
+        let items = rotated
+        let sideCount = min(2, max(0, items.count - 1))
+        VStack(spacing: 10) {
+            topRow(items, sideCount: sideCount)
+                .frame(height: sideCount > 0 ? 230 : 210)
+            if items.count > 3 {
+                equalRow(items, from: 3, through: min(6, items.count), height: 110)
+            }
+            if items.count > 6 {
+                bottomRow(items)
+            }
+        }
+    }
+
+    private func topRow(_ items: [MediaItem], sideCount: Int) -> some View {
+        GeometryReader { geo in
+            let gap: CGFloat = sideCount > 0 ? 10 : 0
+            let sideWidth = sideCount > 0 ? (geo.size.width - gap) / 3 : 0
+            let featuredWidth = geo.size.width - sideWidth - gap
+            HStack(spacing: gap) {
+                glimpseSlot(items[0], slide: .featured, large: true, showDate: true, radius: 32, showsDots: true)
+                    .frame(width: featuredWidth, height: geo.size.height)
+                if sideCount > 0 {
+                    VStack(spacing: 10) {
+                        ForEach(1...sideCount, id: \.self) { slot in
+                            glimpseSlot(items[slot], slide: .vertical, large: false, showDate: false, radius: 24, showsDots: false)
                         }
                     }
-                    .padding(.horizontal, 20)
+                    .frame(width: sideWidth, height: geo.size.height)
                 }
             }
         }
+    }
+
+    private func equalRow(_ items: [MediaItem], from start: Int, through end: Int, height: CGFloat) -> some View {
+        let indexes = Array(start..<end)
+        return GeometryReader { geo in
+            let gap: CGFloat = indexes.count > 1 ? 10 : 0
+            let width = (geo.size.width - gap * CGFloat(indexes.count - 1)) / CGFloat(indexes.count)
+            HStack(spacing: gap) {
+                ForEach(indexes, id: \.self) { slot in
+                    glimpseSlot(items[slot], slide: .horizontal, large: false, showDate: false, radius: 24, showsDots: false)
+                        .frame(width: width, height: geo.size.height)
+                }
+            }
+        }
+        .frame(height: height)
+    }
+
+    private func bottomRow(_ items: [MediaItem]) -> some View {
+        let indexes = Array(6..<items.count)
+        return GeometryReader { geo in
+            let gap: CGFloat = indexes.count > 1 ? 10 : 0
+            let weights = indexes.map { $0 == 7 ? CGFloat(2) : CGFloat(1) }
+            let total = weights.reduce(0, +)
+            let available = geo.size.width - gap * CGFloat(indexes.count - 1)
+            HStack(spacing: gap) {
+                ForEach(Array(indexes.enumerated()), id: \.element) { offset, slot in
+                    glimpseSlot(items[slot], slide: .horizontal, large: false, showDate: false, radius: 24, showsDots: false)
+                        .frame(width: available * weights[offset] / total, height: geo.size.height)
+                }
+            }
+        }
+        .frame(height: 100)
+    }
+
+    private func glimpseSlot(
+        _ item: MediaItem,
+        slide: GlimpseSlide,
+        large: Bool,
+        showDate: Bool,
+        radius: CGFloat,
+        showsDots: Bool
+    ) -> some View {
+        ZStack(alignment: .topTrailing) {
+            Button { onMedia(item) } label: {
+                ZStack {
+                    glimpseThumb(item, large: large, showDate: showDate)
+                        .id(item.id)
+                        .transition(motionReady ? .glimpse(slide) : .identity)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+                .animation(motion, value: item.id)
+            }
+            .buttonStyle(.plain)
+            if showsDots, snapshots.count > 1 {
+                pageDots
+                    .padding(12)
+            }
+        }
+        .background(mood.blush)
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+    }
+
+    private var pageDots: some View {
+        HStack(spacing: 4) {
+            ForEach(snapshots.indices, id: \.self) { index in
+                Button {
+                    featured = index
+                } label: {
+                    Capsule()
+                        .fill(Color.white.opacity(index == featured ? 0.9 : 0.4))
+                        .frame(width: index == featured ? 14 : 5, height: 5)
+                        .frame(width: index == featured ? 14 : 12, height: 16)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func glimpseThumb(_ item: MediaItem, large: Bool, showDate: Bool) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            RemoteImage(urlString: item.cover?.previewURL, cacheKey: item.cover.map { "media-thumb-\($0.assetId)" })
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            LinearGradient(colors: [.clear, .clear, .black.opacity(0.5)], startPoint: .top, endPoint: .bottom)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.caption.nilIfEmpty ?? "未命名时光")
+                    .font(.system(size: large ? 14 : 11, weight: .light))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                if showDate {
+                    Text(item.mediaDate)
+                        .font(.system(size: 9, weight: .light))
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+            }
+            .padding(.horizontal, large ? 14 : 10)
+            .padding(.vertical, large ? 12 : 8)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(mood.blush)
     }
 }
 
 struct RemoteImage: View {
     var urlString: String?
+    var cacheKey: String?
+
+    init(urlString: String?, cacheKey: String? = nil) {
+        self.urlString = urlString
+        self.cacheKey = cacheKey
+    }
 
     var body: some View {
-        if let urlString, let url = URL(string: urlString) {
-            AsyncImage(url: url) { phase in
-                if let image = phase.image {
-                    image.resizable().scaledToFill()
-                } else {
-                    Color.black.opacity(0.06)
+        CachedSignedImage(urlString: urlString, cacheKey: cacheKey, fit: .fill)
+    }
+}
+
+private struct UnreadMemoryButton: View {
+    @Environment(\.mood) private var mood
+    var count: Int
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ZStack(alignment: .topTrailing) {
+                ZStack {
+                    Circle()
+                        .stroke(count > 0 ? mood.soft.opacity(0.35) : mood.stone.opacity(0.45), lineWidth: count > 0 ? 0.8 : 1.2)
+                        .background(count > 0 ? mood.soft.opacity(0.18) : Color.clear, in: Circle())
+                        .frame(width: 26, height: 26)
+                    Image(systemName: count > 0 ? "heart.fill" : "heart")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(count > 0 ? mood.soft : mood.stone)
+                }
+                .frame(width: 40, height: 40)
+                if count > 0 {
+                    Text(count > 9 ? "9+" : "\(count)")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 4)
+                        .frame(minWidth: 16, minHeight: 14)
+                        .background(mood.soft, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .offset(x: 6, y: 2)
                 }
             }
-        } else {
-            Color.black.opacity(0.06)
+            .frame(width: 48, height: 48)
         }
+        .buttonStyle(.plain)
+        .padding(.trailing, 10)
+        .accessibilityLabel(count > 0 ? "未读时光 \(count)" : "未读时光")
     }
 }
 
@@ -163,19 +460,12 @@ struct TimelinePage: View {
                 HStack {
                     PageHeader(title: solo ? "时光" : "相爱时光", subtitle: solo ? "Quiet Moments" : "Visual Memories")
                     if !solo {
-                        Button { onUnread() } label: {
-                            Text(repository.session.mediaUnread > 0 ? "\(repository.session.mediaUnread)" : "未读")
-                                .font(.system(size: 12, weight: .medium))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(mood.blush, in: Capsule())
-                        }
-                        .padding(.trailing, 18)
+                        UnreadMemoryButton(count: repository.session.mediaUnread, action: onUnread)
                     }
                 }
                 if !repository.session.mediaYears.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack {
+                        HStack(spacing: 8) {
                             yearChip(nil, title: "全部")
                             ForEach(repository.session.mediaYears, id: \.self) { year in
                                 yearChip(year, title: "\(year)年")
@@ -183,16 +473,15 @@ struct TimelinePage: View {
                         }
                         .padding(.horizontal, 18)
                     }
+                    .frame(height: 40)
+                    .zIndex(2)
                 }
                 ForEach(repository.session.pendingOutingMemories) { item in
                     Button { memory = item } label: {
-                        Text("写下「\(item.placeName)」的时光")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(18)
-                            .background(mood.blush.opacity(0.7), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                        pendingOutingCard(item)
                     }
                     .buttonStyle(.plain)
-                    .padding(.horizontal, 18)
+                    .padding(.horizontal, 16)
                 }
                 if !repository.pendingMediaUploads.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -253,15 +542,41 @@ struct TimelinePage: View {
         }
     }
 
+    private func pendingOutingCard(_ item: PendingOutingMemory) -> some View {
+        let meta = [item.mediaDate, item.area].filter { !$0.isEmpty }.joined(separator: " · ")
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("待完成 · 邀约")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(mood.soft)
+            Text(item.placeName)
+                .font(.system(size: 24, weight: .regular, design: .serif))
+                .foregroundStyle(mood.accent)
+            if !meta.isEmpty {
+                Text(meta)
+                    .font(.system(size: 15))
+                    .foregroundStyle(mood.stone)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 22)
+        .padding(.vertical, 20)
+        .background(mood.blush, in: RoundedRectangle(cornerRadius: 34, style: .continuous))
+    }
+
     private func yearChip(_ year: Int?, title: String) -> some View {
         let on = repository.mediaYear == year
-        return Button(title) {
+        return Button {
             Task { await repository.refreshMedia(year: year) }
+        } label: {
+            Text(title)
+                .font(.system(size: 13, weight: on ? .semibold : .regular))
+                .foregroundStyle(on ? mood.soft : mood.stone)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(on ? mood.soft.opacity(0.22) : mood.softSurface, in: Capsule())
         }
-        .font(.system(size: 13, weight: on ? .semibold : .regular))
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(on ? mood.blush : mood.softSurface, in: Capsule())
+        .buttonStyle(.plain)
+        .contentShape(Capsule())
     }
 }
 
@@ -270,34 +585,72 @@ private struct PendingMediaUploadCard: View {
     let upload: PendingMediaUpload
 
     var body: some View {
-        ZStack {
-            if let image = UIImage(data: upload.previewData) {
-                Image(uiImage: image).resizable().scaledToFill()
-            } else {
-                mood.blush
-            }
-            Color.black.opacity(0.52)
-            VStack(spacing: 10) {
-                ZStack {
-                    Circle().stroke(.white.opacity(0.25), lineWidth: 3)
-                    Circle()
-                        .trim(from: 0, to: max(upload.progress, 0.04))
-                        .stroke(.white, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                    Text("\(min(Int(upload.progress * 100), 99))%")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.white)
+        let fraction = max(upload.progress, 0.04)
+        let percent = min(Int(upload.progress * 100), 99)
+        TimelineView(.animation) { context in
+            let glow = 0.35 + 0.35 * abs(sin(context.date.timeIntervalSinceReferenceDate * .pi / 1.1))
+            let spin = upload.progress < 0.05
+                ? Angle.degrees(context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.4) / 1.4 * 360)
+                : .zero
+            ZStack {
+                if let image = UIImage(data: upload.previewData) {
+                    Image(uiImage: image).resizable().scaledToFill()
+                } else {
+                    mood.blush
                 }
-                .frame(width: 54, height: 54)
-                Text(upload.phase)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(.white)
-                    .lineLimit(2)
-                Text(upload.total > 1 ? "\(upload.completed)/\(upload.total) · 后台上传中" : "后台上传中，可继续浏览")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.white.opacity(0.85))
+                Color.black.opacity(0.42 + glow * 0.18)
+                VStack(spacing: 10) {
+                    ZStack {
+                        Circle().stroke(.white.opacity(0.25), lineWidth: 3)
+                        Circle()
+                            .trim(from: 0, to: fraction)
+                            .stroke(.white, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                            .rotationEffect(.degrees(-90) + spin)
+                        Text("\(percent)%")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                    .frame(width: 54, height: 54)
+                    Text(upload.phase.isEmpty ? "正在上传" : upload.phase)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                    ProgressView(value: fraction)
+                        .tint(mood.soft)
+                        .frame(height: 6)
+                    Text(upload.total > 1 ? "\(min(upload.completed, upload.total))/\(upload.total) · 后台上传中" : "后台上传中，可继续浏览")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .multilineTextAlignment(.center)
+                }
+                .padding(.horizontal, 14)
+                VStack {
+                    Spacer()
+                    Text(upload.caption.isEmpty ? upload.mediaDate : upload.caption)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .background(LinearGradient(colors: [.clear, .black.opacity(0.5)], startPoint: .top, endPoint: .bottom))
+                }
+                if upload.assetCount > 1 {
+                    VStack {
+                        HStack {
+                            Spacer()
+                            Text("\(upload.assetCount)")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .padding(10)
+                        }
+                        Spacer()
+                    }
+                }
             }
-            .padding(12)
         }
         .frame(width: 148, height: 185)
         .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
@@ -316,7 +669,14 @@ struct AnniversaryPage: View {
             VStack(alignment: .leading, spacing: 12) {
                 PageHeader(title: solo ? "纪念日" : "爱的纪念日", subtitle: solo ? "Gentle Dates" : "Eternal Dates")
                 if repository.session.anniversaries.isEmpty {
-                    Text("把重要的日子珍藏在这里").foregroundStyle(mood.stone).frame(maxWidth: .infinity).padding(.top, 20)
+                    VStack(spacing: 12) {
+                        Image(systemName: "calendar")
+                            .font(.system(size: 42, weight: .light))
+                            .foregroundStyle(mood.soft.opacity(0.55))
+                        Text("把重要的日子珍藏在这里").foregroundStyle(mood.stone)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 28)
                 }
                 ForEach(repository.session.anniversaries) { item in
                     AnniversaryCard(item: item) { editing = item }
@@ -381,14 +741,12 @@ private struct AnniversaryCard: View {
                     startPoint: .leading,
                     endPoint: .trailing
                 )
-                if let coverURL, let url = URL(string: coverURL) {
-                    AsyncImage(url: url) { phase in
-                        if let image = phase.image {
-                            image.resizable().scaledToFill()
-                        } else {
-                            Color.clear
-                        }
-                    }
+                if let coverURL {
+                    CachedSignedImage(
+                        urlString: coverURL,
+                        cacheKey: item.coverAssetId.map { "anniversary-cover-\($0)" }
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 LinearGradient(
                     colors: [.black.opacity(0.45), .clear],
@@ -452,48 +810,41 @@ struct LettersPage: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(LetterHistoryFilter.allCases, id: \.self) { option in
-                            Button(option.rawValue) { Task { await selectFilter(option) } }
-                                .font(.system(size: 12, weight: selectedFilter == option ? .semibold : .regular))
-                                .foregroundStyle(selectedFilter == option ? mood.accent : mood.stone)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
-                                .background(selectedFilter == option ? mood.blush : mood.softSurface, in: Capsule())
-                                .overlay {
-                                    Capsule().stroke(
-                                        selectedFilter == option ? mood.soft : mood.soft.opacity(0.25),
-                                        lineWidth: 1
-                                    )
-                                }
+                            let selected = selectedFilter == option
+                            Button { Task { await selectFilter(option) } } label: {
+                                Text(option.rawValue)
+                                    .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                                    .foregroundStyle(selected ? mood.accent : mood.stone)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                                    .background(selected ? mood.blush : mood.softSurface, in: Capsule())
+                                    .overlay {
+                                        Capsule().stroke(selected ? mood.soft : mood.softOutline, lineWidth: 1)
+                                    }
+                            }
+                            .buttonStyle(.plain)
+                            .contentShape(Capsule())
                         }
                     }
                     .padding(.horizontal, 18)
                 }
+                .frame(height: 40)
+                .zIndex(2)
                 if repository.session.letters.isEmpty {
-                    Text(selectedFilter == .all ? "给 TA 写第一封信吧" : "这里还没有符合条件的信件")
-                        .foregroundStyle(mood.stone)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 20)
+                    VStack(spacing: 12) {
+                        Image(systemName: selectedFilter == .all ? "envelope.badge" : "line.3.horizontal.decrease.circle")
+                            .font(.system(size: 42, weight: .light))
+                            .foregroundStyle(mood.soft.opacity(0.55))
+                        Text(selectedFilter == .all ? "给 TA 写第一封信吧" : "这里还没有符合条件的信件")
+                            .foregroundStyle(mood.stone)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 28)
                 }
                 ForEach(repository.session.letters) { letter in
-                    Button { onLetter(letter) } label: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(letter.title).font(.system(size: 18, weight: .semibold, design: .serif))
-                            Text(letter.summary?.nilIfEmpty ?? (letter.isUnlocked ? "可以拆开" : "还未到日子")).foregroundStyle(mood.stone).lineLimit(2)
-                            HStack {
-                                Text(letter.senderNickname).font(.system(size: 12)).foregroundStyle(mood.stone)
-                                if letter.senderId == repository.session.user?.id {
-                                    Text(letter.deliveryStatus == "read" ? "已阅" : "已寄").font(.system(size: 12)).foregroundStyle(mood.soft)
-                                } else if letter.isSealed(for: repository.session.user?.id) {
-                                    Text("未拆").font(.system(size: 12)).foregroundStyle(mood.accent)
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(20)
-                        .background((letter.isSealed(for: repository.session.user?.id) ? mood.blush.opacity(0.45) : Color.white.opacity(0.94)), in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+                    LetterHistoryCard(letter: letter, viewerId: repository.session.user?.id) {
+                        onLetter(letter)
                     }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal, 18)
                 }
             }
         }
@@ -519,13 +870,11 @@ struct ProfilePage: View {
     @Environment(NoticeCenter.self) private var notices
     var onAcceptedBind: (Bool) -> Void
     @State private var showBind = false
-    @State private var spaceName = ""
-    @State private var together = Date()
+    @State private var showEdit = false
+    @State private var showAvatar = false
     @State private var confirm: String?
     @State private var showRelation = false
     @State private var reason = ""
-    @State private var avatarItem: PhotosPickerItem?
-    @State private var coverItem: PhotosPickerItem?
     private enum AboutPage: String, Identifiable {
         case terms, privacy, feedback, account
         var id: String { rawValue }
@@ -542,49 +891,8 @@ struct ProfilePage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 PageHeader(title: solo ? "我的小宇宙" : "我们的小宇宙", subtitle: solo ? "My Soft World" : "Our Private World")
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(session.spaceName?.nilIfEmpty ?? (solo ? "我的小宇宙" : "我们的小宇宙"))
-                        .font(.system(size: 22, weight: .semibold, design: .serif))
-                    if let invite = session.incomingBinds.first(where: { !$0.id.isEmpty }) {
-                        Text("\(invite.requesterNickname)邀请您绑定").foregroundStyle(mood.stone)
-                        HStack {
-                            Button("拒绝") { Task { await run { try await repository.rejectBind(id: invite.id) } } }
-                            Button("同意") { Task { await acceptBind(invite) } }
-                                .buttonStyle(LoverPrimaryButtonStyle())
-                        }
-                    } else if !hasPartner {
-                        if let outgoing = session.outgoingBind, !outgoing.id.isEmpty {
-                            Text("已向 \(outgoing.targetNickname.isEmpty ? outgoing.targetPhone : outgoing.targetNickname) 发送绑定邀请")
-                            Button("取消请求") { Task { await run { try await repository.cancelBind(id: outgoing.id) } } }
-                        } else {
-                            Text("现在还没有我们喔，快去绑定另一半吧").foregroundStyle(mood.stone)
-                            Button("绑定另一半") { showBind = true }.buttonStyle(LoverPrimaryButtonStyle())
-                        }
-                    } else if let partner {
-                        Text("\(session.user?.nickname ?? "我") · \(partner.nickname)")
-                        if let days = session.lovingDays { Text("在一起 \(days) 天").foregroundStyle(mood.stone) }
-                    }
-                    PhotosPicker(selection: $avatarItem, matching: .images) { Text("更换头像").foregroundStyle(mood.soft) }
-                    if hasPartner {
-                        PhotosPicker(selection: $coverItem, matching: .images) { Text("更换情侣合照").foregroundStyle(mood.soft) }
-                        Button("清除合照") { Task { await run { try await repository.updateCoupleCover(data: nil, clear: true) } } }
-                    }
-                }
-                .padding(20)
-                .background(.white.opacity(0.94), in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-                .padding(.horizontal, 18)
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("空间名称")
-                    TextField("空间名称", text: $spaceName)
-                        .textFieldStyle(.roundedBorder)
-                    Button("保存空间名") { Task { await run { try await repository.updateSpaceName(spaceName) } } }
-                    if hasPartner {
-                        DatePicker("在一起的日子", selection: $together, displayedComponents: .date)
-                        Button("保存日期") { Task { await run { try await repository.updateTogetherDate(dayString(together)) } } }
-                    }
-                }
-                .padding(.horizontal, 22)
+                coupleCard(session: session, partner: partner, hasPartner: hasPartner, solo: solo)
+                    .padding(.horizontal, 18)
 
                 VStack(alignment: .leading, spacing: 22) {
                     settingsGroup("账号") {
@@ -636,12 +944,36 @@ struct ProfilePage: View {
                 Color.clear.frame(height: 12)
             }
         }
-        .onAppear {
-            spaceName = session.spaceName ?? ""
-            if let raw = session.togetherDate, let date = dateFromDay(raw) { together = date }
-        }
         .sheet(isPresented: $showBind) {
             PhoneBindSheet()
+        }
+        .sheet(isPresented: $showAvatar) {
+            AvatarEditSheet(
+                nickname: session.user?.nickname ?? "我",
+                currentAvatarUrl: session.user?.avatarUrl
+            ) { data in
+                await run { try await repository.updateAvatar(data: data) }
+                if notices.current?.isError != true { notices.info("头像已更新") }
+            }
+        }
+        .sheet(isPresented: $showEdit) {
+            if hasPartner {
+                CoupleCardEditSheet(
+                    initialName: session.spaceName?.nilIfEmpty ?? "我们的小宇宙",
+                    initialTogetherDate: session.togetherDate,
+                    currentCoverUrl: session.user?.coupleCoverUrl
+                ) { name, date, cover, clear in
+                    await saveCoupleCard(name: name, date: date, cover: cover, clear: clear)
+                }
+            } else {
+                PersonalCardEditSheet(
+                    initialName: session.spaceName?.nilIfEmpty ?? (solo ? "我的小宇宙" : "我们的小宇宙"),
+                    currentAvatarUrl: session.user?.avatarUrl,
+                    solo: solo
+                ) { name, avatar in
+                    await savePersonalCard(name: name, avatar: avatar)
+                }
+            }
         }
         .fullScreenCover(isPresented: $showRelation) {
             LeaveRelationshipPage(reason: $reason) { note in
@@ -680,24 +1012,74 @@ struct ProfilePage: View {
             }
         }
         .task { await loadLegalLinks() }
-        .onChange(of: avatarItem) { _, item in
-            guard let item else { return }
-            Task {
-                if let file = try? await item.loadTransferable(type: GalleryFile.self), !file.isVideo,
-                   let image = UIImage(data: file.data), let jpeg = image.jpegData(compressionQuality: 0.86) {
-                    await run { try await repository.updateAvatar(data: jpeg) }
+    }
+
+    @ViewBuilder
+    private func coupleCard(session: SessionStore, partner: CoupleMember?, hasPartner: Bool, solo: Bool) -> some View {
+        let spaceName = session.spaceName?.nilIfEmpty ?? (solo ? "我的小宇宙" : "我们的小宇宙")
+        let meName = session.user?.nickname.nilIfEmpty ?? "我"
+        if let invite = session.incomingBinds.first(where: { !$0.id.isEmpty }) {
+            IncomingCoupleCard(
+                spaceName: spaceName,
+                meNickname: meName,
+                meAvatarUrl: session.user?.avatarUrl,
+                inviterNickname: invite.requesterNickname,
+                inviterAvatarUrl: invite.requesterAvatarUrl,
+                inviterLabel: bindInviterLabel(invite.requesterNickname, invite.requesterPhone),
+                onEdit: { showEdit = true },
+                onMeAvatarClick: { showAvatar = true },
+                onAccept: { Task { await acceptBind(invite) } },
+                onReject: { Task { await run { try await repository.rejectBind(id: invite.id) } } }
+            )
+        } else if !hasPartner {
+            let outgoing = session.outgoingBind.flatMap { $0.id.isEmpty ? nil : $0 }
+            EmptyCoupleCard(
+                spaceName: spaceName,
+                meNickname: meName,
+                meAvatarUrl: session.user?.avatarUrl,
+                outgoing: outgoing,
+                onEdit: { showEdit = true },
+                onMeAvatarClick: { showAvatar = true },
+                onBind: { showBind = true },
+                onCancelOutgoing: outgoing.map { bind in
+                    { Task { await run { try await repository.cancelBind(id: bind.id) } } }
                 }
+            )
+        } else if let partner {
+            BoundCoupleCard(
+                spaceName: spaceName,
+                togetherDate: session.togetherDate,
+                lovingDays: session.lovingDays,
+                meNickname: meName,
+                meAvatarUrl: session.user?.avatarUrl,
+                partnerNickname: partner.nickname,
+                partnerAvatarUrl: partner.avatarUrl,
+                coupleCoverUrl: session.user?.coupleCoverUrl,
+                onEdit: { showEdit = true },
+                onMeAvatarClick: { showAvatar = true }
+            )
+        }
+    }
+
+    private func savePersonalCard(name: String, avatar: Data?) async {
+        await run {
+            try await repository.updateSpaceName(name)
+            if let avatar { try await repository.updateAvatar(data: avatar) }
+        }
+        if notices.current?.isError != true { notices.info("已保存") }
+    }
+
+    private func saveCoupleCard(name: String, date: String?, cover: Data?, clear: Bool) async {
+        await run {
+            try await repository.updateSpaceName(name)
+            if let date { try await repository.updateTogetherDate(date) }
+            if clear {
+                try await repository.updateCoupleCover(data: nil, clear: true)
+            } else if let cover {
+                try await repository.updateCoupleCover(data: cover, clear: false)
             }
         }
-        .onChange(of: coverItem) { _, item in
-            guard let item else { return }
-            Task {
-                if let file = try? await item.loadTransferable(type: GalleryFile.self), !file.isVideo,
-                   let image = UIImage(data: file.data), let jpeg = image.jpegData(compressionQuality: 0.86) {
-                    await run { try await repository.updateCoupleCover(data: jpeg, clear: false) }
-                }
-            }
-        }
+        if notices.current?.isError != true { notices.info("已保存") }
     }
 
     private var maskedPhone: String {
@@ -1758,6 +2140,146 @@ struct LetterComposeSheet: View {
     }
 }
 
+private struct LetterHistoryCard: View {
+    @Environment(\.mood) private var mood
+    var letter: Letter
+    var viewerId: String?
+    var onOpen: () -> Void
+
+    private var unlocked: Bool { letter.isUnlocked }
+    private var sealed: Bool { letter.isSealed(for: viewerId) }
+    private var mine: Bool { viewerId != nil && letter.senderId == viewerId }
+
+    var body: some View {
+        Button(action: onOpen) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 8) {
+                    letterBadge(
+                        letter.type == "instant" ? "Instant" : "Time Capsule",
+                        fill: letter.type == "instant" ? mood.blush : Color(hex: 0xE8E4DF),
+                        ink: letter.type == "instant" ? mood.accent : mood.stone
+                    )
+                    if mine, let status = letter.deliveryStatus {
+                        letterBadge(
+                            status == "read" ? "已阅" : "已寄",
+                            fill: status == "read" ? mood.soft.opacity(0.18) : mood.softOutline.opacity(0.35),
+                            ink: status == "read" ? mood.soft : mood.stone
+                        )
+                    }
+                    if sealed {
+                        letterBadge("未拆", fill: Color(hex: 0xE53935).opacity(0.12), ink: Color(hex: 0xE53935))
+                    }
+                    Text(String(letter.createdAt.prefix(10)))
+                        .font(.system(size: 11))
+                        .foregroundStyle(mood.stone.opacity(0.6))
+                        .lineLimit(1)
+                }
+                .padding(.trailing, 48)
+                Text(letter.title)
+                    .font(.system(size: 22, design: .serif))
+                    .foregroundStyle(unlocked ? mood.accent.opacity(0.8) : mood.stone)
+                    .padding(.top, 14)
+                letterBody
+                    .padding(.top, 8)
+                Rectangle()
+                    .fill(mood.softOutline.opacity(0.2))
+                    .frame(height: 1)
+                    .padding(.top, 16)
+                HStack(spacing: 0) {
+                    ZStack(alignment: .leading) {
+                        Circle().fill(mood.blush).frame(width: 18, height: 18).overlay(Circle().stroke(.white, lineWidth: 1))
+                        Circle().fill(mood.softSurface).frame(width: 18, height: 18).overlay(Circle().stroke(.white, lineWidth: 1)).offset(x: 12)
+                    }
+                    .frame(width: 30, height: 18, alignment: .leading)
+                    Spacer(minLength: 8)
+                    Text("FROM \(letter.senderNickname)")
+                        .font(.system(size: 11, weight: .medium))
+                        .tracking(1.5)
+                        .foregroundStyle(mood.stone.opacity(0.5))
+                        .lineLimit(1)
+                }
+                .padding(.top, 10)
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(cardFill, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .stroke(mood.softOutline.opacity(0.4), lineWidth: 1)
+            }
+            .overlay(alignment: .topTrailing) {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(mood.soft.opacity(0.25), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                    .frame(width: 44, height: 44)
+                    .overlay {
+                        Image(systemName: sealed ? "envelope.fill" : "heart.fill")
+                            .font(.system(size: 16))
+                            .foregroundStyle(mood.soft.opacity(sealed ? 0.55 : 0.35))
+                    }
+                    .rotationEffect(.degrees(12))
+                    .padding(16)
+                    .allowsHitTesting(false)
+            }
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 18)
+    }
+
+    @ViewBuilder
+    private var letterBody: some View {
+        if !unlocked {
+            VStack(spacing: 6) {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 18))
+                    .foregroundStyle(mood.stone.opacity(0.4))
+                Text(letterLockHint(letter))
+                    .font(.system(size: 13).italic())
+                    .foregroundStyle(mood.stone)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+        } else if sealed {
+            Text("轻触拆开这封信")
+                .font(.system(size: 15).italic())
+                .foregroundStyle(mood.soft)
+        } else {
+            Text((letter.summary?.nilIfEmpty ?? letter.content) ?? "")
+                .font(.system(size: 15))
+                .foregroundStyle(Color(hex: 0x78716C))
+                .lineLimit(3)
+        }
+    }
+
+    private var cardFill: Color {
+        if sealed { return mood.blush.opacity(0.35) }
+        if unlocked { return Color.white.opacity(0.96) }
+        return Color(hex: 0xFAF8F5)
+    }
+
+    private func letterBadge(_ title: String, fill: Color, ink: Color) -> some View {
+        Text(title)
+            .font(.system(size: 8, weight: .medium))
+            .tracking(0.8)
+            .foregroundStyle(ink)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2)
+            .background(fill, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+    }
+}
+
+private func letterLockHint(_ letter: Letter) -> String {
+    if letter.unlockOnPartnerBind { return "时间胶囊 · 绑定另一半后解锁" }
+    if let unlockAt = letter.unlockAt?.nilIfEmpty { return "时间胶囊 · \(String(unlockAt.prefix(10))) 解锁" }
+    return "时间胶囊 · 尚未解锁"
+}
+
+private func letterLockDetail(_ letter: Letter) -> String {
+    if letter.unlockOnPartnerBind { return "这封时间胶囊将在绑定另一半以后自动开启。" }
+    if let unlockAt = letter.unlockAt?.nilIfEmpty { return "这封时间胶囊将在 \(String(unlockAt.prefix(10))) 解锁。" }
+    return "这封时间胶囊尚未解锁。"
+}
+
 struct LetterRoute: Identifiable {
     var letter: Letter
     var animate: Bool
@@ -1809,19 +2331,44 @@ struct LetterDetailSheet: View {
                     }
                     if showContent {
                         ScrollView {
-                            VStack(alignment: .leading, spacing: 14) {
-                                Text(letter.type == "instant" ? "Instant" : "Time Capsule")
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(mood.soft)
-                                Text(letter.title).font(.system(size: 28, design: .serif))
-                                Text(letter.senderNickname).foregroundStyle(mood.stone)
-                                if !letter.isUnlocked {
-                                    Text(letter.unlockOnPartnerBind ? "和对方绑定后才能拆开" : "还未到拆信的日子")
-                                        .foregroundStyle(mood.stone)
-                                } else {
-                                    Text(letter.content ?? "").font(.system(size: 16)).lineSpacing(6)
+                            VStack(alignment: .leading, spacing: 0) {
+                                HStack(spacing: 8) {
+                                    Text(letter.type == "instant" ? "Instant" : "Time Capsule")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(mood.soft)
+                                    if mine, let status = letter.deliveryStatus {
+                                        Text(status == "read" ? "已阅" : "已寄")
+                                            .font(.system(size: 12, weight: .medium))
+                                            .foregroundStyle(status == "read" ? mood.soft : mood.stone)
+                                    }
                                 }
-                                if mine { Text(letter.deliveryStatus == "read" ? "已阅" : "已寄").foregroundStyle(mood.soft) }
+                                Text(letter.title)
+                                    .font(.system(size: 28, design: .serif))
+                                    .foregroundStyle(mood.accent)
+                                    .padding(.top, 16)
+                                Text("\(letter.senderNickname) · \(String(letter.createdAt.prefix(10)))")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(mood.stone)
+                                    .padding(.top, 10)
+                                if letter.isUnlocked {
+                                    Text(letter.content ?? "")
+                                        .font(.system(size: 17, design: .serif))
+                                        .foregroundStyle(mood.accent.opacity(0.88))
+                                        .lineSpacing(8)
+                                        .padding(.top, 28)
+                                } else {
+                                    VStack(spacing: 12) {
+                                        Image(systemName: "lock.fill")
+                                            .font(.system(size: 28))
+                                            .foregroundStyle(mood.stone.opacity(0.45))
+                                        Text(letterLockDetail(letter))
+                                            .font(.system(size: 15))
+                                            .foregroundStyle(mood.stone)
+                                            .multilineTextAlignment(.center)
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 32)
+                                }
                             }
                             .padding(22)
                         }
@@ -1894,6 +2441,7 @@ struct LetterDetailSheet: View {
 
 struct UnreadMediaSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.mood) private var mood
     @Environment(AppRepository.self) private var repository
     @State private var items: [MediaItem] = []
     @State private var nextCursor: String?
@@ -1940,14 +2488,27 @@ struct UnreadMediaSheet: View {
                 }
             }
             .navigationTitle("未读时光")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                ToolbarItem(placement: .principal) {
+                    VStack(spacing: 2) {
+                        Text("未读时光").font(.system(size: 17, weight: .semibold)).foregroundStyle(mood.accent)
+                        Text(totalCount > 0 ? "共 \(totalCount) 条对方更新" : "暂无未读")
+                            .font(.system(size: 12))
+                            .foregroundStyle(mood.stone)
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("全部已读") {
-                        Task {
-                            await repository.markAllMediaRead()
-                            items = []
+                    if !items.isEmpty {
+                        Button("全部已读") {
+                            Task {
+                                await repository.markAllMediaRead()
+                                items = []
+                                totalCount = 0
+                            }
                         }
+                        .foregroundStyle(mood.soft)
                     }
                 }
             }

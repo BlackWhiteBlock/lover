@@ -1,6 +1,6 @@
 import type { AppContext } from './types.js';
 
-/** 发给这一位用户名下的安卓、鸿蒙设备。没配极光或没有设备时直接跳过。 */
+/** 发给这一位用户名下的安卓、鸿蒙和 iOS 设备。没配极光或没有设备时直接跳过。 */
 export async function notifyUser(context: AppContext, userId: string, title: string, alert: string) {
   const { appKey, masterSecret } = context.config.jpush;
   if (!appKey || !masterSecret || !alert.trim()) return;
@@ -31,7 +31,7 @@ async function sendToUser(
 
   const authorization = Buffer.from(`${appKey}:${masterSecret}`).toString('base64');
   const body = {
-    platform: ['android', 'hmos'],
+    platform: ['android', 'hmos', 'ios'],
     audience: { registration_id: registrationIds },
     notification: {
       android: {
@@ -43,6 +43,10 @@ async function sendToUser(
         title,
         category: 'IM',
         intent: { url: 'action.system.home' },
+      },
+      ios: {
+        alert: { title, body: alert },
+        sound: 'default',
       },
     },
     options: {

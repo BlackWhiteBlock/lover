@@ -354,6 +354,7 @@ extension AppRepository {
     }
 
     func logout() async {
+        await unregisterPushQuietly()
         mediaUploadTasks.values.forEach { $0.cancel() }
         mediaUploadTasks.removeAll()
         pendingMediaUploads.removeAll()
@@ -386,6 +387,7 @@ extension AppRepository {
     }
 
     func deleteAccount() async throws {
+        await unregisterPushQuietly()
         try await api.deleteAccount()
         mediaUploadTasks.values.forEach { $0.cancel() }
         mediaUploadTasks.removeAll()

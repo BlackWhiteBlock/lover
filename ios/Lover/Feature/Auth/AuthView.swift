@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// 对齐安卓登录页：一键登录为主，短信为兜底。未链入阿里云 SDK 时按钮显示暂不可用并展开验证码。
 struct AuthView: View {
@@ -17,48 +18,50 @@ struct AuthView: View {
     @State private var legalPage: LegalPage?
     @State private var pnvsReady = false
     @State private var pnvsHint: String?
+    @State private var privacyURL = ""
+    @State private var termsURL = ""
 
     var body: some View {
-        ZStack {
-            LinearGradient(colors: [mood.blush, mood.background], startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea()
-            Circle()
-                .fill(mood.peach.opacity(0.45))
-                .frame(width: 210, height: 210)
-                .offset(x: 150, y: -280)
-            VStack(spacing: 36) {
-                LoverWordmark()
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("欢迎回来")
-                        .font(.system(size: 28, weight: .semibold, design: .serif))
-                        .foregroundStyle(mood.ink)
-                    Text("用手机号进入两个人的专属世界")
-                        .font(.system(size: 16))
-                        .foregroundStyle(mood.stone)
-                    Button(oneTapTitle) { Task { await oneTap() } }
-                        .buttonStyle(LoverPrimaryButtonStyle())
-                        .disabled(!pnvsReady || busy)
-                    if let pnvsHint {
-                        Text(pnvsHint)
-                            .font(.system(size: 13))
-                            .foregroundStyle(mood.stone)
+        NavigationStack {
+            GeometryReader { geo in
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(spacing: 36) {
+                            Spacer(minLength: 0)
+                            LoverWordmark()
+                            loginCard
+                            Spacer(minLength: 0)
+                        }
+                        .padding(24)
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: geo.size.height)
                     }
-                    if !showSms {
-                        Button("其他手机号 / 验证码登录") { showSms = true }
-                            .font(.system(size: 15))
-                            .foregroundStyle(mood.stone)
-                            .frame(maxWidth: .infinity)
-                    }
-                    if showSms {
-                        smsForm
+                    .scrollDismissesKeyboard(.interactively)
+                    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                        withAnimation(.easeOut(duration: 0.25)) {
+                            proxy.scrollTo("auth-login", anchor: .bottom)
+                        }
                     }
                 }
-                .padding(26)
-                .frame(maxWidth: 440)
-                .background(.white.opacity(0.94), in: RoundedRectangle(cornerRadius: 32, style: .continuous))
-                .shadow(color: .black.opacity(0.04), radius: 8, y: 2)
             }
-            .padding(24)
+            .background {
+                ZStack {
+                    LinearGradient(colors: [mood.blush, mood.background], startPoint: .top, endPoint: .bottom)
+                    Circle()
+                        .fill(mood.peach.opacity(0.45))
+                        .frame(width: 210, height: 210)
+                        .offset(x: 150, y: -280)
+                }
+                .ignoresSafeArea()
+            }
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("完成") { dismissKeyboard() }
+                        .font(.system(size: 16, weight: .semibold))
+                }
+            }
+            .toolbar(.hidden, for: .navigationBar)
         }
         .task { await preparePnvs() }
         .overlay {
@@ -79,6 +82,42 @@ struct AuthView: View {
         }
     }
 
+    private var loginCard: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("欢迎回来")
+                .font(.system(size: 28, weight: .semibold, design: .serif))
+                .foregroundStyle(mood.ink)
+            Text("用手机号进入两个人的专属世界")
+                .font(.system(size: 16))
+                .foregroundStyle(mood.stone)
+            Button(oneTapTitle) { Task { await oneTap() } }
+                .buttonStyle(LoverPrimaryButtonStyle())
+                .disabled(!pnvsReady || busy)
+            if let pnvsHint {
+                Text(pnvsHint)
+                    .font(.system(size: 13))
+                    .foregroundStyle(mood.stone)
+            }
+            if !showSms {
+                Button("其他手机号 / 验证码登录") { showSms = true }
+                    .font(.system(size: 15))
+                    .foregroundStyle(mood.stone)
+                    .frame(maxWidth: .infinity)
+            }
+            if showSms {
+                smsForm
+            }
+        }
+        .padding(26)
+        .frame(maxWidth: 440)
+        .background(.white.opacity(0.94), in: RoundedRectangle(cornerRadius: 32, style: .continuous))
+        .shadow(color: .black.opacity(0.04), radius: 8, y: 2)
+    }
+
+    private func dismissKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+
     private var oneTapTitle: String {
         if busy && pnvsReady { return "正在拉起…" }
         return pnvsReady ? "本机号码一键登录" : "本机号码一键登录（暂不可用）"
@@ -97,10 +136,12 @@ struct AuthView: View {
                 .padding(.bottom, 2)
             }
             Button(busy ? "登录中…" : "登录 / 注册") {
+                dismissKeyboard()
                 continueWithAgreement("login")
             }
             .buttonStyle(LoverPrimaryButtonStyle())
             .disabled(phone.count != 11 || code.count != 6 || busy)
+            .id("auth-login")
             agreementRow
             if let message {
                 Text(message)
@@ -113,27 +154,29 @@ struct AuthView: View {
     private func preparePnvs() async {
         guard LoverPnvsBridge.sdkAvailable() else {
             showSms = true
-            pnvsHint = "当前环境不支持一键登录，请使用验证码"
+            pnvsHint = "本机号登录需先放入阿里云号码认证 SDK"
             return
         }
         do {
             let info = try await repository.pnvsSdkInfo()
+            privacyURL = info.privacyUrl
+            termsURL = info.termsUrl
             guard info.enabled, !info.secretInfo.isEmpty else {
                 showSms = true
-                pnvsHint = "本机号登录暂未开启，请使用短信验证码"
+                pnvsHint = "服务端未开启本机号登录，请检查 PNVS 配置"
                 return
             }
             let ok = await once(timeout: 8) { done in
                 LoverPnvsBridge.prepare(info.secretInfo) { done($0) }
             }
             pnvsReady = ok == true
-            if !ok {
+            if ok != true {
                 showSms = true
                 pnvsHint = "本机号登录暂不可用，请使用验证码"
             }
         } catch {
             showSms = true
-            pnvsHint = (error as? BackendError)?.message ?? "本机号登录暂不可用，请使用验证码"
+            pnvsHint = "无法获取本机号登录配置，请检查网络与后端"
         }
     }
 
@@ -144,14 +187,17 @@ struct AuthView: View {
         defer { busy = false }
         let ticket = await once(timeout: 30) { done in
             let base = AppConfig.apiBaseURL
-            let privacy = base.appendingPathComponent("legal").appendingPathComponent("privacy").absoluteString
-            let terms = base.appendingPathComponent("legal").appendingPathComponent("terms").absoluteString
+            let privacy = privacyURL.isEmpty
+                ? base.appendingPathComponent("legal").appendingPathComponent("privacy").absoluteString
+                : privacyURL
+            let terms = termsURL.isEmpty
+                ? base.appendingPathComponent("legal").appendingPathComponent("terms").absoluteString
+                : termsURL
             LoverPnvsBridge.login(withPrivacy: privacy, terms: terms) { token, code in
                 done(PnvsTicket(token: token, code: code))
             }
         }
-        if ticket?.code == "700000" { return }
-        if ticket?.code == "700001" {
+        if ticket?.code == "700000" || ticket?.code == "700001" {
             showSms = true
             return
         }

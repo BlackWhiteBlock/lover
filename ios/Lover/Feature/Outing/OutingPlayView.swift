@@ -955,7 +955,8 @@ struct OutingPlayView: View {
                 favoriteIds = Set(liked.map(\.id))
             }
             if !canPickFavorites { fromFavorites = false }
-            invite = try await repository.currentOuting()?.takeIfPending
+            let current = try await repository.currentOuting()
+            invite = current?.status == "pending" || current?.status == "accepted" ? current : nil
         } catch {
             notice = (error as? LocalizedError)?.errorDescription ?? "加载失败"
         }
@@ -1081,7 +1082,8 @@ struct OutingPlayView: View {
         do {
             try await work()
             notice = success
-            invite = try await repository.currentOuting()?.takeIfPending
+            let current = try await repository.currentOuting()
+            invite = current?.status == "pending" || current?.status == "accepted" ? current : nil
         } catch {
             notice = (error as? LocalizedError)?.errorDescription ?? "操作失败"
         }

@@ -53,7 +53,8 @@ struct MainShellView: View {
                     HomeShellPage(
                         onTimeline: { tab = .timeline },
                         onMedia: { mediaDetail = $0 },
-                        onOuting: { showOuting = true }
+                        onOuting: { showOuting = true },
+                        onSetTogether: { showTogetherDatePrompt = true }
                     )
                 case .timeline:
                     TimelinePage(onMedia: { mediaDetail = $0 }, onUnread: { showUnread = true })
@@ -91,6 +92,7 @@ struct MainShellView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             }
             tabBar
+            AppUpdateHost()
             if tab == .home && repository.session.linked {
                 OutingEntryBall(
                     color: mood.soft,
@@ -240,6 +242,12 @@ struct MainShellView: View {
         }
     }
 
+    private var lettersNeedAttention: Bool {
+        if repository.session.letterUnread > 0 { return true }
+        let viewerId = repository.session.user?.id
+        return repository.session.letters.contains { $0.isSealed(for: viewerId) }
+    }
+
     private var tabBar: some View {
         HStack(spacing: 0) {
             ForEach(MainTab.allCases) { item in
@@ -254,7 +262,7 @@ struct MainShellView: View {
                             .foregroundStyle(selected ? mood.soft : mood.stone)
                             .overlay(alignment: .topTrailing) {
                                 if (item == .timeline && repository.session.mediaUnread > 0) ||
-                                    (item == .letters && repository.session.letterUnread > 0) {
+                                    (item == .letters && lettersNeedAttention) {
                                     Circle().fill(Color(hex: 0xE53935)).frame(width: 8, height: 8).offset(x: 4, y: -2)
                                 }
                             }
@@ -297,6 +305,7 @@ private struct HomeShellPage: View {
     var onTimeline: () -> Void
     var onMedia: (MediaItem) -> Void
     var onOuting: () -> Void
+    var onSetTogether: () -> Void
 
     var body: some View {
         ScrollView {
@@ -321,7 +330,7 @@ private struct HomeShellPage: View {
                     .buttonStyle(.plain)
                     .padding(.horizontal, 20)
                 }
-                JourneyCard()
+                JourneyCard(onUnset: onSetTogether)
                 QuoteCard(quote: repository.session.dailyQuote)
                 GlimpseStrip(media: repository.session.media, onMedia: onMedia, onAll: onTimeline)
             }

@@ -11,6 +11,10 @@ protocol SessionStoring: AnyObject {
 
 extension SessionStore: SessionStoring {}
 
+private struct MarkAllReadBody: Encodable {
+    var all: Bool
+}
+
 struct LegalLinks: Decodable {
     var privacyUrl: String = ""
     var termsUrl: String = ""
@@ -239,7 +243,7 @@ final class APIClient {
     }
 
     func markAllMediaRead() async throws -> UnreadSummary {
-        try await sendJSON(UnreadSummary.self, method: "POST", path: "api/media/read", body: MarkAllRead(all: true))
+        try await sendJSON(UnreadSummary.self, method: "POST", path: "api/media/read", body: MarkAllReadBody(all: true))
     }
 
     func mediaDetail(id: String) async throws -> MediaItem {
@@ -378,6 +382,19 @@ final class APIClient {
 
     func cancelUnbinding(id: String) async throws {
         _ = try await sendJSON(DiscardBody.self, method: "POST", path: "api/couple-space/unbinding/\(id)/cancel", body: EmptyJSON())
+    }
+
+    func registerPush(registrationId: String) async throws {
+        struct Body: Encodable {
+            var registrationId: String
+            var platform = "ios"
+        }
+        _ = try await sendJSON(DiscardBody.self, method: "PUT", path: "api/push/device", body: Body(registrationId: registrationId))
+    }
+
+    func unregisterPush(registrationId: String) async throws {
+        struct Body: Encodable { var registrationId: String }
+        _ = try await sendJSON(DiscardBody.self, method: "POST", path: "api/push/device/unregister", body: Body(registrationId: registrationId))
     }
 
     func signAsset(id: String, variant: String) async throws -> SignedURL {
@@ -558,7 +575,7 @@ final class APIClient {
     }
 
     private func invalidateSessionIfCurrent(refreshToken: String, failedAccessToken: String?) {
-        if sessionStore.refreshToken == refresh || sessionStore.accessToken == failedAccessToken {
+        if sessionStore.refreshToken == refreshToken || sessionStore.accessToken == failedAccessToken {
             sessionStore.clearSession()
         }
     }
