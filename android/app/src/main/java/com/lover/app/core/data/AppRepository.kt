@@ -1055,6 +1055,9 @@ class AppRepository @Inject constructor(
         return done
     }
 
+    /** 为已完成邀约创建（或幂等复用）补记草稿，返回补记页所需的完整载荷 */
+    suspend fun makeupOutingMemory(id: String): PendingOutingMemory = call { api.makeupOutingMemory(id) }
+
     suspend fun abandonOuting(id: String) {
         call { api.abandonOuting(id) }
         refreshOutingState(true)

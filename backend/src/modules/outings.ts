@@ -315,11 +315,13 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
       createdAt: Date | string;
       resolvedAt: Date | string | null;
       completedAt: Date | string | null;
+      mediaItemId: string | null;
     }>(
       `select i.id, i.status, i.initiator_id as "initiatorId", i.recipient_id as "recipientId",
               p.id as "placeId", p.name as "placeName", p.area, p.address, ${placeImageColumns},
               i.meet_at as "meetAt", i.created_at as "createdAt", i.resolved_at as "resolvedAt",
-              coalesce(i.completed_at, m.outing_completed_at) as "completedAt"
+              coalesce(i.completed_at, m.outing_completed_at) as "completedAt",
+              case when m.outing_completed_at is not null then m.id end as "mediaItemId"
        from outing_invites i
        join outing_places p on p.id = i.place_id
        left join media_items m on m.id = i.media_item_id
@@ -341,6 +343,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
       createdAt: isoOrEmpty(row.createdAt),
       resolvedAt: isoOrNull(row.resolvedAt),
       completedAt: isoOrNull(row.completedAt),
+      mediaItemId: row.mediaItemId ?? '',
       imageUrl: await signOutingPlaceImage(context, {
         id: row.placeId,
         imageKey: row.imageKey,
@@ -433,6 +436,99 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
         }),
       }))),
     };
+  });
+
+  app.post('/api/outings/:id/memory', { preHandler: auth }, async (request) => {
+    const link = await requireLink(context, request.user.id);
+    const { id } = idSchema.parse(request.params);
+    return db.transaction(async (client) => {
+      const locked = await client.query<{
+        initiatorId: string;
+        recipientId: string;
+        status: string;
+        mediaItemId: string | null;
+        mediaPublishedAt: Date | null;
+        completedAt: Date | null;
+        meetAt: Date | string | null;
+        placeId: string;
+        placeName: string;
+        blurb: string;
+        note: string;
+        area: string;
+        address: string;
+        city: string;
+        imageKey: string | null;
+        imageMime: string | null;
+      }>(
+        `select i.initiator_id as "initiatorId", i.recipient_id as "recipientId", i.status,
+                i.media_item_id as "mediaItemId", m.outing_completed_at as "mediaPublishedAt",
+                i.completed_at as "completedAt", i.meet_at as "meetAt",
+                p.id as "placeId", p.name as "placeName", p.blurb, p.note, p.area, p.address, p.city,
+                ${placeImageColumns}
+         from outing_invites i
+         join outing_places p on p.id = i.place_id
+         left join media_items m on m.id = i.media_item_id
+         where i.id = $1 and i.couple_link_id = $2
+         for update of i`,
+        [id, link.id],
+      );
+      const row = locked.rows[0];
+      if (!row || row.status !== 'accepted') throw notFound('邀约不存在');
+      if (!outingRole(row.initiatorId, row.recipientId, request.user.id)) throw forbidden();
+      if (!row.completedAt) throw conflict('OUTING_NOT_COMPLETED', '邀约还没完成，先从待完成里补记吧');
+      if (row.mediaPublishedAt) throw conflict('OUTING_HAS_MEMORY', '这次邀约已经有时光了');
+      let mediaId = row.mediaItemId;
+      let mediaDate = '';
+      let caption = row.placeName;
+      let assetCount = 0;
+      if (mediaId) {
+        // 打开过补记页但未保存：复用已有的未发布草稿，避免重复创建
+        const existing = await client.query<{ mediaDate: string | null; caption: string | null; assetCount: number }>(
+          `select m.media_date as "mediaDate", m.caption,
+                  (select count(*)::int from media_item_assets a where a.media_item_id = m.id) as "assetCount"
+           from media_items m where m.id = $1`,
+          [mediaId],
+        );
+        mediaDate = existing.rows[0]?.mediaDate ?? '';
+        caption = existing.rows[0]?.caption ?? row.placeName;
+        assetCount = existing.rows[0]?.assetCount ?? 0;
+      } else {
+        const baseDate = row.meetAt ? new Date(row.meetAt) : new Date(row.completedAt);
+        mediaDate = userCalendarDate(baseDate);
+        const created = await client.query<{ id: string }>(
+          `insert into media_items(
+             space_id, uploader_id, caption, media_date, ownership, couple_link_id, origin
+           ) values ($1, $2, $3, $4, 'couple', $5, 'outing')
+           returning id`,
+          [link.loverSpaceId, request.user.id, caption, mediaDate, link.id],
+        );
+        mediaId = created.rows[0]!.id;
+        await client.query(
+          `update outing_invites set media_item_id = $2 where id = $1`,
+          [id, mediaId],
+        );
+      }
+      return {
+        id,
+        mediaItemId: mediaId,
+        placeId: row.placeId,
+        placeName: row.placeName,
+        blurb: row.blurb ?? '',
+        note: row.note ?? '',
+        area: row.area ?? '',
+        address: row.address ?? '',
+        city: row.city,
+        mediaDate,
+        meetAt: isoOrNull(row.meetAt),
+        caption,
+        assetCount,
+        imageUrl: await signOutingPlaceImage(context, {
+          id: row.placeId,
+          imageKey: row.imageKey,
+          imageMime: row.imageMime,
+        }),
+      };
+    });
   });
 
   app.post('/api/outings/here', { preHandler: auth }, async (request) => {
@@ -636,7 +732,17 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
       address: row.address,
       favorited,
     };
-    if (row.completedAt || row.inviteCompletedAt) return done;
+    if (row.completedAt || row.inviteCompletedAt) {
+      // 补记草稿：邀约已完成但时光未发布时，用邀约完成时间发布它
+      if (row.mediaItemId && !row.completedAt && row.inviteCompletedAt && canCompleteOuting(row.assetCount)) {
+        await db.query(
+          `update media_items set outing_completed_at = $2, updated_at = now()
+           where id = $1 and origin = 'outing' and outing_completed_at is null`,
+          [row.mediaItemId, row.inviteCompletedAt],
+        );
+      }
+      return done;
+    }
     if (!row.mediaItemId) {
       // 没有时光草稿的邀约：完成时间直接记在邀约自身上
       await db.query(

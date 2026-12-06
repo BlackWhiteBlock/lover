@@ -160,6 +160,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 @Composable
 fun OutingScreen(
     onClose: () -> Unit,
+    onOpenMemory: (String) -> Unit = {},
+    onOpenMakeUp: (PendingOutingMemory) -> Unit = {},
     viewModel: OutingViewModel = hiltViewModel(),
 ) {
     val state by viewModel.data.collectAsStateWithLifecycle()
@@ -310,6 +312,8 @@ fun OutingScreen(
         OutingHistoryScreen(
             onClose = { showHistory = false },
             viewModel = viewModel,
+            onOpenMemory = onOpenMemory,
+            onOpenMakeUp = onOpenMakeUp,
             onMakeUp = { placeId ->
                 // 补遗憾：回主页面展开新建面板并预选该地址，可直接邀请 TA
                 showHistory = false
@@ -2520,6 +2524,8 @@ private fun FavoritePlaceCard(
 private fun OutingHistoryScreen(
     onClose: () -> Unit,
     viewModel: OutingViewModel,
+    onOpenMemory: (String) -> Unit,
+    onOpenMakeUp: (PendingOutingMemory) -> Unit,
     onMakeUp: (String) -> Unit,
 ) {
     val mood = LocalMood.current
@@ -2628,6 +2634,7 @@ private fun OutingHistoryScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 shown.forEach { item ->
+                    val completed = item.status == "accepted" && item.completedAt != null
                     OutingHistoryCard(
                         item,
                         busy = busy,
@@ -2636,6 +2643,17 @@ private fun OutingHistoryScreen(
                         favorited = favorites.contains(item.placeId),
                         onToggleFavorite = {
                             if (favorites.contains(item.placeId)) unfavTarget = item else viewModel.keepFavorite(item.placeId)
+                        },
+                        onOpen = if (completed) {
+                            {
+                                if (item.mediaItemId.isNotBlank()) {
+                                    onOpenMemory(item.mediaItemId)
+                                } else {
+                                    viewModel.makeupMemory(item.id) { memory -> onOpenMakeUp(memory) }
+                                }
+                            }
+                        } else {
+                            null
                         },
                     )
                 }
@@ -2705,6 +2723,7 @@ private fun OutingHistoryCard(
     onMakeUp: () -> Unit,
     favorited: Boolean,
     onToggleFavorite: () -> Unit,
+    onOpen: (() -> Unit)? = null,
 ) {
     val mood = LocalMood.current
     val photoUrl = item.imageUrl?.takeIf { it.isNotBlank() }
@@ -2718,7 +2737,10 @@ private fun OutingHistoryCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(28.dp))
-            .background(Color.White),
+            .background(Color.White)
+            .then(
+                if (onOpen != null) Modifier.clickable(enabled = !busy, onClick = onOpen) else Modifier,
+            ),
     ) {
         if (photoUrl != null) {
             AsyncImage(
@@ -2767,7 +2789,7 @@ private fun OutingHistoryCard(
                     maxLines = 1,
                 )
                 Text(
-                    outingStatusLine(item.role, item.status),
+                    outingStatusLine(item.role, item.status, item.completedAt),
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
                         .background(chipBg)
@@ -2836,6 +2858,14 @@ private fun OutingHistoryCard(
                         )
                     }
                 }
+                if (item.status == "accepted" && item.completedAt != null) {
+                    Text(
+                        if (item.mediaItemId.isNotBlank()) "查看时光 ›" else "补记时光 ›",
+                        modifier = Modifier.padding(end = 4.dp),
+                        color = actionColor,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
                 if (item.status == "accepted" && item.completedAt != null && item.placeId.isNotBlank()) {
                     IconButton(
                         onClick = onToggleFavorite,
@@ -2869,9 +2899,13 @@ private fun OutingHistoryCard(
     }
 }
 
-private fun outingStatusLine(role: String, status: String): String = when (status) {
+private fun outingStatusLine(role: String, status: String, completedAt: String? = null): String = when (status) {
     "pending" -> if (role == "initiator") "等对方回应" else "等你回应"
-    "accepted" -> if (role == "initiator") "对方答应了" else "你答应了"
+    "accepted" -> when {
+        !completedAt.isNullOrBlank() -> "已完成"
+        role == "initiator" -> "对方答应了"
+        else -> "你答应了"
+    }
     "declined" -> if (role == "initiator") "对方下次再说" else "你说了下次再说"
     "cancelled" -> "很遗憾，我们这次没有成行"
     else -> ""

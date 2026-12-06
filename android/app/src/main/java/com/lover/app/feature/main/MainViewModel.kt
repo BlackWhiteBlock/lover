@@ -304,6 +304,19 @@ class MainViewModel @Inject constructor(
             }
     }
 
+    /** 邀约记录卡入口：按 id 加载时光后复用详情打开链路 */
+    fun openMediaDetailById(id: String, onReady: (MediaItem) -> Unit) = viewModelScope.launch {
+        runCatching { repository.loadMedia(id) }
+            .onSuccess { item -> openMediaDetail(item, onReady) }
+            .onFailure { error ->
+                if (error.isUnauthorized() || repository.state.value.accessToken == null) {
+                    noticeStore.clear()
+                } else {
+                    noticeStore.error(error.message ?: "时光加载失败")
+                }
+            }
+    }
+
     fun requestBind(phone: String) = launchAction("已发送绑定请求") {
         require(phone.trim().length == 11) { "请输入对方手机号" }
         repository.requestBind(phone)

@@ -521,7 +521,18 @@ fun MainScreen(
                     .fillMaxSize()
                     .background(mood.background),
             ) {
-                OutingScreen(onClose = { showOuting = false })
+                OutingScreen(
+                    onClose = { showOuting = false },
+                    onOpenMemory = { mediaId ->
+                        // 记录卡跳时光详情：先收起去哪玩浮层，避免盖住详情页
+                        showOuting = false
+                        viewModel.openMediaDetailById(mediaId) { mediaDetail = it }
+                    },
+                    onOpenMakeUp = { memory ->
+                        showOuting = false
+                        outingMemory = memory
+                    },
+                )
             }
         }
 

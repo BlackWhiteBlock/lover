@@ -259,6 +259,9 @@ interface ApiService {
     @POST("api/outings/{id}/complete")
     suspend fun completeOuting(@Path("id") id: String): OutingCompleteResult
 
+    @POST("api/outings/{id}/memory")
+    suspend fun makeupOutingMemory(@Path("id") id: String): PendingOutingMemory
+
     @DELETE("api/outings/{id}")
     suspend fun abandonOuting(@Path("id") id: String): OkResponse
 }

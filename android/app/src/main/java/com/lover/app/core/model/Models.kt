@@ -532,6 +532,8 @@ data class OutingHistoryItem(
     val createdAt: String = "",
     val resolvedAt: String? = null,
     val completedAt: String? = null,
+    /** 已发布时光的 id；未完成或只有未发布补记草稿时为空串 */
+    val mediaItemId: String = "",
     val imageUrl: String? = null,
 )
 

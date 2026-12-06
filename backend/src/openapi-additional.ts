@@ -111,6 +111,7 @@ export const additionalOpenApiPaths = {
   '/api/outings/{id}/decline': withId('拒绝出行邀约', ['post']),
   '/api/outings/{id}/accept': withId('接受出行邀约', ['post']),
   '/api/outings/{id}/complete': withId('完成出行时光', ['post']),
+  '/api/outings/{id}/memory': withId('补记时光草稿', ['post']),
   '/api/outings/{id}': withId('删除或取消出行记录', ['delete']),
   '/api/admin/auth/login': ok('管理员登录', 'post'),
   '/api/admin/auth/logout': ok('管理员退出', 'post'),

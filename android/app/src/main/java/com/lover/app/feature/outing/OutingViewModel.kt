@@ -7,6 +7,7 @@ import com.lover.app.core.data.AppRepository
 import com.lover.app.core.model.MediaItem
 import com.lover.app.core.model.OutingCompleteResult
 import com.lover.app.core.model.OutingPlace
+import com.lover.app.core.model.PendingOutingMemory
 import com.lover.app.core.notice.NoticeStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -96,6 +97,22 @@ class OutingViewModel @Inject constructor(
     fun completePlan(id: String, onDone: () -> Unit = {}) = act("这次约定已完成") {
         repository.completeOuting(id)
         onDone()
+    }
+
+    /** 为已完成邀约创建/复用补记草稿，成功后打开补记页（不发成功横幅） */
+    fun makeupMemory(id: String, onReady: (PendingOutingMemory) -> Unit) {
+        if (_busy.value) return
+        viewModelScope.launch {
+            _busy.value = true
+            noticeStore.clear()
+            try {
+                onReady(repository.makeupOutingMemory(id))
+            } catch (error: Throwable) {
+                noticeStore.error(error.message ?: "补记打开失败")
+            } finally {
+                _busy.value = false
+            }
+        }
     }
 
     fun saveAndComplete(
