@@ -299,12 +299,15 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
       meetAt: Date | string | null;
       createdAt: Date | string;
       resolvedAt: Date | string | null;
+      completedAt: Date | string | null;
     }>(
       `select i.id, i.status, i.initiator_id as "initiatorId", i.recipient_id as "recipientId",
               p.name as "placeName", p.area,
-              i.meet_at as "meetAt", i.created_at as "createdAt", i.resolved_at as "resolvedAt"
+              i.meet_at as "meetAt", i.created_at as "createdAt", i.resolved_at as "resolvedAt",
+              m.outing_completed_at as "completedAt"
        from outing_invites i
        join outing_places p on p.id = i.place_id
+       left join media_items m on m.id = i.media_item_id
        where i.couple_link_id = $1
        order by i.created_at desc
        limit 50`,
@@ -320,6 +323,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
         meetAt: isoOrNull(row.meetAt),
         createdAt: isoOrEmpty(row.createdAt),
         resolvedAt: isoOrNull(row.resolvedAt),
+        completedAt: isoOrNull(row.completedAt),
       })),
     };
   });

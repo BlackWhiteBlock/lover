@@ -151,7 +151,7 @@ fun OutingScreen(
     val visited by viewModel.visited.collectAsStateWithLifecycle()
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
     val busy by viewModel.busy.collectAsStateWithLifecycle()
-    val invite = state.currentOuting?.takeIf { it.status == "pending" || it.status == "accepted" }
+    val invite = state.currentOuting?.takeIf { it.status == "pending" }
     var drawn by remember { mutableStateOf<String?>(null) }
     var seen by remember { mutableStateOf(setOf<String>()) }
     var category by remember { mutableStateOf("") }
@@ -164,8 +164,6 @@ fun OutingScreen(
     var showCategory by remember { mutableStateOf(false) }
     var showDistance by remember { mutableStateOf(false) }
     var showCity by remember { mutableStateOf(false) }
-    var memoryOpen by remember { mutableStateOf(false) }
-    var showAbandonConfirm by remember { mutableStateOf(false) }
     var city by rememberSaveable { mutableStateOf("南京") }
     val initialMeet = remember { nextShanghaiHour() }
     var meetDate by remember { mutableStateOf(initialMeet.toLocalDate().toString()) }
@@ -284,7 +282,7 @@ fun OutingScreen(
     val mood = LocalMood.current
     val upcoming = state.pendingOutingMemories.sortedBy { planSortKey(it) }
     var composing by rememberSaveable { mutableStateOf(false) }
-    val showDraw = invite?.status != "pending" && (upcoming.isEmpty() || composing)
+    val showDraw = invite == null && (upcoming.isEmpty() || composing)
     var showHistory by remember { mutableStateOf(false) }
     var showFavorites by remember { mutableStateOf(false) }
     if (showHistory) {
@@ -293,20 +291,6 @@ fun OutingScreen(
     }
     if (showFavorites) {
         FavoritePlacesScreen(onClose = { showFavorites = false }, viewModel = viewModel)
-        return
-    }
-    val agreedMediaId = invite?.mediaItemId
-    if (memoryOpen && invite != null && agreedMediaId != null) {
-        OutingMemoryScreen(
-            inviteId = invite.id,
-            mediaId = agreedMediaId,
-            placeName = invite.place.name,
-            area = invite.place.area,
-            address = invite.place.address,
-            initialDate = invite.meetAt?.take(10) ?: LocalDate.now().toString(),
-            initialCaption = "",
-            onClose = { memoryOpen = false },
-        )
         return
     }
     Column(
@@ -400,21 +384,15 @@ fun OutingScreen(
             )
         }
         Spacer(modifier = Modifier.height(12.dp))
-        if (invite == null || invite.status == "accepted") {
-            val agreedCurrent = invite?.takeIf { it.status == "accepted" && !composing }
-            val listedPlans = if (agreedCurrent != null) upcoming.filter { it.id != agreedCurrent.id } else upcoming
-            if (listedPlans.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    listedPlans.forEach { memory ->
-                        AgreedPlanCard(place = planPlace(memory, places), whenText = planWhen(memory))
-                    }
+        if (invite == null && upcoming.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                upcoming.forEach { memory ->
+                    AgreedPlanCard(place = planPlace(memory, places), whenText = planWhen(memory))
                 }
-                Spacer(modifier = Modifier.height(14.dp))
             }
-            if (upcoming.isNotEmpty() || invite?.status == "accepted") {
-                PlanAction(text = if (composing) "收起" else "新建要约", onClick = { composing = !composing })
-                Spacer(modifier = Modifier.height(16.dp))
-            }
+            Spacer(modifier = Modifier.height(14.dp))
+            PlanAction(text = if (composing) "收起" else "新建要约", onClick = { composing = !composing })
+            Spacer(modifier = Modifier.height(16.dp))
         }
         if (showDraw) {
             Row(
@@ -524,35 +502,7 @@ fun OutingScreen(
                 onDismiss = { showDistance = false },
             )
         }
-        if (showAbandonConfirm) {
-            AlertDialog(
-                onDismissRequest = { showAbandonConfirm = false },
-                shape = RoundedCornerShape(28.dp),
-                containerColor = mood.background,
-                title = { Text("取消这次邀约？") },
-                text = { Text("取消后会通知对方，这次邀约的时光草稿也会一并删除。") },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            showAbandonConfirm = false
-                            invite?.let { viewModel.abandon(it.id) { } }
-                        },
-                    ) { Text("取消邀约", color = mood.accent) }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showAbandonConfirm = false }) {
-                        Text("再想想", color = mood.stone)
-                    }
-                },
-            )
-        }
         when {
-            invite != null && invite.status == "accepted" && !composing -> AgreedStage(
-                invite = invite,
-                busy = busy,
-                onRecord = { memoryOpen = true },
-                onCancel = { showAbandonConfirm = true },
-            )
             showDraw -> DrawStage(
                 place = drawnPlace,
                 distance = distanceLabel(here, drawnPlace),
@@ -821,31 +771,6 @@ private fun WaitingStage(invite: OutingInvite, busy: Boolean, onCancel: () -> Un
     )
     TextButton(onClick = onCancel, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
         Text("取消邀请", color = LocalMood.current.stone)
-    }
-}
-
-@Composable
-private fun AgreedStage(
-    invite: OutingInvite,
-    busy: Boolean,
-    onRecord: () -> Unit,
-    onCancel: () -> Unit,
-) {
-    PlaceCard(place = invite.place, idle = "")
-    MeetWhen(invite.meetAt)
-    Spacer(modifier = Modifier.height(12.dp))
-    val canRecord = invite.mediaItemId != null
-    Text(
-        if (canRecord) "已约定 · 补上一张照片或视频，就能完成这次时光" else "已约定 · 这次不记时光，玩得开心",
-        modifier = Modifier.fillMaxWidth(),
-        textAlign = TextAlign.Center,
-        color = LocalMood.current.stone,
-        style = MaterialTheme.typography.bodyMedium,
-    )
-    Spacer(modifier = Modifier.height(16.dp))
-    if (canRecord) RoseButton("去补记这次时光", enabled = !busy, onClick = onRecord)
-    TextButton(onClick = onCancel, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-        Text("取消邀约", color = LocalMood.current.stone)
     }
 }
 
@@ -2151,10 +2076,13 @@ private fun OutingHistoryScreen(
 ) {
     val mood = LocalMood.current
     var items by remember { mutableStateOf<List<OutingHistoryItem>>(emptyList()) }
-    val kept = items.filter { it.status == "pending" || it.status == "accepted" }
+    val kept = items.filter { it.status == "pending" || it.status == "accepted" || it.status == "cancelled" }
     var ready by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
+    var cancelTarget by remember { mutableStateOf<OutingHistoryItem?>(null) }
+    var reloadTick by remember { mutableStateOf(0) }
+    val busy by viewModel.busy.collectAsStateWithLifecycle()
+    LaunchedEffect(reloadTick) {
         runCatching { viewModel.history() }
             .onSuccess {
                 items = it
@@ -2177,7 +2105,7 @@ private fun OutingHistoryScreen(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text("邀请记录", style = MaterialTheme.typography.headlineMedium, color = mood.accent.copy(alpha = 0.92f))
-                Text("等对方回应，和已经答应的，会留在这里", style = MaterialTheme.typography.labelSmall, color = mood.stone)
+                Text("等对方回应、已经答应和已取消的，会留在这里", style = MaterialTheme.typography.labelSmall, color = mood.stone)
             }
         }
         when {
@@ -2191,7 +2119,7 @@ private fun OutingHistoryScreen(
                 color = mood.stone,
             )
             kept.isEmpty() -> Text(
-                "还没有待确认或已成行的记录",
+                "还没有邀约记录",
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 48.dp),
@@ -2205,15 +2133,39 @@ private fun OutingHistoryScreen(
                     .padding(top = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                kept.forEach { item -> OutingHistoryCard(item) }
+                kept.forEach { item ->
+                    OutingHistoryCard(item, busy = busy, onCancel = { cancelTarget = item })
+                }
                 Spacer(Modifier.height(24.dp))
             }
+        }
+        cancelTarget?.let { target ->
+            AlertDialog(
+                onDismissRequest = { cancelTarget = null },
+                shape = RoundedCornerShape(28.dp),
+                containerColor = mood.background,
+                title = { Text("取消这次邀约？") },
+                text = { Text("取消后会通知对方，这次邀约的时光草稿也会一并删除。") },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            cancelTarget = null
+                            viewModel.abandon(target.id) { reloadTick++ }
+                        },
+                    ) { Text("取消邀约", color = mood.accent) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { cancelTarget = null }) {
+                        Text("再想想", color = mood.stone)
+                    }
+                },
+            )
         }
     }
 }
 
 @Composable
-private fun OutingHistoryCard(item: OutingHistoryItem) {
+private fun OutingHistoryCard(item: OutingHistoryItem, busy: Boolean, onCancel: () -> Unit) {
     val mood = LocalMood.current
     Column(
         modifier = Modifier
@@ -2258,6 +2210,25 @@ private fun OutingHistoryCard(item: OutingHistoryItem) {
                 color = mood.stone,
                 style = MaterialTheme.typography.labelSmall,
             )
+        }
+        if (item.status == "cancelled") {
+            formatMeetAt(item.resolvedAt)?.let { whenText ->
+                Text(
+                    "取消于 $whenText",
+                    modifier = Modifier.padding(top = 4.dp),
+                    color = mood.stone,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        }
+        if (item.status == "accepted" && item.completedAt == null) {
+            TextButton(
+                onClick = onCancel,
+                enabled = !busy,
+                modifier = Modifier.align(Alignment.End),
+            ) {
+                Text("取消邀约", color = mood.stone, style = MaterialTheme.typography.labelLarge)
+            }
         }
     }
 }

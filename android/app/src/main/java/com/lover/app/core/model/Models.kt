@@ -521,6 +521,7 @@ data class OutingHistoryItem(
     val meetAt: String? = null,
     val createdAt: String = "",
     val resolvedAt: String? = null,
+    val completedAt: String? = null,
 )
 
 @Serializable
