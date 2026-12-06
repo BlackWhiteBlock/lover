@@ -86,6 +86,13 @@ class OutingViewModel @Inject constructor(
         onDone()
     }
 
+    /** 只删除待完成的时光草稿（media_item），邀约保留；外键 on delete set null 会自动清空 media_item_id */
+    fun deleteDraft(mediaId: String, onDone: () -> Unit = {}) = act("已删除这次时光记录") {
+        repository.deleteMedia(mediaId)
+        repository.refreshOutingState()
+        onDone()
+    }
+
     fun completePlan(id: String, onDone: () -> Unit = {}) = act("这次约定已完成") {
         repository.completeOuting(id)
         onDone()

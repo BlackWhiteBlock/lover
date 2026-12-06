@@ -639,6 +639,7 @@ fun OutingMemoryScreen(
     placeName: String,
     area: String,
     address: String = "",
+    placeImageUrl: String? = null,
     initialDate: String,
     initialCaption: String,
     onClose: () -> Unit,
@@ -649,7 +650,7 @@ fun OutingMemoryScreen(
     var caption by rememberSaveable(initialCaption) { mutableStateOf(initialCaption) }
     var cells by remember { mutableStateOf<List<MediaDraftCell>>(emptyList()) }
     var previewIndex by remember { mutableStateOf<Int?>(null) }
-    var confirmAbandon by remember { mutableStateOf(false) }
+    var confirmDeleteDraft by remember { mutableStateOf(false) }
     var offer by remember { mutableStateOf<OutingCompleteResult?>(null) }
     val mood = LocalMood.current
     val context = LocalContext.current
@@ -732,39 +733,77 @@ fun OutingMemoryScreen(
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            // 去哪玩来源标识 + 邀约地点核心信息
-            Surface(
-                shape = RoundedCornerShape(28.dp),
-                color = mood.blush.copy(alpha = 0.65f),
-                modifier = Modifier.fillMaxWidth(),
+            // 去哪玩来源标识 + 邀约地点核心信息（地点照片背景，无图回退 blush）
+            val photoUrl = placeImageUrl?.takeIf { it.isNotBlank() }
+            var photoLoaded by remember(photoUrl) { mutableStateOf(false) }
+            val onPhoto = photoUrl != null && photoLoaded
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(if (photoUrl != null) Color.White else mood.blush.copy(alpha = 0.65f)),
             ) {
+                if (photoUrl != null) {
+                    AsyncImage(
+                        model = signedMediaImageRequest(context, photoUrl),
+                        contentDescription = placeName,
+                        modifier = Modifier.matchParentSize(),
+                        contentScale = ContentScale.Crop,
+                        onSuccess = { photoLoaded = true },
+                        onError = { photoLoaded = false },
+                    )
+                    if (onPhoto) {
+                        Box(
+                            Modifier
+                                .matchParentSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color.Black.copy(alpha = 0.22f), Color(0xFF4A2A32).copy(alpha = 0.55f)),
+                                    ),
+                                ),
+                        )
+                    }
+                }
                 Row(
                     Modifier.padding(20.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     Box(
-                        Modifier.size(52.dp).background(Color.White.copy(alpha = 0.7f), CircleShape),
+                        Modifier
+                            .size(52.dp)
+                            .background(
+                                if (onPhoto) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.7f),
+                                CircleShape,
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Rounded.Place, null, tint = mood.soft)
+                        Icon(Icons.Rounded.Place, null, tint = if (onPhoto) Color.White else mood.soft)
                     }
                     Column {
-                        Text("去哪玩 · 待完成邀约", style = MaterialTheme.typography.labelSmall, color = mood.soft)
+                        Text(
+                            "去哪玩 · 待完成邀约",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (onPhoto) Color.White.copy(alpha = 0.78f) else mood.soft,
+                        )
                         Text(
                             placeName,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = mood.accent,
+                            color = if (onPhoto) Color.White else mood.accent,
                         )
                         if (area.isNotBlank()) {
-                            Text(area, style = MaterialTheme.typography.bodySmall, color = mood.stone)
+                            Text(
+                                area,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (onPhoto) Color.White.copy(alpha = 0.7f) else mood.stone,
+                            )
                         }
                         if (address.isNotBlank()) {
                             Text(
                                 address,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = mood.stone,
+                                color = if (onPhoto) Color.White.copy(alpha = 0.7f) else mood.stone,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -853,7 +892,7 @@ fun OutingMemoryScreen(
                 supportingText = "优先使用草稿日期，可手动修改",
             )
             OutlinedButton(
-                onClick = { confirmAbandon = true },
+                onClick = { confirmDeleteDraft = true },
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
@@ -862,7 +901,7 @@ fun OutingMemoryScreen(
             ) {
                 Icon(Icons.Rounded.Delete, null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("取消这次邀约")
+                Text("删除这次时光记录")
             }
         }
     }
@@ -895,25 +934,25 @@ fun OutingMemoryScreen(
         )
     }
 
-    if (confirmAbandon) {
+    if (confirmDeleteDraft) {
         AlertDialog(
-            onDismissRequest = { confirmAbandon = false },
+            onDismissRequest = { confirmDeleteDraft = false },
             shape = RoundedCornerShape(28.dp),
             containerColor = mood.background,
-            title = { Text("取消这次邀约？") },
-            text = { Text("取消后会通知对方，这次邀约的时光草稿也会一并删除。", color = mood.stone) },
+            title = { Text("删除这次时光记录？") },
+            text = { Text("只会删除这条时光草稿，邀约本身会保留，之后可以重新补记。", color = mood.stone) },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        confirmAbandon = false
-                        viewModel.abandon(inviteId, onClose)
+                        confirmDeleteDraft = false
+                        viewModel.deleteDraft(mediaId, onClose)
                     },
                     colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFC45C5C)),
-                ) { Text("取消邀约") }
+                ) { Text("删除") }
             },
             dismissButton = {
                 TextButton(
-                    onClick = { confirmAbandon = false },
+                    onClick = { confirmDeleteDraft = false },
                     colors = ButtonDefaults.textButtonColors(contentColor = mood.stone),
                 ) { Text("再想想") }
             },

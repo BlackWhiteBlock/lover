@@ -77,10 +77,8 @@ export function mimeCompatible(expected: string, actual: string | undefined): bo
   if (expected === actual) return true;
   // 华为等机型常把 mp4 报成 3gpp，七牛 detectMime 也可能与客户端不一致
   if (expected.startsWith('video/') && actual.startsWith('video/')) return true;
-  if (
-    (expected === 'image/jpeg' || expected === 'image/jpg')
-    && (actual === 'image/jpeg' || actual === 'image/jpg')
-  ) return true;
+  // 相册/PhotoPicker 可能把 HEIC 转码成 JPEG（或申报与探测不一致），图片之间互认
+  if (expected.startsWith('image/') && actual.startsWith('image/')) return true;
   return false;
 }
 

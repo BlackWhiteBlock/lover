@@ -106,9 +106,11 @@ export class QiniuStorageProvider implements StorageProvider {
     // 视频若申报过小，精确 fsizeLimit 会让七牛直接 413，故视频放宽到业务上限。
     const isVideo = input.mimeType.startsWith('video/');
     const slack = Math.max(256 * 1024, Math.ceil(input.sizeBytes * 0.02));
+    // 图片同样按白名单放宽：部分机型申报 MIME 与实际字节不一致（如相册把 HEIC 转码成 JPEG），
+    // 精确 mimeLimit + detectMime 会直接拒绝纯图片上传。
     const mimeLimit = isVideo
       ? 'video/mp4;video/quicktime;video/3gpp;video/3gpp2;video/webm;video/x-matroska'
-      : input.mimeType;
+      : 'image/jpeg;image/png;image/webp;image/heic;image/heif';
     const policy = new qiniu.rs.PutPolicy({
       scope: `${this.bucket}:${input.objectKey}`,
       expires: this.config.storage.tokenTtlSeconds,

@@ -61,7 +61,7 @@ test('qiniu upload policy pins bucket:key, insert-only key, and tolerates size/M
   assert.equal(policy.saveKey, objectKey);
   assert.ok(policy.fsizeMin <= 12345);
   assert.ok(policy.fsizeLimit >= 12345);
-  assert.equal(policy.mimeLimit, 'image/jpeg');
+  assert.equal(policy.mimeLimit, 'image/jpeg;image/png;image/webp;image/heic;image/heif');
   assert.equal('endUser' in policy, false);
   assert.deepEqual(grant.uploadFields, { key: objectKey });
 
@@ -122,8 +122,15 @@ test('completion validation rejects qiniu size and MIME mismatches', () => {
     () => validateStoredObject(asset, { ...valid, sizeBytes: 99 + 256 * 1024 + 1 }),
     (error: any) => error.code === 'SIZE_MISMATCH',
   );
+  // 图片之间互认：部分机型申报 HEIC 但实际上传 JPEG（相册转码）
+  assert.doesNotThrow(() => validateStoredObject(asset, { ...valid, mimeType: 'image/png' }));
+  assert.doesNotThrow(() => validateStoredObject(
+    { provider: 'qiniu', expectedSize: 99, mimeType: 'image/heic' },
+    { sizeBytes: 99, mimeType: 'image/jpeg' },
+  ));
+  // 图片与视频跨类型仍拒绝
   assert.throws(
-    () => validateStoredObject(asset, { ...valid, mimeType: 'image/png' }),
+    () => validateStoredObject(asset, { ...valid, mimeType: 'video/mp4' }),
     (error: any) => error.code === 'MIME_MISMATCH',
   );
   assert.doesNotThrow(() => validateStoredObject(

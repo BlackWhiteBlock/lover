@@ -39,7 +39,7 @@ class AssetUploader @Inject constructor(
                     val responseBody = response.body?.string().orEmpty()
                     throw BackendException(
                         "UPLOAD_FAILED",
-                        uploadError(response.code, responseBody),
+                        uploadError(response.code, responseBody, fileBody.contentType()?.type == "video"),
                     )
                 }
             }
@@ -78,7 +78,7 @@ class AssetUploader @Inject constructor(
         return request.post(multipart.build()).build()
     }
 
-    private fun uploadError(code: Int, body: String): String {
+    private fun uploadError(code: Int, body: String, isVideo: Boolean): String {
         if (code == 413) {
             return "上传被拒绝（413）：文件过大。若走服务器中转请把 Nginx client_max_body_size 调到 300m；也可压缩后再试"
         }
@@ -93,9 +93,11 @@ class AssetUploader @Inject constructor(
             parsed == null -> "媒体上传失败（$code）"
             parsed.contains("size", ignoreCase = true) ||
                 parsed.contains("fsize", ignoreCase = true) ->
-                "视频大小校验失败，请重试或换一段较短视频"
+                if (isVideo) "视频大小校验失败，请重试或换一段较短视频"
+                else "图片大小校验失败，请重试或换一张图片"
             parsed.contains("mime", ignoreCase = true) ->
-                "不支持该视频格式，请转换为常见 MP4 后再试"
+                if (isVideo) "不支持该视频格式，请转换为常见 MP4 后再试"
+                else "图片格式校验未通过，请换一张 JPG/PNG 照片后再试"
             else -> parsed
         }
     }
