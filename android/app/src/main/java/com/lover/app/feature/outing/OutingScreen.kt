@@ -151,7 +151,8 @@ fun OutingScreen(
     val visited by viewModel.visited.collectAsStateWithLifecycle()
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
     val busy by viewModel.busy.collectAsStateWithLifecycle()
-    val invite = state.currentOuting?.takeIf { it.status == "pending" }
+    val myPending = state.pendingOutings.filter { it.role == "initiator" }
+    val invite = state.pendingOutings.firstOrNull { it.role == "recipient" }
     var drawn by remember { mutableStateOf<String?>(null) }
     var seen by remember { mutableStateOf(setOf<String>()) }
     var category by remember { mutableStateOf("") }
@@ -284,7 +285,7 @@ fun OutingScreen(
     val outingMe = state.user
     val outingPartner = state.couple?.members?.firstOrNull { it.id != outingMe?.id }
     var composing by rememberSaveable { mutableStateOf(false) }
-    val showDraw = invite == null && (upcoming.isEmpty() || composing)
+    val showDraw = invite == null && ((upcoming.isEmpty() && myPending.isEmpty()) || composing)
     var showHistory by remember { mutableStateOf(false) }
     var showFavorites by remember { mutableStateOf(false) }
     var completeTarget by remember { mutableStateOf<PendingOutingMemory?>(null) }
@@ -387,7 +388,7 @@ fun OutingScreen(
             )
         }
         Spacer(modifier = Modifier.height(12.dp))
-        if (invite == null && upcoming.isNotEmpty()) {
+        if (invite == null && (upcoming.isNotEmpty() || myPending.isNotEmpty())) {
             PlanAction(text = if (composing) "收起" else "新建要约", onClick = { composing = !composing })
             Spacer(modifier = Modifier.height(16.dp))
         }
@@ -527,15 +528,22 @@ fun OutingScreen(
                 onAccept = { viewModel.accept(invite.id) },
                 onDecline = { viewModel.decline(invite.id) },
             )
-            invite != null -> WaitingStage(
-                invite = invite,
-                busy = busy,
-                onCancel = { viewModel.cancel(invite.id) },
-            )
         }
-        if (invite == null && upcoming.isNotEmpty()) {
+        if (invite == null && (upcoming.isNotEmpty() || myPending.isNotEmpty())) {
             Spacer(modifier = Modifier.height(16.dp))
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                myPending.forEach { pending ->
+                    OutingInviteCard(
+                        invite = pending,
+                        inviterNickname = outingMe?.nickname ?: "TA",
+                        inviterAvatarUrl = outingMe?.avatarUrl,
+                        busy = busy,
+                        onAccept = {},
+                        onDecline = {},
+                        onCancel = { viewModel.cancel(pending.id) },
+                        onOpen = {},
+                    )
+                }
                 upcoming.forEach { memory ->
                     AgreedPlanCard(
                         place = planPlace(memory, places),
@@ -794,22 +802,6 @@ private fun FilterChoice(label: String, checked: Boolean, onClick: () -> Unit) {
             color = if (checked) mood.accent else mood.stone,
             style = MaterialTheme.typography.bodyMedium,
         )
-    }
-}
-
-@Composable
-private fun WaitingStage(invite: OutingInvite, busy: Boolean, onCancel: () -> Unit) {
-    PlaceCard(place = invite.place, idle = "")
-    MeetWhen(invite.meetAt)
-    Spacer(modifier = Modifier.height(16.dp))
-    Text(
-        "已邀请，等 TA 回应",
-        modifier = Modifier.fillMaxWidth(),
-        textAlign = TextAlign.Center,
-        color = LocalMood.current.stone,
-    )
-    TextButton(onClick = onCancel, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-        Text("取消邀请", color = LocalMood.current.stone)
     }
 }
 
@@ -2238,7 +2230,15 @@ private fun OutingHistoryScreen(
                 shape = RoundedCornerShape(28.dp),
                 containerColor = mood.background,
                 title = { Text("取消这次邀约？") },
-                text = { Text("取消后会通知对方，这次邀约的时光草稿也会一并删除。") },
+                text = {
+                    Text(
+                        if (target.status == "pending") {
+                            "取消后会通知对方，这条邀约不再等待回应。"
+                        } else {
+                            "取消后会通知对方，这次邀约的时光草稿也会一并删除。"
+                        },
+                    )
+                },
                 confirmButton = {
                     TextButton(
                         onClick = {
@@ -2365,7 +2365,9 @@ private fun OutingHistoryCard(item: OutingHistoryItem, busy: Boolean, onCancel: 
                     color = metaColor,
                     style = MaterialTheme.typography.labelSmall,
                 )
-                if (item.status == "accepted" && item.completedAt == null) {
+                if ((item.status == "accepted" && item.completedAt == null) ||
+                    (item.status == "pending" && item.role == "initiator")
+                ) {
                     TextButton(
                         onClick = onCancel,
                         enabled = !busy,

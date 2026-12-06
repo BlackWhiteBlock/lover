@@ -80,6 +80,7 @@ export const additionalOpenApiPaths = {
     ...ok('收藏我们喜欢的地址', 'post'),
   },
   '/api/outings/current': ok('当前待处理邀约'),
+  '/api/outings/pending': ok('待回应邀约列表'),
   '/api/outings/history': ok('邀约记录'),
   '/api/outings/pending-memories': ok('待补全出行时光'),
   '/api/outings/here': ok('当前位置街道', 'post'),

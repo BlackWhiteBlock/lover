@@ -955,11 +955,12 @@ class AppRepository @Inject constructor(
 
     suspend fun refreshOutingState(linked: Boolean = tokenStore.snapshot.linked) {
         if (!linked) {
-            tokenStore.update { it.copy(currentOuting = null, pendingOutingMemories = emptyList()) }
+            tokenStore.update { it.copy(currentOuting = null, pendingOutingMemories = emptyList(), pendingOutings = emptyList()) }
             return
         }
         val current = runCatching { call { api.currentOuting() } }
         val pending = runCatching { call { api.pendingOutingMemories() } }
+        val pendings = runCatching { call { api.pendingOutings() } }
         tokenStore.update {
             it.copy(
                 currentOuting = if (current.isSuccess) current.getOrNull()?.invite else it.currentOuting,
@@ -967,6 +968,11 @@ class AppRepository @Inject constructor(
                     pending.getOrNull()?.items.orEmpty()
                 } else {
                     it.pendingOutingMemories
+                },
+                pendingOutings = if (pendings.isSuccess) {
+                    pendings.getOrNull()?.items.orEmpty()
+                } else {
+                    it.pendingOutings
                 },
             )
         }

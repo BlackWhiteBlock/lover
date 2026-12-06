@@ -353,6 +353,19 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
     return { invite: row ? await presentInvite(context, row, request.user.id) : null };
   });
 
+  app.get('/api/outings/pending', { preHandler: auth }, async (request) => {
+    const link = await requireLink(context, request.user.id);
+    const result = await db.query<InviteRow>(
+      `${inviteSelect}
+       where i.couple_link_id = $1 and i.status = 'pending'
+       order by i.created_at desc`,
+      [link.id],
+    );
+    return {
+      items: await Promise.all(result.rows.map((row) => presentInvite(context, row, request.user.id))),
+    };
+  });
+
   app.get('/api/outings/pending-memories', { preHandler: auth }, async (request) => {
     const link = await requireLink(context, request.user.id);
     const result = await db.query<{

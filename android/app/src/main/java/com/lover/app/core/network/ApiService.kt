@@ -229,6 +229,9 @@ interface ApiService {
     @GET("api/outings/current")
     suspend fun currentOuting(): CurrentOutingResponse
 
+    @GET("api/outings/pending")
+    suspend fun pendingOutings(): OutingPendingList
+
     @GET("api/outings/history")
     suspend fun outingHistory(): OutingHistoryResponse
 

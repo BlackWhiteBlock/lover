@@ -196,6 +196,7 @@ data class AppState(
     val media: List<MediaItem> = emptyList(),
     val currentOuting: OutingInvite? = null,
     val pendingOutingMemories: List<PendingOutingMemory> = emptyList(),
+    val pendingOutings: List<OutingInvite> = emptyList(),
     val anniversaries: List<Anniversary> = emptyList(),
     val letters: List<Letter> = emptyList(),
     val loading: Boolean = false,
@@ -510,6 +511,9 @@ data class OutingInvite(
 
 @Serializable
 data class CurrentOutingResponse(val invite: OutingInvite? = null)
+
+@Serializable
+data class OutingPendingList(val items: List<OutingInvite> = emptyList())
 
 @Serializable
 data class OutingHistoryItem(
