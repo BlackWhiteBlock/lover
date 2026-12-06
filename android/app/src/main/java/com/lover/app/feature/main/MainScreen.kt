@@ -809,11 +809,15 @@ private fun HomePage(
             ) {
                 val invite = cardInvite ?: renderedInvite
                 if (invite != null) {
+                    // 待回应只展示邀约方头像：我发起显示我，对方发起显示对方
+                    val inviterIsMe = invite.role == "initiator"
+                    val inviterNickname = (if (inviterIsMe) state.user?.nickname else outingPartner?.nickname) ?: "TA"
+                    val inviterAvatarUrl = if (inviterIsMe) state.user?.avatarUrl else outingPartner?.avatarUrl
                     Column {
                         OutingInviteCard(
                             invite = invite,
-                            partnerNickname = outingPartner?.nickname ?: "TA",
-                            partnerAvatarUrl = outingPartner?.avatarUrl,
+                            inviterNickname = inviterNickname,
+                            inviterAvatarUrl = inviterAvatarUrl,
                             busy = outingBusy,
                             onAccept = { onAcceptOuting(invite.id) },
                             onDecline = { onDeclineOuting(invite.id) },

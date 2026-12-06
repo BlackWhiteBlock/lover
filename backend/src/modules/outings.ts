@@ -297,6 +297,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
       placeId: string;
       placeName: string;
       area: string;
+      address: string;
       imageKey: string | null;
       imageMime: string | null;
       meetAt: Date | string | null;
@@ -305,7 +306,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
       completedAt: Date | string | null;
     }>(
       `select i.id, i.status, i.initiator_id as "initiatorId", i.recipient_id as "recipientId",
-              p.id as "placeId", p.name as "placeName", p.area, ${placeImageColumns},
+              p.id as "placeId", p.name as "placeName", p.area, p.address, ${placeImageColumns},
               i.meet_at as "meetAt", i.created_at as "createdAt", i.resolved_at as "resolvedAt",
               m.outing_completed_at as "completedAt"
        from outing_invites i
@@ -323,6 +324,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
       role: outingRole(row.initiatorId, row.recipientId, request.user.id) ?? 'recipient',
       placeName: row.placeName,
       area: row.area,
+      address: row.address,
       meetAt: isoOrNull(row.meetAt),
       createdAt: isoOrEmpty(row.createdAt),
       resolvedAt: isoOrNull(row.resolvedAt),

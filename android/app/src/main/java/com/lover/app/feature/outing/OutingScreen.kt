@@ -281,6 +281,8 @@ fun OutingScreen(
 
     val mood = LocalMood.current
     val upcoming = state.pendingOutingMemories.sortedBy { planSortKey(it) }
+    val outingMe = state.user
+    val outingPartner = state.couple?.members?.firstOrNull { it.id != outingMe?.id }
     var composing by rememberSaveable { mutableStateOf(false) }
     val showDraw = invite == null && (upcoming.isEmpty() || composing)
     var showHistory by remember { mutableStateOf(false) }
@@ -387,7 +389,14 @@ fun OutingScreen(
         if (invite == null && upcoming.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 upcoming.forEach { memory ->
-                    AgreedPlanCard(place = planPlace(memory, places), whenText = planWhen(memory))
+                    AgreedPlanCard(
+                        place = planPlace(memory, places),
+                        whenText = planWhen(memory),
+                        meNickname = outingMe?.nickname ?: "",
+                        meAvatarUrl = outingMe?.avatarUrl,
+                        partnerNickname = outingPartner?.nickname ?: "",
+                        partnerAvatarUrl = outingPartner?.avatarUrl,
+                    )
                 }
             }
             Spacer(modifier = Modifier.height(14.dp))
@@ -920,7 +929,14 @@ private fun PlaceCard(place: OutingPlace?, idle: String, distance: String? = nul
 }
 
 @Composable
-private fun AgreedPlanCard(place: OutingPlace, whenText: String) {
+private fun AgreedPlanCard(
+    place: OutingPlace,
+    whenText: String,
+    meNickname: String,
+    meAvatarUrl: String?,
+    partnerNickname: String,
+    partnerAvatarUrl: String?,
+) {
     val mood = LocalMood.current
     var showNote by remember(place.id) { mutableStateOf(false) }
     val detail = listOf(whenText, place.area).filter { it.isNotBlank() }.joinToString(" · ")
@@ -963,7 +979,19 @@ private fun AgreedPlanCard(place: OutingPlace, whenText: String) {
                 .align(Alignment.BottomStart)
                 .padding(start = 22.dp, end = 22.dp, bottom = 20.dp),
         ) {
-            Text("约定好了", color = Color.White.copy(alpha = 0.82f), style = MaterialTheme.typography.labelSmall)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // 双人叠放小头像（白环保证照片上的对比度），与「我们」页双圆像同族
+                Box(Modifier.width(56.dp).height(32.dp)) {
+                    Box(Modifier.align(Alignment.CenterStart)) {
+                        InviteAvatar(nickname = meNickname, avatarUrl = meAvatarUrl)
+                    }
+                    Box(Modifier.align(Alignment.CenterEnd)) {
+                        InviteAvatar(nickname = partnerNickname, avatarUrl = partnerAvatarUrl)
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                Text("约定好了", color = Color.White.copy(alpha = 0.82f), style = MaterialTheme.typography.labelSmall)
+            }
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 place.name,
@@ -1061,8 +1089,8 @@ private fun RoseButton(text: String, enabled: Boolean, onClick: () -> Unit) {
 @Composable
 internal fun OutingInviteCard(
     invite: OutingInvite,
-    partnerNickname: String,
-    partnerAvatarUrl: String?,
+    inviterNickname: String,
+    inviterAvatarUrl: String?,
     busy: Boolean,
     onAccept: () -> Unit,
     onDecline: () -> Unit,
@@ -1071,7 +1099,7 @@ internal fun OutingInviteCard(
     modifier: Modifier = Modifier,
 ) {
     val mood = LocalMood.current
-    val nickname = partnerNickname.trim().ifBlank { "TA" }
+    val nickname = inviterNickname.trim().ifBlank { "TA" }
     AnimatedContent(
         targetState = invite.status == "accepted",
         transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(220)) },
@@ -1180,7 +1208,7 @@ internal fun OutingInviteCard(
                         .padding(horizontal = 18.dp, vertical = 16.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        InviteAvatar(nickname = nickname, avatarUrl = partnerAvatarUrl)
+                        InviteAvatar(nickname = nickname, avatarUrl = inviterAvatarUrl)
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
@@ -1229,6 +1257,16 @@ internal fun OutingInviteCard(
                             style = MaterialTheme.typography.bodySmall,
                             color = metaColor,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (invite.place.address.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            invite.place.address,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = metaColor,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -2180,7 +2218,6 @@ private fun OutingHistoryCard(item: OutingHistoryItem, busy: Boolean, onCancel: 
     var photoLoaded by remember(photoUrl) { mutableStateOf(false) }
     val onPhoto = photoUrl != null && photoLoaded
     val nameColor = if (onPhoto) Color.White else mood.accent
-    val statusColor = if (onPhoto) Color.White.copy(alpha = 0.92f) else mood.accent
     val actionColor = if (onPhoto) Color.White.copy(alpha = 0.78f) else mood.stone
     val metaColor = if (onPhoto) Color.White.copy(alpha = 0.7f) else mood.stone
     val meetColor = if (onPhoto) Color.White.copy(alpha = 0.9f) else mood.accent
@@ -2216,32 +2253,35 @@ private fun OutingHistoryCard(item: OutingHistoryItem, busy: Boolean, onCancel: 
                 .fillMaxWidth()
                 .padding(horizontal = 18.dp, vertical = 16.dp),
         ) {
+            val (chipBg, chipFg) = when (item.status) {
+                "accepted" -> mood.soft to Color.White
+                "pending" -> (if (onPhoto) Color.White.copy(alpha = 0.22f) else mood.blush) to
+                    (if (onPhoto) Color.White else mood.accent)
+                else -> (if (onPhoto) Color.Black.copy(alpha = 0.28f) else Color(0xFFEDE7E4)) to
+                    (if (onPhoto) Color.White.copy(alpha = 0.85f) else mood.stone)
+            }
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     item.placeName,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 600),
                     color = nameColor,
                     style = MaterialTheme.typography.titleLarge,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     outingStatusLine(item.role, item.status),
-                    color = statusColor,
-                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(chipBg)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    color = chipFg,
+                    style = MaterialTheme.typography.labelMedium,
                 )
-                if (item.status == "accepted" && item.completedAt == null) {
-                    TextButton(
-                        onClick = onCancel,
-                        enabled = !busy,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    ) {
-                        Text("取消邀约", color = actionColor, style = MaterialTheme.typography.labelLarge)
-                    }
-                }
             }
             if (item.area.isNotBlank()) {
                 Text(
@@ -2249,6 +2289,16 @@ private fun OutingHistoryCard(item: OutingHistoryItem, busy: Boolean, onCancel: 
                     modifier = Modifier.padding(top = 4.dp),
                     color = metaColor,
                     style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            if (item.address.isNotBlank()) {
+                Text(
+                    item.address,
+                    modifier = Modifier.padding(top = 2.dp),
+                    color = metaColor,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             formatMeetAt(item.meetAt)?.let { whenText ->
@@ -2259,13 +2309,25 @@ private fun OutingHistoryCard(item: OutingHistoryItem, busy: Boolean, onCancel: 
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
-            formatMeetAt(item.createdAt)?.let { whenText ->
+            Row(
+                modifier = Modifier.padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
-                    "发起于 $whenText",
-                    modifier = Modifier.padding(top = 4.dp),
+                    formatMeetAt(item.createdAt)?.let { "发起于 $it" } ?: "",
+                    modifier = Modifier.weight(1f),
                     color = metaColor,
                     style = MaterialTheme.typography.labelSmall,
                 )
+                if (item.status == "accepted" && item.completedAt == null) {
+                    TextButton(
+                        onClick = onCancel,
+                        enabled = !busy,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    ) {
+                        Text("取消邀约", color = actionColor, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
             }
             if (item.status == "cancelled") {
                 formatMeetAt(item.resolvedAt)?.let { whenText ->

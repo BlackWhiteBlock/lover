@@ -518,6 +518,7 @@ data class OutingHistoryItem(
     val role: String = "",
     val placeName: String = "",
     val area: String = "",
+    val address: String = "",
     val meetAt: String? = null,
     val createdAt: String = "",
     val resolvedAt: String? = null,
