@@ -182,5 +182,6 @@ test('migration executor orders all real migrations', async () => {
     '035_review_login_and_sms_guard.sql',
     '036_push_ios.sql',
     '037_outing_accepted_at.sql',
+    '038_outing_limits_and_completed.sql',
   ]);
 });

@@ -271,7 +271,7 @@ fun MainScreen(
                             onCancelOuting = { viewModel.cancelOuting(it) },
                         )
                         MainTab.TIMELINE -> TimelinePage(
-                            pendingOutings = state.pendingOutingMemories,
+                            pendingOutings = state.pendingOutingMemories.filter { it.mediaItemId.isNotBlank() },
                             onOpenOuting = { outingMemory = it },
                             media = state.media,
                             pendingUploads = pendingUploads,

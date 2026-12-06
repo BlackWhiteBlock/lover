@@ -308,7 +308,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
       `select i.id, i.status, i.initiator_id as "initiatorId", i.recipient_id as "recipientId",
               p.id as "placeId", p.name as "placeName", p.area, p.address, ${placeImageColumns},
               i.meet_at as "meetAt", i.created_at as "createdAt", i.resolved_at as "resolvedAt",
-              m.outing_completed_at as "completedAt"
+              coalesce(i.completed_at, m.outing_completed_at) as "completedAt"
        from outing_invites i
        join outing_places p on p.id = i.place_id
        left join media_items m on m.id = i.media_item_id
@@ -344,7 +344,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
       `${inviteSelect}
        where i.couple_link_id = $1
          and (i.status = 'pending'
-              or (i.status = 'accepted' and m.outing_completed_at is null))
+              or (i.status = 'accepted' and i.completed_at is null))
        order by case when i.status = 'pending' then 0 else 1 end, i.created_at desc
        limit 1`,
       [link.id],
@@ -357,7 +357,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
     const link = await requireLink(context, request.user.id);
     const result = await db.query<{
       id: string;
-      mediaItemId: string;
+      mediaItemId: string | null;
       placeId: string;
       placeName: string;
       blurb: string;
@@ -365,7 +365,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
       area: string;
       address: string;
       city: string;
-      mediaDate: string;
+      mediaDate: string | null;
       meetAt: Date | string | null;
       caption: string;
       assetCount: number;
@@ -379,18 +379,17 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
               ${placeImageColumns}
        from outing_invites i
        join outing_places p on p.id = i.place_id
-       join media_items m on m.id = i.media_item_id
+       left join media_items m on m.id = i.media_item_id
        where i.couple_link_id = $1
          and i.status = 'accepted'
-         and m.origin = 'outing'
-         and m.outing_completed_at is null
+         and i.completed_at is null
        order by i.meet_at asc nulls last, i.created_at desc`,
       [link.id],
     );
     return {
       items: await Promise.all(result.rows.map(async (row) => ({
         id: row.id,
-        mediaItemId: row.mediaItemId,
+        mediaItemId: row.mediaItemId ?? '',
         placeId: row.placeId,
         placeName: row.placeName,
         blurb: row.blurb ?? '',
@@ -398,7 +397,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
         area: row.area ?? '',
         address: row.address ?? '',
         city: row.city,
-        mediaDate: row.mediaDate,
+        mediaDate: row.mediaDate ?? '',
         meetAt: isoOrNull(row.meetAt),
         caption: row.caption ?? '',
         assetCount: row.assetCount,
@@ -431,8 +430,19 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
     );
     if (!place.rows[0]) throw notFound('地点不存在');
     const recipientId = partnerIdFromLink(link, request.user.id);
-    try {
-      const created = await db.query<InviteRow>(
+    const invite = await db.transaction(async (client) => {
+      // 锁空间行串行化并发创建，保证计数上限不被竞态突破
+      await client.query(`select 1 from couple_links where id = $1 for update`, [link.id]);
+      const tally = await client.query<{ pending: number; active: number }>(
+        `select count(*) filter (where status = 'pending')::int as pending,
+                count(*) filter (where status = 'accepted' and completed_at is null)::int as active
+         from outing_invites where couple_link_id = $1`,
+        [link.id],
+      );
+      const counts = tally.rows[0]!;
+      if (counts.pending >= 3) throw conflict('OUTING_PENDING_LIMIT', '待回应的邀约最多 3 个，先处理一条吧');
+      if (counts.active >= 3) throw conflict('OUTING_ACTIVE_LIMIT', '待完成的约定最多 3 个，先完成或取消一条吧');
+      const created = await client.query<InviteRow>(
         `with inserted as (
            insert into outing_invites(couple_link_id, initiator_id, recipient_id, place_id, record_memory, meet_at)
            values ($1, $2, $3, $4, $5, $6)
@@ -447,16 +457,11 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
          join outing_places p on p.id = i.place_id`,
         [link.id, request.user.id, recipientId, input.placeId, input.recordMemory, meetAt],
       );
-      const invite = created.rows[0]!;
-      const placeName = place.rows[0]?.name ?? '';
-      await tellPartner(context, request.user.id, request.user.nickname, link, invite.id, 'invited', placeName);
-      return reply.code(201).send(await presentInvite(context, invite, request.user.id));
-    } catch (error) {
-      if (isUniqueViolation(error)) {
-        throw conflict('OUTING_PENDING', '已经有一条邀约在等回应');
-      }
-      throw error;
-    }
+      return created.rows[0]!;
+    });
+    const placeName = place.rows[0]?.name ?? '';
+    await tellPartner(context, request.user.id, request.user.nickname, link, invite.id, 'invited', placeName);
+    return reply.code(201).send(await presentInvite(context, invite, request.user.id));
   });
 
   app.post('/api/outings/:id/cancel', { preHandler: auth }, async (request) => {
@@ -510,6 +515,15 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
         if (!row) throw notFound('邀约不存在');
         if (row.recipientId !== request.user.id) throw forbidden('只有被邀请的一方可以接受');
         if (row.status !== 'pending') throw conflict('OUTING_CLOSED', '邀约已处理');
+        await client.query(`select 1 from couple_links where id = $1 for update`, [link.id]);
+        const active = await client.query<{ n: number }>(
+          `select count(*)::int as n from outing_invites
+           where couple_link_id = $1 and status = 'accepted' and completed_at is null`,
+          [link.id],
+        );
+        if ((active.rows[0]?.n ?? 0) >= 3) {
+          throw conflict('OUTING_ACTIVE_LIMIT', '待完成的约定最多 3 个，先完成或取消一条吧');
+        }
         if (!row.recordMemory) {
           const updated = await client.query(
             `update outing_invites
@@ -566,20 +580,21 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
       address: string;
       assetCount: number;
       completedAt: Date | null;
+      inviteCompletedAt: Date | null;
     }>(
       `select i.initiator_id as "initiatorId", i.recipient_id as "recipientId", i.status,
               i.media_item_id as "mediaItemId", i.place_id as "placeId",
               p.name as "placeName", p.city, p.area, p.address,
-              m.outing_completed_at as "completedAt",
+              m.outing_completed_at as "completedAt", i.completed_at as "inviteCompletedAt",
               (select count(*)::int from media_item_assets a where a.media_item_id = m.id) as "assetCount"
        from outing_invites i
-       join media_items m on m.id = i.media_item_id
+       left join media_items m on m.id = i.media_item_id
        join outing_places p on p.id = i.place_id
        where i.id = $1 and i.couple_link_id = $2`,
       [id, link.id],
     );
     const row = found.rows[0];
-    if (!row || row.status !== 'accepted' || !row.mediaItemId) throw notFound('邀约时光不存在');
+    if (!row || row.status !== 'accepted') throw notFound('邀约不存在');
     if (!outingRole(row.initiatorId, row.recipientId, request.user.id)) throw forbidden();
     const saved = await db.query(
       `select 1 from outing_place_favorites where couple_link_id = $1 and place_id = $2`,
@@ -588,7 +603,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
     const favorited = (saved.rowCount ?? 0) > 0;
     const done = {
       ok: true,
-      mediaItemId: row.mediaItemId,
+      mediaItemId: row.mediaItemId ?? '',
       placeId: row.placeId,
       placeName: row.placeName,
       city: row.city,
@@ -596,7 +611,16 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
       address: row.address,
       favorited,
     };
-    if (row.completedAt) return done;
+    if (row.completedAt || row.inviteCompletedAt) return done;
+    if (!row.mediaItemId) {
+      // 没有时光草稿的邀约：完成时间直接记在邀约自身上
+      await db.query(
+        `update outing_invites set completed_at = now()
+         where id = $1 and status = 'accepted' and completed_at is null`,
+        [id],
+      );
+      return done;
+    }
     if (!canCompleteOuting(row.assetCount)) {
       throw badRequest('OUTING_NEEDS_MEDIA', '先补上一张照片或一段视频，再完成这次时光');
     }
@@ -604,6 +628,10 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
       `update media_items set outing_completed_at = now(), updated_at = now()
        where id = $1 and origin = 'outing' and outing_completed_at is null`,
       [row.mediaItemId],
+    );
+    await db.query(
+      `update outing_invites set completed_at = now() where id = $1 and completed_at is null`,
+      [id],
     );
     return done;
   });
@@ -619,7 +647,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
       completedAt: Date | null;
     }>(
       `select i.initiator_id as "initiatorId", i.recipient_id as "recipientId", i.status,
-              i.media_item_id as "mediaItemId", m.outing_completed_at as "completedAt"
+              i.media_item_id as "mediaItemId", coalesce(i.completed_at, m.outing_completed_at) as "completedAt"
        from outing_invites i
        left join media_items m on m.id = i.media_item_id
        where i.id = $1 and i.couple_link_id = $2`,

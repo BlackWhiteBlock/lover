@@ -287,6 +287,7 @@ fun OutingScreen(
     val showDraw = invite == null && (upcoming.isEmpty() || composing)
     var showHistory by remember { mutableStateOf(false) }
     var showFavorites by remember { mutableStateOf(false) }
+    var completeTarget by remember { mutableStateOf<PendingOutingMemory?>(null) }
     if (showHistory) {
         OutingHistoryScreen(onClose = { showHistory = false }, viewModel = viewModel)
         return
@@ -387,19 +388,6 @@ fun OutingScreen(
         }
         Spacer(modifier = Modifier.height(12.dp))
         if (invite == null && upcoming.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                upcoming.forEach { memory ->
-                    AgreedPlanCard(
-                        place = planPlace(memory, places),
-                        whenText = planWhen(memory),
-                        meNickname = outingMe?.nickname ?: "",
-                        meAvatarUrl = outingMe?.avatarUrl,
-                        partnerNickname = outingPartner?.nickname ?: "",
-                        partnerAvatarUrl = outingPartner?.avatarUrl,
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(14.dp))
             PlanAction(text = if (composing) "收起" else "新建要约", onClick = { composing = !composing })
             Spacer(modifier = Modifier.height(16.dp))
         }
@@ -543,6 +531,48 @@ fun OutingScreen(
                 invite = invite,
                 busy = busy,
                 onCancel = { viewModel.cancel(invite.id) },
+            )
+        }
+        if (invite == null && upcoming.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(16.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                upcoming.forEach { memory ->
+                    AgreedPlanCard(
+                        place = planPlace(memory, places),
+                        whenText = planWhen(memory),
+                        meNickname = outingMe?.nickname ?: "",
+                        meAvatarUrl = outingMe?.avatarUrl,
+                        partnerNickname = outingPartner?.nickname ?: "",
+                        partnerAvatarUrl = outingPartner?.avatarUrl,
+                        canComplete = memory.mediaItemId.isBlank(),
+                        busy = busy,
+                        onComplete = { completeTarget = memory },
+                    )
+                }
+            }
+        }
+        val completeItem = completeTarget
+        if (completeItem != null) {
+            AlertDialog(
+                onDismissRequest = { completeTarget = null },
+                shape = RoundedCornerShape(28.dp),
+                containerColor = mood.background,
+                title = { Text("完成这次约定", color = mood.accent) },
+                text = {
+                    Text(
+                        "「${completeItem.placeName}」标记完成后会从待完成里收起，双方都不再看到这条待办。",
+                        color = mood.stone,
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        completeTarget = null
+                        viewModel.completePlan(completeItem.id)
+                    }) { Text("完成", color = mood.soft) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { completeTarget = null }) { Text("再想想", color = mood.stone) }
+                },
             )
         }
     }
@@ -936,6 +966,9 @@ private fun AgreedPlanCard(
     meAvatarUrl: String?,
     partnerNickname: String,
     partnerAvatarUrl: String?,
+    canComplete: Boolean = false,
+    busy: Boolean = false,
+    onComplete: () -> Unit = {},
 ) {
     val mood = LocalMood.current
     var showNote by remember(place.id) { mutableStateOf(false) }
@@ -1013,6 +1046,19 @@ private fun AgreedPlanCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (canComplete) {
+                Spacer(modifier = Modifier.height(10.dp))
+                TextButton(
+                    onClick = onComplete,
+                    enabled = !busy,
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .border(1.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(14.dp)),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp),
+                ) {
+                    Text("完成", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                }
             }
         }
         if (place.note.isNotBlank()) {

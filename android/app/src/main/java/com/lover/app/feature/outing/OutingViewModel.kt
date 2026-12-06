@@ -86,6 +86,11 @@ class OutingViewModel @Inject constructor(
         onDone()
     }
 
+    fun completePlan(id: String, onDone: () -> Unit = {}) = act("这次约定已完成") {
+        repository.completeOuting(id)
+        onDone()
+    }
+
     fun saveAndComplete(
         inviteId: String,
         mediaId: String,
