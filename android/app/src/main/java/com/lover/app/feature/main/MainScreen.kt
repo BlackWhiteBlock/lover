@@ -18,6 +18,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -801,94 +802,6 @@ private fun HomePage(
             )
         }
         item {
-            AnimatedVisibility(
-                visible = pendings.isNotEmpty() || acceptedFlash != null,
-                enter = fadeIn(tween(300)) +
-                    slideInVertically(tween(300)) { -it / 4 } +
-                    expandVertically(tween(300)),
-                exit = fadeOut(tween(250)) + shrinkVertically(tween(250)),
-            ) {
-                val flash = acceptedFlash
-                val invites = if (flash != null && pendings.isEmpty()) emptyList() else pendings.ifEmpty { renderedInvites }
-                if (invites.isNotEmpty()) {
-                    // 多条待回应轮播：手动滑动 + 5s 自动翻页，圆点指示当前条
-                    val pagerState = rememberPagerState(pageCount = { invites.size })
-                    LaunchedEffect(pagerState, invites.size) {
-                        if (invites.size <= 1) return@LaunchedEffect
-                        while (true) {
-                            delay(5000)
-                            if (!pagerState.isScrollInProgress) {
-                                pagerState.animateScrollToPage((pagerState.currentPage + 1) % invites.size)
-                            }
-                        }
-                    }
-                    Column {
-                        HorizontalPager(
-                            state = pagerState,
-                            pageSpacing = 12.dp,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { page ->
-                            val invite = invites[page]
-                            // 待回应只展示邀约方头像：我发起显示我，对方发起显示对方
-                            val inviterIsMe = invite.role == "initiator"
-                            val inviterNickname = (if (inviterIsMe) state.user?.nickname else outingPartner?.nickname) ?: "TA"
-                            val inviterAvatarUrl = if (inviterIsMe) state.user?.avatarUrl else outingPartner?.avatarUrl
-                            OutingInviteCard(
-                                invite = invite,
-                                inviterNickname = inviterNickname,
-                                inviterAvatarUrl = inviterAvatarUrl,
-                                busy = outingBusy,
-                                onAccept = { onAcceptOuting(invite.id) },
-                                onDecline = { onDeclineOuting(invite.id) },
-                                onCancel = { onCancelOuting(invite.id) },
-                                onOpen = onOpenOuting,
-                                modifier = Modifier.padding(horizontal = 20.dp),
-                            )
-                        }
-                        if (invites.size > 1) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.Center,
-                            ) {
-                                invites.forEachIndexed { index, _ ->
-                                    Box(
-                                        Modifier
-                                            .padding(horizontal = 3.dp)
-                                            .size(6.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                if (index == pagerState.currentPage) mood.soft else mood.softOutline,
-                                            ),
-                                    )
-                                }
-                            }
-                        }
-                        // 与鸿蒙首页 Column space 18 对齐的呼吸间距，修复与天数卡贴死
-                        Spacer(modifier = Modifier.height(18.dp))
-                    }
-                } else if (flash != null) {
-                    val inviterIsMe = flash.role == "initiator"
-                    val inviterNickname = (if (inviterIsMe) state.user?.nickname else outingPartner?.nickname) ?: "TA"
-                    val inviterAvatarUrl = if (inviterIsMe) state.user?.avatarUrl else outingPartner?.avatarUrl
-                    Column {
-                        OutingInviteCard(
-                            invite = flash,
-                            inviterNickname = inviterNickname,
-                            inviterAvatarUrl = inviterAvatarUrl,
-                            busy = outingBusy,
-                            onAccept = { onAcceptOuting(flash.id) },
-                            onDecline = { onDeclineOuting(flash.id) },
-                            onCancel = { onCancelOuting(flash.id) },
-                            onOpen = onOpenOuting,
-                            modifier = Modifier.padding(horizontal = 20.dp),
-                        )
-                        Spacer(modifier = Modifier.height(18.dp))
-                    }
-                }
-            }
-        }
-        item {
             Card(
                 modifier = Modifier
                     .padding(horizontal = 20.dp)
@@ -1000,6 +913,98 @@ private fun HomePage(
                             .alpha(0.28f),
                         size = 96.dp,
                     )
+                }
+            }
+        }
+        item {
+            AnimatedVisibility(
+                visible = pendings.isNotEmpty() || acceptedFlash != null,
+                enter = fadeIn(tween(300)) +
+                    slideInVertically(tween(300)) { -it / 4 } +
+                    expandVertically(tween(300)),
+                exit = fadeOut(tween(250)) + shrinkVertically(tween(250)),
+            ) {
+                val flash = acceptedFlash
+                val invites = if (flash != null && pendings.isEmpty()) emptyList() else pendings.ifEmpty { renderedInvites }
+                if (invites.isNotEmpty()) {
+                    // 多条待回应轮播：手动滑动 + 5s 自动翻页，圆点指示当前条
+                    val pagerState = rememberPagerState(pageCount = { invites.size })
+                    LaunchedEffect(pagerState, invites.size) {
+                        if (invites.size <= 1) return@LaunchedEffect
+                        while (true) {
+                            delay(5000)
+                            if (!pagerState.isScrollInProgress) {
+                                pagerState.animateScrollToPage(
+                                    (pagerState.currentPage + 1) % invites.size,
+                                    animationSpec = tween(900, easing = FastOutSlowInEasing),
+                                )
+                            }
+                        }
+                    }
+                    Column {
+                        Spacer(modifier = Modifier.height(18.dp))
+                        HorizontalPager(
+                            state = pagerState,
+                            pageSpacing = 12.dp,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { page ->
+                            val invite = invites[page]
+                            // 待回应只展示邀约方头像：我发起显示我，对方发起显示对方
+                            val inviterIsMe = invite.role == "initiator"
+                            val inviterNickname = (if (inviterIsMe) state.user?.nickname else outingPartner?.nickname) ?: "TA"
+                            val inviterAvatarUrl = if (inviterIsMe) state.user?.avatarUrl else outingPartner?.avatarUrl
+                            OutingInviteCard(
+                                invite = invite,
+                                inviterNickname = inviterNickname,
+                                inviterAvatarUrl = inviterAvatarUrl,
+                                busy = outingBusy,
+                                onAccept = { onAcceptOuting(invite.id) },
+                                onDecline = { onDeclineOuting(invite.id) },
+                                onCancel = { onCancelOuting(invite.id) },
+                                onOpen = onOpenOuting,
+                                modifier = Modifier.padding(horizontal = 20.dp),
+                            )
+                        }
+                        if (invites.size > 1) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                invites.forEachIndexed { index, _ ->
+                                    Box(
+                                        Modifier
+                                            .padding(horizontal = 3.dp)
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (index == pagerState.currentPage) mood.soft else mood.softOutline,
+                                            ),
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(18.dp))
+                    }
+                } else if (flash != null) {
+                    val inviterIsMe = flash.role == "initiator"
+                    val inviterNickname = (if (inviterIsMe) state.user?.nickname else outingPartner?.nickname) ?: "TA"
+                    val inviterAvatarUrl = if (inviterIsMe) state.user?.avatarUrl else outingPartner?.avatarUrl
+                    Column {
+                        Spacer(modifier = Modifier.height(18.dp))
+                        OutingInviteCard(
+                            invite = flash,
+                            inviterNickname = inviterNickname,
+                            inviterAvatarUrl = inviterAvatarUrl,
+                            busy = outingBusy,
+                            onAccept = { onAcceptOuting(flash.id) },
+                            onDecline = { onDeclineOuting(flash.id) },
+                            onCancel = { onCancelOuting(flash.id) },
+                            onOpen = onOpenOuting,
+                            modifier = Modifier.padding(horizontal = 20.dp),
+                        )
+                        Spacer(modifier = Modifier.height(18.dp))
+                    }
                 }
             }
         }

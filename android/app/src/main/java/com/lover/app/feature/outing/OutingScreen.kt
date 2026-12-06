@@ -152,7 +152,7 @@ fun OutingScreen(
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val myPending = state.pendingOutings.filter { it.role == "initiator" }
-    val invite = state.pendingOutings.firstOrNull { it.role == "recipient" }
+    val theirPending = state.pendingOutings.filter { it.role == "recipient" }
     var drawn by remember { mutableStateOf<String?>(null) }
     var seen by remember { mutableStateOf(setOf<String>()) }
     var category by remember { mutableStateOf("") }
@@ -188,7 +188,6 @@ fun OutingScreen(
         }
     }
     val filterNote = when {
-        invite != null -> null
         pickingFavorites && cityFavorites.isEmpty() -> "这座城市还没有我们喜欢的地址"
         category.isNotBlank() && byCategory.isEmpty() -> "这一类还没有地点"
         pickingFavorites && byFavorite.isEmpty() && byCategory.isNotEmpty() -> "这一类还没有我们喜欢的地址"
@@ -285,7 +284,7 @@ fun OutingScreen(
     val outingMe = state.user
     val outingPartner = state.couple?.members?.firstOrNull { it.id != outingMe?.id }
     var composing by rememberSaveable { mutableStateOf(false) }
-    val showDraw = invite == null && ((upcoming.isEmpty() && myPending.isEmpty()) || composing)
+    val showDraw = (upcoming.isEmpty() && myPending.isEmpty() && theirPending.isEmpty()) || composing
     var showHistory by remember { mutableStateOf(false) }
     var showFavorites by remember { mutableStateOf(false) }
     var completeTarget by remember { mutableStateOf<PendingOutingMemory?>(null) }
@@ -388,7 +387,7 @@ fun OutingScreen(
             )
         }
         Spacer(modifier = Modifier.height(12.dp))
-        if (invite == null && (upcoming.isNotEmpty() || myPending.isNotEmpty())) {
+        if (theirPending.isNotEmpty() || myPending.isNotEmpty() || upcoming.isNotEmpty()) {
             PlanAction(text = if (composing) "收起" else "新建要约", onClick = { composing = !composing })
             Spacer(modifier = Modifier.height(16.dp))
         }
@@ -519,19 +518,29 @@ fun OutingScreen(
                 },
                 onInvite = {
                     val id = drawnPlace?.id ?: return@DrawStage
-                    viewModel.invite(id, recordMemory, meetAtIso(meetDate, meetTime))
+                    viewModel.invite(id, recordMemory, meetAtIso(meetDate, meetTime)) {
+                        // 邀约发出后收起新建面板，回到列表看新发出的卡
+                        composing = false
+                        drawn = null
+                    }
                 },
             )
-            invite != null && invite.role == "recipient" -> RespondStage(
-                invite = invite,
-                busy = busy,
-                onAccept = { viewModel.accept(invite.id) },
-                onDecline = { viewModel.decline(invite.id) },
-            )
         }
-        if (invite == null && (upcoming.isNotEmpty() || myPending.isNotEmpty())) {
+        if (theirPending.isNotEmpty() || myPending.isNotEmpty() || upcoming.isNotEmpty()) {
             Spacer(modifier = Modifier.height(16.dp))
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                theirPending.forEach { pending ->
+                    OutingInviteCard(
+                        invite = pending,
+                        inviterNickname = outingPartner?.nickname ?: "TA",
+                        inviterAvatarUrl = outingPartner?.avatarUrl,
+                        busy = busy,
+                        onAccept = { viewModel.accept(pending.id) },
+                        onDecline = { viewModel.decline(pending.id) },
+                        onCancel = {},
+                        onOpen = {},
+                    )
+                }
                 myPending.forEach { pending ->
                     OutingInviteCard(
                         invite = pending,
@@ -802,30 +811,6 @@ private fun FilterChoice(label: String, checked: Boolean, onClick: () -> Unit) {
             color = if (checked) mood.accent else mood.stone,
             style = MaterialTheme.typography.bodyMedium,
         )
-    }
-}
-
-@Composable
-private fun RespondStage(
-    invite: OutingInvite,
-    busy: Boolean,
-    onAccept: () -> Unit,
-    onDecline: () -> Unit,
-) {
-    PlaceCard(place = invite.place, idle = "")
-    MeetWhen(invite.meetAt)
-    Spacer(modifier = Modifier.height(12.dp))
-    Text(
-        "你的另一半随机了一个地方，我们一起去 ${invite.place.name} 玩呀",
-        color = LocalMood.current.accent,
-        style = MaterialTheme.typography.bodyLarge,
-        textAlign = TextAlign.Center,
-        modifier = Modifier.fillMaxWidth(),
-    )
-    Spacer(modifier = Modifier.height(16.dp))
-    RoseButton("没问题", enabled = !busy, onClick = onAccept)
-    TextButton(onClick = onDecline, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-        Text("下次再说", color = LocalMood.current.stone)
     }
 }
 
@@ -1733,20 +1718,6 @@ private fun FilterOption(label: String, selected: Boolean, onClick: () -> Unit) 
     }
 }
 
-@Composable
-private fun MeetWhen(meetAt: String?) {
-    val text = formatMeetAt(meetAt) ?: return
-    Text(
-        text,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 12.dp),
-        textAlign = TextAlign.Center,
-        color = LocalMood.current.accent,
-        style = MaterialTheme.typography.titleMedium,
-    )
-}
-
 private fun nextShanghaiHour(): ZonedDateTime {
     val zone = ZoneId.of("Asia/Shanghai")
     return ZonedDateTime.now(zone).plusHours(1).withMinute(0).withSecond(0).withNano(0)
@@ -2395,6 +2366,6 @@ private fun outingStatusLine(role: String, status: String): String = when (statu
     "pending" -> if (role == "initiator") "等对方回应" else "等你回应"
     "accepted" -> if (role == "initiator") "对方答应了" else "你答应了"
     "declined" -> if (role == "initiator") "对方下次再说" else "你说了下次再说"
-    "cancelled" -> if (role == "initiator") "你取消了" else "对方取消了"
+    "cancelled" -> "很遗憾，我们这次没有成行"
     else -> ""
 }
