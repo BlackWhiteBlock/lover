@@ -57,6 +57,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -197,7 +198,7 @@ fun OutingScreen(
         radiusKm != null && pool.isEmpty() -> if (pickingFavorites) "这个范围内还没有我们喜欢的地址" else "这个范围内还没有地点"
         else -> null
     }
-    val drawnPlace = pool.firstOrNull { it.id == drawn }
+    val drawnPlace = pool.firstOrNull { it.id == drawn } ?: places.firstOrNull { it.id == drawn }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var hereDetail by remember { mutableStateOf("") }
@@ -289,7 +290,16 @@ fun OutingScreen(
     var showFavorites by remember { mutableStateOf(false) }
     var completeTarget by remember { mutableStateOf<PendingOutingMemory?>(null) }
     if (showHistory) {
-        OutingHistoryScreen(onClose = { showHistory = false }, viewModel = viewModel)
+        OutingHistoryScreen(
+            onClose = { showHistory = false },
+            viewModel = viewModel,
+            onMakeUp = { placeId ->
+                // 补遗憾：回主页面展开新建面板并预选该地址，可直接邀请 TA
+                showHistory = false
+                composing = true
+                drawn = placeId
+            },
+        )
         return
     }
     if (showFavorites) {
@@ -2120,10 +2130,20 @@ private fun FavoritePlacesScreen(
 private fun OutingHistoryScreen(
     onClose: () -> Unit,
     viewModel: OutingViewModel,
+    onMakeUp: (String) -> Unit,
 ) {
     val mood = LocalMood.current
     var items by remember { mutableStateOf<List<OutingHistoryItem>>(emptyList()) }
     val kept = items.filter { it.status == "pending" || it.status == "accepted" || it.status == "cancelled" }
+    var filter by remember { mutableStateOf("all") }
+    val shown = kept.filter {
+        when (filter) {
+            "mine" -> it.role == "initiator"
+            "theirs" -> it.role == "recipient"
+            "missed" -> it.status == "cancelled"
+            else -> true
+        }
+    }
     var ready by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var cancelTarget by remember { mutableStateOf<OutingHistoryItem?>(null) }
@@ -2155,6 +2175,32 @@ private fun OutingHistoryScreen(
                 Text("等对方回应、已经答应，和答应后取消的，会留在这里", style = MaterialTheme.typography.labelSmall, color = mood.stone)
             }
         }
+        Spacer(modifier = Modifier.height(12.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            listOf(
+                "all" to "全部",
+                "mine" to "我发起的",
+                "theirs" to "我被邀请的",
+                "missed" to "遗憾未成行",
+            ).forEach { (key, label) ->
+                val selected = filter == key
+                Text(
+                    label,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (selected) mood.soft else mood.softSurface)
+                        .clickable { filter = key }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    color = if (selected) Color.White else mood.stone,
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+        }
         when {
             !ready -> Spacer(Modifier.height(24.dp))
             failed -> Text(
@@ -2165,7 +2211,7 @@ private fun OutingHistoryScreen(
                 textAlign = TextAlign.Center,
                 color = mood.stone,
             )
-            kept.isEmpty() -> Column(
+            shown.isEmpty() -> Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 48.dp),
@@ -2177,7 +2223,7 @@ private fun OutingHistoryScreen(
                     size = 64.dp,
                 )
                 Text(
-                    "还没有邀约记录",
+                    if (kept.isEmpty()) "还没有邀约记录" else "这个筛选下还没有记录",
                     textAlign = TextAlign.Center,
                     color = mood.stone,
                 )
@@ -2189,8 +2235,13 @@ private fun OutingHistoryScreen(
                     .padding(top = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                kept.forEach { item ->
-                    OutingHistoryCard(item, busy = busy, onCancel = { cancelTarget = item })
+                shown.forEach { item ->
+                    OutingHistoryCard(
+                        item,
+                        busy = busy,
+                        onCancel = { cancelTarget = item },
+                        onMakeUp = { onMakeUp(item.placeId) },
+                    )
                 }
                 Spacer(Modifier.height(24.dp))
             }
@@ -2229,7 +2280,12 @@ private fun OutingHistoryScreen(
 }
 
 @Composable
-private fun OutingHistoryCard(item: OutingHistoryItem, busy: Boolean, onCancel: () -> Unit) {
+private fun OutingHistoryCard(
+    item: OutingHistoryItem,
+    busy: Boolean,
+    onCancel: () -> Unit,
+    onMakeUp: () -> Unit,
+) {
     val mood = LocalMood.current
     val photoUrl = item.imageUrl?.takeIf { it.isNotBlank() }
     var photoLoaded by remember(photoUrl) { mutableStateOf(false) }
@@ -2345,6 +2401,19 @@ private fun OutingHistoryCard(item: OutingHistoryItem, busy: Boolean, onCancel: 
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                     ) {
                         Text("取消邀约", color = actionColor, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+                if (item.status == "cancelled") {
+                    TextButton(
+                        onClick = onMakeUp,
+                        enabled = !busy,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    ) {
+                        Text(
+                            "我们去把遗憾补上吧",
+                            color = if (onPhoto) Color.White else mood.accent,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
                     }
                 }
             }

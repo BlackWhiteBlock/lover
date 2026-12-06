@@ -322,6 +322,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
       id: row.id,
       status: row.status,
       role: outingRole(row.initiatorId, row.recipientId, request.user.id) ?? 'recipient',
+      placeId: row.placeId,
       placeName: row.placeName,
       area: row.area,
       address: row.address,

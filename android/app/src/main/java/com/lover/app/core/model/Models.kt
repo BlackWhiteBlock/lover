@@ -520,6 +520,7 @@ data class OutingHistoryItem(
     val id: String,
     val status: String = "",
     val role: String = "",
+    val placeId: String = "",
     val placeName: String = "",
     val area: String = "",
     val address: String = "",
