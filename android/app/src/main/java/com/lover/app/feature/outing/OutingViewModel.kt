@@ -96,12 +96,11 @@ class OutingViewModel @Inject constructor(
         mediaId: String,
         caption: String,
         date: String,
-        existingPartIds: List<String>,
-        newUris: List<Uri>,
+        order: List<AppRepository.MediaEditOrderItem>,
         onDone: (OutingCompleteResult) -> Unit,
     ) {
         act("这次时光已完成") {
-            repository.saveOutingMemory(mediaId, caption, date, existingPartIds, newUris)
+            repository.saveOutingMemory(mediaId, caption, date, order)
             onDone(repository.completeOuting(inviteId))
         }
     }
@@ -110,6 +109,14 @@ class OutingViewModel @Inject constructor(
         act("已收进我们喜欢的地址") {
             repository.favoriteOutingPlace(placeId)
             _favorites.value = _favorites.value + placeId
+            onDone()
+        }
+    }
+
+    fun dropFavorite(placeId: String, onDone: () -> Unit = {}) {
+        act("已移出我们喜欢的地址") {
+            repository.unfavoriteOutingPlace(placeId)
+            _favorites.value = _favorites.value - placeId
             onDone()
         }
     }

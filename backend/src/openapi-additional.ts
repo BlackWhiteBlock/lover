@@ -79,6 +79,7 @@ export const additionalOpenApiPaths = {
     ...ok('我们喜欢的地址'),
     ...ok('收藏我们喜欢的地址', 'post'),
   },
+  '/api/outings/favorite-places/{id}': withId('取消收藏地址', ['delete']),
   '/api/outings/current': ok('当前待处理邀约'),
   '/api/outings/pending': ok('待回应邀约列表'),
   '/api/outings/history': ok('邀约记录'),

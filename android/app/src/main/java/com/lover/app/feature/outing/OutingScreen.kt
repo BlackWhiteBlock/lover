@@ -27,6 +27,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
@@ -62,6 +63,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Place
@@ -75,6 +80,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -119,13 +126,23 @@ import com.lover.app.core.design.LoverDateField
 import com.lover.app.core.design.LoverLogoPhoto
 import com.lover.app.core.design.LoverTimeField
 import com.lover.app.core.design.SoftTextField
+import com.lover.app.core.data.AppRepository
 import com.lover.app.core.media.PickGalleryImageAndVideoMultiple
+import com.lover.app.core.media.PickGalleryImageOrVideo
+import com.lover.app.core.media.isLocalVideoUri
 import com.lover.app.core.media.signedMediaImageRequest
+import com.lover.app.core.model.MediaAssetPart
+import com.lover.app.core.model.MediaType
 import com.lover.app.core.model.OutingCompleteResult
 import com.lover.app.core.model.OutingHistoryItem
 import com.lover.app.core.model.OutingInvite
 import com.lover.app.core.model.OutingPlace
 import com.lover.app.core.model.PendingOutingMemory
+import com.lover.app.feature.main.ComposerMaxMediaPick
+import com.lover.app.feature.main.ComposerScaffold
+import com.lover.app.feature.main.MediaDraftCell
+import com.lover.app.feature.main.MediaPreviewDialog
+import com.lover.app.feature.main.ReorderableMediaDraftGrid
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -303,7 +320,16 @@ fun OutingScreen(
         return
     }
     if (showFavorites) {
-        FavoritePlacesScreen(onClose = { showFavorites = false }, viewModel = viewModel)
+        FavoritePlacesScreen(
+            onClose = { showFavorites = false },
+            viewModel = viewModel,
+            onAgain = { placeId ->
+                // 再去一次：回主页面展开新建面板并预选该地址，可直接邀请 TA
+                showFavorites = false
+                composing = true
+                drawn = placeId
+            },
+        )
         return
     }
     Column(
@@ -605,6 +631,7 @@ fun OutingScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OutingMemoryScreen(
     inviteId: String,
@@ -620,17 +647,36 @@ fun OutingMemoryScreen(
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     var date by rememberSaveable(initialDate) { mutableStateOf(initialDate) }
     var caption by rememberSaveable(initialCaption) { mutableStateOf(initialCaption) }
-    var partIds by remember { mutableStateOf(listOf<String>()) }
-    var newUris by remember { mutableStateOf(listOf<String>()) }
+    var cells by remember { mutableStateOf<List<MediaDraftCell>>(emptyList()) }
+    var previewIndex by remember { mutableStateOf<Int?>(null) }
+    var confirmAbandon by remember { mutableStateOf(false) }
     var offer by remember { mutableStateOf<OutingCompleteResult?>(null) }
     val mood = LocalMood.current
-    val pick = rememberLauncherForActivityResult(PickGalleryImageAndVideoMultiple()) { uris ->
-        if (uris.isNotEmpty()) newUris = (newUris + uris.map { it.toString() }).distinct()
+    val context = LocalContext.current
+    val remaining = (ComposerMaxMediaPick - cells.size).coerceAtLeast(0)
+
+    val pickMultiple = rememberLauncherForActivityResult(
+        PickGalleryImageAndVideoMultiple(ComposerMaxMediaPick),
+    ) { more ->
+        if (more.isNotEmpty()) {
+            val room = (ComposerMaxMediaPick - cells.size).coerceAtLeast(0)
+            val extras = more.distinctBy { it.toString() }.take(room).map { MediaDraftCell.Local(it) }
+            cells = (cells + extras).distinctBy { it.key }
+        }
+    }
+    val pickSingle = rememberLauncherForActivityResult(PickGalleryImageOrVideo()) { uri ->
+        if (uri != null && remaining > 0) {
+            cells = (cells + MediaDraftCell.Local(uri)).distinctBy { it.key }
+        }
+    }
+    fun launchPick() {
+        if (remaining <= 0) return
+        if (remaining == 1) pickSingle.launch(Unit) else pickMultiple.launch(Unit)
     }
 
     LaunchedEffect(mediaId) {
         viewModel.loadMedia(mediaId) { item ->
-            partIds = item.assets.map { it.id }
+            cells = item.assets.sortedBy { it.sortOrder }.map { MediaDraftCell.Remote(it) }
             if (caption.isBlank()) caption = item.caption
             if (item.mediaDate.isNotBlank()) date = item.mediaDate
         }
@@ -648,71 +694,230 @@ fun OutingMemoryScreen(
         return
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(mood.background)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 22.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onClose) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = mood.accent)
+    ComposerScaffold(
+        title = "补记这次时光",
+        subtitle = if (cells.isEmpty()) {
+            "添加照片或视频"
+        } else {
+            "已选 ${cells.size} 项 · 点击预览 · 长按排序"
+        },
+        onClose = onClose,
+        actionEnabled = !busy && cells.isNotEmpty(),
+        actionLabel = "完成这次时光",
+        onAction = {
+            viewModel.saveAndComplete(
+                inviteId = inviteId,
+                mediaId = mediaId,
+                caption = caption,
+                date = date,
+                order = cells.map { cell ->
+                    when (cell) {
+                        is MediaDraftCell.Remote -> AppRepository.MediaEditOrderItem.Existing(cell.part.id)
+                        is MediaDraftCell.Local -> AppRepository.MediaEditOrderItem.New(cell.uri)
+                    }
+                },
+                onDone = { result ->
+                    if (result.favorited || result.placeId.isBlank()) onClose() else offer = result
+                },
+            )
+        },
+        showTopAction = false,
+    ) { padding ->
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            // 去哪玩来源标识 + 邀约地点核心信息
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = mood.blush.copy(alpha = 0.65f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    Modifier.padding(20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Box(
+                        Modifier.size(52.dp).background(Color.White.copy(alpha = 0.7f), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Rounded.Place, null, tint = mood.soft)
+                    }
+                    Column {
+                        Text("去哪玩 · 待完成邀约", style = MaterialTheme.typography.labelSmall, color = mood.soft)
+                        Text(
+                            placeName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = mood.accent,
+                        )
+                        if (area.isNotBlank()) {
+                            Text(area, style = MaterialTheme.typography.bodySmall, color = mood.stone)
+                        }
+                        if (address.isNotBlank()) {
+                            Text(
+                                address,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = mood.stone,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
             }
-            Column {
-                Text("待完成 · 邀约", style = MaterialTheme.typography.labelSmall, color = mood.soft)
-                Text(placeName, style = MaterialTheme.typography.headlineMedium, color = mood.accent)
+            if (cells.isEmpty()) {
+                Surface(
+                    onClick = ::launchPick,
+                    shape = RoundedCornerShape(28.dp),
+                    color = mood.softSurface,
+                    border = BorderStroke(1.dp, mood.softOutline),
+                    modifier = Modifier.fillMaxWidth().height(180.dp),
+                ) {
+                    Column(
+                        Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            Modifier.size(56.dp).background(mood.blush, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.AddPhotoAlternate, null, tint = mood.soft, modifier = Modifier.size(28.dp))
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Text("添加照片或视频", fontWeight = FontWeight.SemiBold, color = mood.accent)
+                        Text("最多 $ComposerMaxMediaPick 项，支持混选", style = MaterialTheme.typography.bodySmall, color = mood.stone)
+                    }
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ReorderableMediaDraftGrid(
+                        cells = cells,
+                        canReorder = cells.size > 1,
+                        onReorder = { from, to ->
+                            cells = cells.toMutableList().apply { add(to, removeAt(from)) }
+                        },
+                        onPreview = { previewIndex = it },
+                        canRemoveAt = { index ->
+                            when (val cell = cells.getOrNull(index)) {
+                                is MediaDraftCell.Remote -> cells.size > 1
+                                is MediaDraftCell.Local -> true
+                                null -> false
+                            }
+                        },
+                        onRemoveAt = { index ->
+                            cells = cells.toMutableList().also { it.removeAt(index) }
+                        },
+                    )
+                    if (cells.size > 1) {
+                        Text(
+                            "长按拖动可调整顺序",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = mood.stone,
+                        )
+                    }
+                }
+                if (remaining > 0) {
+                    TextButton(
+                        onClick = ::launchPick,
+                        colors = ButtonDefaults.textButtonColors(contentColor = mood.soft),
+                    ) {
+                        Icon(Icons.Rounded.AddPhotoAlternate, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("继续添加（还可 $remaining 项）")
+                    }
+                }
+            }
+            SoftTextField(
+                value = caption,
+                onValueChange = { caption = it.take(200) },
+                label = "这一次想说…",
+                placeholder = "想补一句就写在这里",
+                singleLine = false,
+                minLines = 3,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            LoverDateField(
+                value = date,
+                onValueChange = { date = it },
+                label = "记录日期",
+                maxDate = LocalDate.now(),
+                modifier = Modifier.fillMaxWidth(),
+                supportingText = "优先使用草稿日期，可手动修改",
+            )
+            OutlinedButton(
+                onClick = { confirmAbandon = true },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, Color(0xFFC45C5C).copy(alpha = 0.5f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFC45C5C)),
+            ) {
+                Icon(Icons.Rounded.Delete, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("取消这次邀约")
             }
         }
-        if (area.isNotBlank()) {
-            Text(area, color = mood.stone, style = MaterialTheme.typography.bodySmall)
-        }
-        if (address.isNotBlank()) {
-            Text(address, color = mood.stone, style = MaterialTheme.typography.bodySmall)
-        }
-        LoverDateField(value = date, onValueChange = { date = it }, label = "日期")
-        SoftTextField(
-            value = caption,
-            onValueChange = { caption = it },
-            label = "这一次",
-            placeholder = "想补一句就写在这里",
-        )
-        Text(
-            "已有 ${partIds.size} 张，新选 ${newUris.size} 张",
-            color = mood.stone,
-            style = MaterialTheme.typography.bodySmall,
-        )
-        TextButton(onClick = { pick.launch(Unit) }, enabled = !busy) {
-            Icon(Icons.Rounded.Add, contentDescription = null, tint = mood.soft)
-            Text("添加照片或视频", color = mood.soft)
-        }
-        Button(
-            onClick = {
-                viewModel.saveAndComplete(
-                    inviteId = inviteId,
-                    mediaId = mediaId,
-                    caption = caption,
-                    date = date,
-                    existingPartIds = partIds,
-                    newUris = newUris.map(Uri::parse),
-                    onDone = { result ->
-                        if (result.favorited || result.placeId.isBlank()) onClose() else offer = result
-                    },
+    }
+
+    previewIndex?.let { index ->
+        val previewAssets = cells.mapIndexed { i, cell ->
+            when (cell) {
+                is MediaDraftCell.Remote -> cell.part.copy(
+                    url = cell.part.url.ifBlank { cell.part.previewUrl },
+                    sortOrder = i,
                 )
-            },
-            enabled = !busy && (partIds.isNotEmpty() || newUris.isNotEmpty()),
-            modifier = Modifier.fillMaxWidth(),
+                is MediaDraftCell.Local -> {
+                    val isVideo = isLocalVideoUri(context, cell.uri)
+                    MediaAssetPart(
+                        id = "new-$i",
+                        type = if (isVideo) MediaType.VIDEO else MediaType.IMAGE,
+                        assetId = "new-$i",
+                        url = cell.uri.toString(),
+                        sortOrder = i,
+                    )
+                }
+            }
+        }
+        MediaPreviewDialog(
+            assets = previewAssets,
+            initialIndex = index.coerceIn(0, previewAssets.lastIndex.coerceAtLeast(0)),
+            caption = caption,
+            mediaDate = date,
+            onDismiss = { previewIndex = null },
+        )
+    }
+
+    if (confirmAbandon) {
+        AlertDialog(
+            onDismissRequest = { confirmAbandon = false },
             shape = RoundedCornerShape(28.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = mood.soft, contentColor = Color.White),
-        ) { Text("完成这次时光") }
-        TextButton(
-            onClick = { viewModel.abandon(inviteId, onClose) },
-            enabled = !busy,
-            modifier = Modifier.align(Alignment.CenterHorizontally),
-        ) { Text("取消这次邀约", color = mood.stone) }
+            containerColor = mood.background,
+            title = { Text("取消这次邀约？") },
+            text = { Text("取消后会通知对方，这次邀约的时光草稿也会一并删除。", color = mood.stone) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmAbandon = false
+                        viewModel.abandon(inviteId, onClose)
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFC45C5C)),
+                ) { Text("取消邀约") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { confirmAbandon = false },
+                    colors = ButtonDefaults.textButtonColors(contentColor = mood.stone),
+                ) { Text("再想想") }
+            },
+        )
     }
 }
 
@@ -2044,12 +2249,16 @@ private fun FavoriteOffer(
 private fun FavoritePlacesScreen(
     onClose: () -> Unit,
     viewModel: OutingViewModel,
+    onAgain: (String) -> Unit,
 ) {
     val mood = LocalMood.current
     var items by remember { mutableStateOf<List<OutingPlace>>(emptyList()) }
     var ready by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
+    var dropTarget by remember { mutableStateOf<OutingPlace?>(null) }
+    var reloadTick by remember { mutableStateOf(0) }
+    val busy by viewModel.busy.collectAsStateWithLifecycle()
+    LaunchedEffect(reloadTick) {
         runCatching { viewModel.favorites() }
             .onSuccess {
                 items = it
@@ -2058,7 +2267,6 @@ private fun FavoritePlacesScreen(
             .onFailure { failed = true }
         ready = true
     }
-    val groups = items.groupBy { it.city }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -2084,12 +2292,23 @@ private fun FavoritePlacesScreen(
                 textAlign = TextAlign.Center,
                 color = mood.stone,
             )
-            items.isEmpty() -> Text(
-                "还没有我们喜欢的地址",
-                modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
-                textAlign = TextAlign.Center,
-                color = mood.stone,
-            )
+            items.isEmpty() -> Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 48.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                LoverLogoPhoto(
+                    modifier = Modifier.graphicsLayer { rotationZ = 12f; alpha = 0.14f },
+                    size = 64.dp,
+                )
+                Text(
+                    "还没有我们喜欢的地址",
+                    textAlign = TextAlign.Center,
+                    color = mood.stone,
+                )
+            }
             else -> Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2097,30 +2316,157 @@ private fun FavoritePlacesScreen(
                     .padding(top = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                groups.forEach { (city, places) ->
-                    Text(city, color = mood.accent, style = MaterialTheme.typography.titleMedium)
-                    places.forEach { place ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(Color.White)
-                                .padding(16.dp),
-                        ) {
-                            Text(place.name, color = mood.accent, style = MaterialTheme.typography.titleMedium)
-                            val line = listOf(place.area, place.address).filter { it.isNotBlank() }.joinToString(" · ")
-                            if (line.isNotBlank()) {
-                                Text(
-                                    line,
-                                    modifier = Modifier.padding(top = 4.dp),
-                                    color = mood.stone,
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                            }
-                        }
-                    }
+                items.forEach { place ->
+                    FavoritePlaceCard(
+                        place,
+                        busy = busy,
+                        onDrop = { dropTarget = place },
+                        onAgain = { onAgain(place.id) },
+                    )
                 }
                 Spacer(Modifier.height(24.dp))
+            }
+        }
+        dropTarget?.let { target ->
+            AlertDialog(
+                onDismissRequest = { dropTarget = null },
+                shape = RoundedCornerShape(28.dp),
+                containerColor = mood.background,
+                title = { Text("取消喜欢这个地址？") },
+                text = { Text("取消后它会从我们喜欢的地址里移除，不影响已有的邀约记录。") },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            dropTarget = null
+                            viewModel.dropFavorite(target.id) { reloadTick++ }
+                        },
+                    ) { Text("取消喜欢", color = mood.accent) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { dropTarget = null }) {
+                        Text("先留着", color = mood.stone)
+                    }
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun FavoritePlaceCard(
+    place: OutingPlace,
+    busy: Boolean,
+    onDrop: () -> Unit,
+    onAgain: () -> Unit,
+) {
+    val mood = LocalMood.current
+    val photoUrl = place.imageUrl?.takeIf { it.isNotBlank() }
+    var photoLoaded by remember(photoUrl) { mutableStateOf(false) }
+    val onPhoto = photoUrl != null && photoLoaded
+    val nameColor = if (onPhoto) Color.White else mood.accent
+    val actionColor = if (onPhoto) Color.White.copy(alpha = 0.78f) else mood.stone
+    val metaColor = if (onPhoto) Color.White.copy(alpha = 0.7f) else mood.stone
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(28.dp))
+            .background(Color.White),
+    ) {
+        if (photoUrl != null) {
+            AsyncImage(
+                model = signedMediaImageRequest(LocalContext.current, photoUrl),
+                contentDescription = place.name,
+                modifier = Modifier.matchParentSize(),
+                contentScale = ContentScale.Crop,
+                onSuccess = { photoLoaded = true },
+                onError = { photoLoaded = false },
+            )
+            if (onPhoto) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Black.copy(alpha = 0.22f), Color(0xFF4A2A32).copy(alpha = 0.55f)),
+                            ),
+                        ),
+                )
+            }
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    place.name,
+                    modifier = Modifier
+                        .weight(1f)
+                        .basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 600),
+                    color = nameColor,
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                )
+                Text(
+                    "喜欢",
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (onPhoto) Color.White.copy(alpha = 0.22f) else mood.soft)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+            if (place.area.isNotBlank()) {
+                Text(
+                    place.area,
+                    modifier = Modifier.padding(top = 4.dp),
+                    color = metaColor,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            if (place.address.isNotBlank()) {
+                Text(
+                    place.address,
+                    modifier = Modifier.padding(top = 2.dp),
+                    color = metaColor,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Row(
+                modifier = Modifier.padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    place.city,
+                    modifier = Modifier.weight(1f),
+                    color = metaColor,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                TextButton(
+                    onClick = onDrop,
+                    enabled = !busy,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                ) {
+                    Text("取消喜欢", color = actionColor, style = MaterialTheme.typography.labelLarge)
+                }
+                TextButton(
+                    onClick = onAgain,
+                    enabled = !busy,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                ) {
+                    Text(
+                        "再去一次",
+                        color = if (onPhoto) Color.White else mood.accent,
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
             }
         }
     }
@@ -2147,8 +2493,10 @@ private fun OutingHistoryScreen(
     var ready by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var cancelTarget by remember { mutableStateOf<OutingHistoryItem?>(null) }
+    var unfavTarget by remember { mutableStateOf<OutingHistoryItem?>(null) }
     var reloadTick by remember { mutableStateOf(0) }
     val busy by viewModel.busy.collectAsStateWithLifecycle()
+    val favorites by viewModel.favorites.collectAsStateWithLifecycle()
     LaunchedEffect(reloadTick) {
         runCatching { viewModel.history() }
             .onSuccess {
@@ -2241,6 +2589,10 @@ private fun OutingHistoryScreen(
                         busy = busy,
                         onCancel = { cancelTarget = item },
                         onMakeUp = { onMakeUp(item.placeId) },
+                        favorited = favorites.contains(item.placeId),
+                        onToggleFavorite = {
+                            if (favorites.contains(item.placeId)) unfavTarget = item else viewModel.keepFavorite(item.placeId)
+                        },
                     )
                 }
                 Spacer(Modifier.height(24.dp))
@@ -2276,6 +2628,28 @@ private fun OutingHistoryScreen(
                 },
             )
         }
+        unfavTarget?.let { target ->
+            AlertDialog(
+                onDismissRequest = { unfavTarget = null },
+                shape = RoundedCornerShape(28.dp),
+                containerColor = mood.background,
+                title = { Text("取消喜欢这个地址？") },
+                text = { Text("取消后它会从我们喜欢的地址里移除，不影响已有的邀约记录。") },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            unfavTarget = null
+                            viewModel.dropFavorite(target.placeId)
+                        },
+                    ) { Text("取消喜欢", color = mood.accent) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { unfavTarget = null }) {
+                        Text("先留着", color = mood.stone)
+                    }
+                },
+            )
+        }
     }
 }
 
@@ -2285,6 +2659,8 @@ private fun OutingHistoryCard(
     busy: Boolean,
     onCancel: () -> Unit,
     onMakeUp: () -> Unit,
+    favorited: Boolean,
+    onToggleFavorite: () -> Unit,
 ) {
     val mood = LocalMood.current
     val photoUrl = item.imageUrl?.takeIf { it.isNotBlank() }
@@ -2413,6 +2789,24 @@ private fun OutingHistoryCard(
                             "我们去把遗憾补上吧",
                             color = if (onPhoto) Color.White else mood.accent,
                             style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+                if (item.status == "accepted" && item.completedAt != null && item.placeId.isNotBlank()) {
+                    IconButton(
+                        onClick = onToggleFavorite,
+                        enabled = !busy,
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            if (favorited) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            contentDescription = if (favorited) "取消喜欢" else "收进喜欢",
+                            tint = if (favorited) {
+                                if (onPhoto) Color.White else mood.soft
+                            } else {
+                                actionColor
+                            },
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }

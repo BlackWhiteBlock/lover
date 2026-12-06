@@ -226,6 +226,9 @@ interface ApiService {
     @POST("api/outings/favorite-places")
     suspend fun favoriteOutingPlace(@Body request: FavoritePlaceRequest): OkResponse
 
+    @DELETE("api/outings/favorite-places/{id}")
+    suspend fun unfavoriteOutingPlace(@Path("id") id: String): OkResponse
+
     @GET("api/outings/current")
     suspend fun currentOuting(): CurrentOutingResponse
 

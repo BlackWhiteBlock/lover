@@ -287,6 +287,17 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
     return { ok: true };
   });
 
+  app.delete('/api/outings/favorite-places/:id', { preHandler: auth }, async (request) => {
+    const link = await requireLink(context, request.user.id);
+    const { id } = idSchema.parse(request.params);
+    await db.query(
+      `delete from outing_place_favorites
+       where couple_link_id = $1 and place_id = $2`,
+      [link.id, id],
+    );
+    return { ok: true };
+  });
+
   app.get('/api/outings/history', { preHandler: auth }, async (request) => {
     const link = await requireLink(context, request.user.id);
     const rows = await db.query<{

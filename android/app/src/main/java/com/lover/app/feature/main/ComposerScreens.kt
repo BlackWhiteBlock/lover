@@ -120,7 +120,7 @@ fun ComposerHost(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ComposerScaffold(
+internal fun ComposerScaffold(
     title: String,
     subtitle: String,
     onClose: () -> Unit,

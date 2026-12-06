@@ -799,6 +799,15 @@ class AppRepository @Inject constructor(
     ) {
         val order = existingPartIds.map { MediaEditOrderItem.Existing(it) } +
             newUris.map { MediaEditOrderItem.New(it) }
+        saveOutingMemory(mediaId, caption, date, order)
+    }
+
+    suspend fun saveOutingMemory(
+        mediaId: String,
+        caption: String,
+        date: String,
+        order: List<MediaEditOrderItem>,
+    ) {
         updateMedia(mediaId, caption, date, order.takeIf { it.isNotEmpty() })
     }
 
@@ -1004,6 +1013,10 @@ class AppRepository @Inject constructor(
 
     suspend fun favoriteOutingPlace(placeId: String) {
         call { api.favoriteOutingPlace(FavoritePlaceRequest(placeId)) }
+    }
+
+    suspend fun unfavoriteOutingPlace(placeId: String) {
+        call { api.unfavoriteOutingPlace(placeId) }
     }
 
     suspend fun outingHistory(): List<OutingHistoryItem> =
