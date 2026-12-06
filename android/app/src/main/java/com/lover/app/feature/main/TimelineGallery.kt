@@ -27,7 +27,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -44,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.lover.app.core.design.LocalMood
 import com.lover.app.core.media.listMediaImageRequest
+import com.lover.app.core.media.signedMediaImageRequest
 import com.lover.app.core.model.MediaAssetPart
 import com.lover.app.core.model.MediaItem
 import com.lover.app.core.model.MediaType
@@ -239,22 +243,59 @@ internal fun TimelineGalleryContent(
 @Composable
 private fun PendingOutingCard(outing: PendingOutingMemory, onClick: () -> Unit) {
     val mood = LocalMood.current
-    Column(
+    val photoUrl = outing.imageUrl?.takeIf { it.isNotBlank() }
+    var photoLoaded by remember(photoUrl) { mutableStateOf(false) }
+    val onPhoto = photoUrl != null && photoLoaded
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(34.dp))
-            .background(mood.blush)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 22.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+            .background(if (photoUrl != null) Color.White else mood.blush)
+            .clickable(onClick = onClick),
     ) {
-        Text("待完成 · 邀约", style = MaterialTheme.typography.labelSmall, color = mood.soft)
-        Text(outing.placeName, style = MaterialTheme.typography.headlineMedium, color = mood.accent)
-        Text(
-            listOf(outing.mediaDate, outing.area).filter { it.isNotBlank() }.joinToString(" · "),
-            color = mood.stone,
-            style = MaterialTheme.typography.bodyMedium,
-        )
+        if (photoUrl != null) {
+            AsyncImage(
+                model = signedMediaImageRequest(LocalContext.current, photoUrl),
+                contentDescription = outing.placeName,
+                modifier = Modifier.matchParentSize(),
+                contentScale = ContentScale.Crop,
+                onSuccess = { photoLoaded = true },
+                onError = { photoLoaded = false },
+            )
+            if (onPhoto) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Black.copy(alpha = 0.22f), Color(0xFF4A2A32).copy(alpha = 0.55f)),
+                            ),
+                        ),
+                )
+            }
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 22.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                "待完成 · 邀约",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (onPhoto) Color.White.copy(alpha = 0.78f) else mood.soft,
+            )
+            Text(
+                outing.placeName,
+                style = MaterialTheme.typography.headlineMedium,
+                color = if (onPhoto) Color.White else mood.accent,
+            )
+            Text(
+                listOf(outing.mediaDate, outing.area).filter { it.isNotBlank() }.joinToString(" · "),
+                color = if (onPhoto) Color.White.copy(alpha = 0.7f) else mood.stone,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
     }
 }
 
@@ -269,6 +310,26 @@ private fun TimelineVariantCard(
         TimelineCardVariant.STRIP -> CardStrip(plan.item, height, onClick)
         TimelineCardVariant.DUO -> CardDuo(plan.item, height, onClick)
     }
+}
+
+/** 邀约时光：约定 + 完成时间，一眼看到"什么时候约的、什么时候去的" */
+private fun outingTimeLine(item: MediaItem): String? {
+    if (item.origin != "outing") return null
+    val parts = buildList {
+        formatOutingMoment(item.outingMeetAt, withTime = true)?.let { add("约定 $it") }
+        formatOutingMoment(item.outingCompletedAt, withTime = false)?.let { add("完成 $it") }
+    }
+    return parts.joinToString(" · ").takeIf { it.isNotBlank() }
+}
+
+private fun formatOutingMoment(iso: String?, withTime: Boolean): String? {
+    if (iso.isNullOrBlank()) return null
+    val instant = runCatching { java.time.Instant.parse(iso) }.getOrNull()
+        ?: runCatching { java.time.OffsetDateTime.parse(iso).toInstant() }.getOrNull()
+        ?: return null
+    val local = instant.atZone(java.time.ZoneId.of("Asia/Shanghai"))
+    val day = "${local.monthValue}月${local.dayOfMonth}日"
+    return if (withTime) "$day %02d:%02d".format(local.hour, local.minute) else day
 }
 
 @Composable
@@ -312,18 +373,19 @@ private fun FeaturedTimelineCard(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = "\u7cbe\u9009",
-                    color = Color.White.copy(alpha = 0.85f),
-                    style = MaterialTheme.typography.labelSmall,
-                    letterSpacing = 2.sp,
-                )
-                Text(
                     item.caption.ifBlank { item.mediaDate },
                     color = Color.White,
                     style = MaterialTheme.typography.titleLarge,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                outingTimeLine(item)?.let { line ->
+                    Text(
+                        line,
+                        color = Color.White.copy(alpha = 0.78f),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
             }
             if (item.assets.any { it.type == MediaType.VIDEO }) {
                 VideoBadge(modifier = Modifier.align(Alignment.TopStart).padding(14.dp))

@@ -104,6 +104,10 @@ data class MediaItem(
     val createdAt: String = "",
     val updatedAt: String = "",
     val assets: List<MediaAssetPart> = emptyList(),
+    /** upload=手动添加；outing=去哪玩邀约来源（双方均可编辑） */
+    val origin: String = "upload",
+    val outingMeetAt: String? = null,
+    val outingCompletedAt: String? = null,
 ) {
     val cover: MediaAssetPart? get() = assets.minByOrNull { it.sortOrder } ?: assets.firstOrNull()
     val type: MediaType get() = cover?.type ?: MediaType.IMAGE

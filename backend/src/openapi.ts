@@ -187,6 +187,9 @@ export const openApiDocument = {
           uploaderId: { type: 'string', format: 'uuid' },
           assets: { type: 'array', items: { $ref: '#/components/schemas/MediaAssetPart' } },
           createdAt: { type: 'string', format: 'date-time' },
+          origin: { type: 'string', enum: ['upload', 'outing'] },
+          outingMeetAt: { type: 'string', format: 'date-time', nullable: true },
+          outingCompletedAt: { type: 'string', format: 'date-time', nullable: true },
         },
       },
       ItemPage: {

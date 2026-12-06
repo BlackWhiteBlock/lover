@@ -1264,9 +1264,27 @@ private fun AgreedPlanCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (detail.isNotBlank()) {
+            if (detail.isNotBlank() || canComplete) {
                 Spacer(modifier = Modifier.height(6.dp))
-                Text(detail, color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.bodyMedium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        detail,
+                        modifier = Modifier.weight(1f),
+                        color = Color.White.copy(alpha = 0.9f),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    if (canComplete) {
+                        TextButton(
+                            onClick = onComplete,
+                            enabled = !busy,
+                            modifier = Modifier
+                                .border(1.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(14.dp)),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp),
+                        ) {
+                            Text("完成", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
             }
             if (place.address.isNotBlank()) {
                 Spacer(modifier = Modifier.height(4.dp))
@@ -1277,19 +1295,6 @@ private fun AgreedPlanCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-            }
-            if (canComplete) {
-                Spacer(modifier = Modifier.height(10.dp))
-                TextButton(
-                    onClick = onComplete,
-                    enabled = !busy,
-                    modifier = Modifier
-                        .align(Alignment.End)
-                        .border(1.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(14.dp)),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp),
-                ) {
-                    Text("完成", color = Color.White, style = MaterialTheme.typography.labelLarge)
-                }
             }
         }
         if (place.note.isNotBlank()) {

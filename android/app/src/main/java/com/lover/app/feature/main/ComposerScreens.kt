@@ -409,6 +409,8 @@ fun MediaEditScreen(
     onDelete: () -> Unit,
 ) {
     val isOwner = !currentUserId.isNullOrBlank() && item.uploaderId == currentUserId
+    // 邀约时光：后端允许双方编辑（canEditOuting），客户端同步解锁媒体增删/排序
+    val canEditMedia = isOwner || item.origin == "outing"
     var caption by rememberSaveable(item.id) { mutableStateOf(item.caption) }
     var date by rememberSaveable(item.id) { mutableStateOf(item.mediaDate) }
     val initialCells = remember(item.id) {
@@ -422,35 +424,35 @@ fun MediaEditScreen(
     val remaining = (ComposerMaxMediaPick - totalCount).coerceAtLeast(0)
     val mediaDirty = cells.map { it.key } != initialCells.map { it.key }
     val dirty = caption.trim() != item.caption.trim()
-        || (isOwner && date != item.mediaDate)
+        || (canEditMedia && date != item.mediaDate)
         || mediaDirty
 
     val pickMultiple = rememberLauncherForActivityResult(
         PickGalleryImageAndVideoMultiple(ComposerMaxMediaPick),
     ) { more ->
-        if (more.isEmpty() || !isOwner) return@rememberLauncherForActivityResult
+        if (more.isEmpty() || !canEditMedia) return@rememberLauncherForActivityResult
         val room = (ComposerMaxMediaPick - cells.size).coerceAtLeast(0)
         val extras = more.distinctBy { it.toString() }.take(room).map { MediaDraftCell.Local(it) }
         cells = cells + extras
     }
     val pickSingle = rememberLauncherForActivityResult(PickGalleryImageOrVideo()) { uri ->
-        if (uri != null && remaining > 0 && isOwner) {
+        if (uri != null && remaining > 0 && canEditMedia) {
             cells = cells + MediaDraftCell.Local(uri)
         }
     }
     fun openPicker() {
-        if (!isOwner || remaining <= 0) return
+        if (!canEditMedia || remaining <= 0) return
         if (remaining == 1) pickSingle.launch(Unit) else pickMultiple.launch(Unit)
     }
 
     ComposerScaffold(
         title = "编辑时光",
-        subtitle = if (isOwner) "可修改描述与媒体 · 长按拖动排序" else "仅可修改文字描述",
+        subtitle = if (canEditMedia) "可修改描述与媒体 · 长按拖动排序" else "仅可修改文字描述",
         onClose = onClose,
         actionEnabled = dirty && totalCount > 0,
         actionLabel = "保存",
         onAction = {
-            val order = if (isOwner && mediaDirty) {
+            val order = if (canEditMedia && mediaDirty) {
                 cells.map { cell ->
                     when (cell) {
                         is MediaDraftCell.Remote ->
@@ -464,7 +466,7 @@ fun MediaEditScreen(
             }
             onSave(
                 caption,
-                if (isOwner && date != item.mediaDate) date else null,
+                if (canEditMedia && date != item.mediaDate) date else null,
                 order,
             )
         },
@@ -485,14 +487,14 @@ fun MediaEditScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ReorderableMediaDraftGrid(
                         cells = cells,
-                        canReorder = isOwner && cells.size > 1,
+                        canReorder = canEditMedia && cells.size > 1,
                         onReorder = { from, to ->
                             cells = cells.toMutableList().apply { add(to, removeAt(from)) }
                         },
                         onPreview = { previewIndex = it },
                         canRemoveAt = { index ->
                             when (val cell = cells.getOrNull(index)) {
-                                is MediaDraftCell.Remote -> isOwner && totalCount > 1
+                                is MediaDraftCell.Remote -> canEditMedia && totalCount > 1
                                 is MediaDraftCell.Local -> true
                                 null -> false
                             }
@@ -501,7 +503,7 @@ fun MediaEditScreen(
                             cells = cells.toMutableList().also { it.removeAt(index) }
                         },
                     )
-                    if (isOwner && cells.size > 1) {
+                    if (canEditMedia && cells.size > 1) {
                         Text(
                             "长按拖动可调整顺序",
                             style = MaterialTheme.typography.bodySmall,
@@ -510,7 +512,7 @@ fun MediaEditScreen(
                     }
                 }
             }
-            if (isOwner && remaining > 0) {
+            if (canEditMedia && remaining > 0) {
                 TextButton(
                     onClick = ::openPicker,
                     colors = ButtonDefaults.textButtonColors(contentColor = LocalMood.current.soft),
@@ -530,7 +532,7 @@ fun MediaEditScreen(
                 minLines = 3,
                 modifier = Modifier.fillMaxWidth(),
             )
-            if (isOwner) {
+            if (canEditMedia) {
                 LoverDateField(
                     value = date,
                     onValueChange = { date = it },
@@ -555,7 +557,7 @@ fun MediaEditScreen(
                 }
             }
 
-            if (isOwner) {
+            if (canEditMedia) {
                 OutlinedButton(
                     onClick = { confirmDelete = true },
                     modifier = Modifier.fillMaxWidth(),

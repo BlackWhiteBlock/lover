@@ -671,6 +671,20 @@ async function hydrateMediaItems(context: AppContext, rows: MediaRow[]) {
      order by media_item_id, sort_order`,
     [ids],
   );
+  // 邀约来源与约定/完成时间：供时光卡展示与客户端解锁双方编辑
+  const outingMeta = await context.db.query<{
+    id: string;
+    origin: string;
+    outingMeetAt: Date | string | null;
+    outingCompletedAt: Date | string | null;
+  }>(
+    `select m.id, m.origin, i.meet_at as "outingMeetAt", m.outing_completed_at as "outingCompletedAt"
+     from media_items m
+     left join outing_invites i on i.media_item_id = m.id
+     where m.id = any($1::uuid[])`,
+    [ids],
+  );
+  const metaById = new Map(outingMeta.rows.map((row) => [row.id, row]));
   const byItem = new Map<string, MediaAssetRow[]>();
   for (const asset of assets.rows) {
     const list = byItem.get(asset.mediaItemId) ?? [];
@@ -678,6 +692,7 @@ async function hydrateMediaItems(context: AppContext, rows: MediaRow[]) {
     byItem.set(asset.mediaItemId, list);
   }
   return rows.map((row) => {
+    const meta = metaById.get(row.id);
     const itemAssets = (byItem.get(row.id) ?? []).map((asset) => ({
       id: asset.id,
       type: asset.type,
@@ -692,6 +707,9 @@ async function hydrateMediaItems(context: AppContext, rows: MediaRow[]) {
       uploaderId: row.uploaderId,
       createdAt: formatCreatedAt(row.createdAt),
       updatedAt: formatCreatedAt(row.updatedAt ?? row.createdAt),
+      origin: meta?.origin ?? 'upload',
+      outingMeetAt: meta?.outingMeetAt != null ? formatCreatedAt(meta.outingMeetAt) : null,
+      outingCompletedAt: meta?.outingCompletedAt != null ? formatCreatedAt(meta.outingCompletedAt) : null,
       assets: itemAssets,
     };
   });
