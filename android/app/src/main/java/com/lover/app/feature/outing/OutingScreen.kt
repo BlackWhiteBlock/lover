@@ -2105,7 +2105,7 @@ private fun OutingHistoryScreen(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text("邀请记录", style = MaterialTheme.typography.headlineMedium, color = mood.accent.copy(alpha = 0.92f))
-                Text("等对方回应、已经答应和已取消的，会留在这里", style = MaterialTheme.typography.labelSmall, color = mood.stone)
+                Text("等对方回应、已经答应，和答应后取消的，会留在这里", style = MaterialTheme.typography.labelSmall, color = mood.stone)
             }
         }
         when {
@@ -2118,14 +2118,23 @@ private fun OutingHistoryScreen(
                 textAlign = TextAlign.Center,
                 color = mood.stone,
             )
-            kept.isEmpty() -> Text(
-                "还没有邀约记录",
+            kept.isEmpty() -> Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 48.dp),
-                textAlign = TextAlign.Center,
-                color = mood.stone,
-            )
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                LoverLogoPhoto(
+                    modifier = Modifier.graphicsLayer { rotationZ = 12f; alpha = 0.14f },
+                    size = 64.dp,
+                )
+                Text(
+                    "还没有邀约记录",
+                    textAlign = TextAlign.Center,
+                    color = mood.stone,
+                )
+            }
             else -> Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2167,67 +2176,106 @@ private fun OutingHistoryScreen(
 @Composable
 private fun OutingHistoryCard(item: OutingHistoryItem, busy: Boolean, onCancel: () -> Unit) {
     val mood = LocalMood.current
-    Column(
+    val photoUrl = item.imageUrl?.takeIf { it.isNotBlank() }
+    var photoLoaded by remember(photoUrl) { mutableStateOf(false) }
+    val onPhoto = photoUrl != null && photoLoaded
+    val nameColor = if (onPhoto) Color.White else mood.accent
+    val statusColor = if (onPhoto) Color.White.copy(alpha = 0.92f) else mood.accent
+    val actionColor = if (onPhoto) Color.White.copy(alpha = 0.78f) else mood.stone
+    val metaColor = if (onPhoto) Color.White.copy(alpha = 0.7f) else mood.stone
+    val meetColor = if (onPhoto) Color.White.copy(alpha = 0.9f) else mood.accent
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(Color.White)
-            .padding(16.dp),
+            .clip(RoundedCornerShape(28.dp))
+            .background(Color.White),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                item.placeName,
-                modifier = Modifier.weight(1f),
-                color = mood.accent,
-                style = MaterialTheme.typography.titleMedium,
+        if (photoUrl != null) {
+            AsyncImage(
+                model = signedMediaImageRequest(LocalContext.current, photoUrl),
+                contentDescription = item.placeName,
+                modifier = Modifier.matchParentSize(),
+                contentScale = ContentScale.Crop,
+                onSuccess = { photoLoaded = true },
+                onError = { photoLoaded = false },
             )
-            Text(
-                outingStatusLine(item.role, item.status),
-                color = if (item.status == "accepted" || item.status == "pending") mood.accent else mood.stone,
-                style = MaterialTheme.typography.labelLarge,
-            )
-        }
-        if (item.area.isNotBlank()) {
-            Text(
-                item.area,
-                modifier = Modifier.padding(top = 4.dp),
-                color = mood.stone,
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-        formatMeetAt(item.meetAt)?.let { whenText ->
-            Text(
-                "见面 $whenText",
-                modifier = Modifier.padding(top = 8.dp),
-                color = mood.accent,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
-        formatMeetAt(item.createdAt)?.let { whenText ->
-            Text(
-                "发起于 $whenText",
-                modifier = Modifier.padding(top = 4.dp),
-                color = mood.stone,
-                style = MaterialTheme.typography.labelSmall,
-            )
-        }
-        if (item.status == "cancelled") {
-            formatMeetAt(item.resolvedAt)?.let { whenText ->
-                Text(
-                    "取消于 $whenText",
-                    modifier = Modifier.padding(top = 4.dp),
-                    color = mood.stone,
-                    style = MaterialTheme.typography.labelSmall,
+            if (onPhoto) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Black.copy(alpha = 0.22f), Color(0xFF4A2A32).copy(alpha = 0.55f)),
+                            ),
+                        ),
                 )
             }
         }
-        if (item.status == "accepted" && item.completedAt == null) {
-            TextButton(
-                onClick = onCancel,
-                enabled = !busy,
-                modifier = Modifier.align(Alignment.End),
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("取消邀约", color = mood.stone, style = MaterialTheme.typography.labelLarge)
+                Text(
+                    item.placeName,
+                    modifier = Modifier.weight(1f),
+                    color = nameColor,
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    outingStatusLine(item.role, item.status),
+                    color = statusColor,
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                if (item.status == "accepted" && item.completedAt == null) {
+                    TextButton(
+                        onClick = onCancel,
+                        enabled = !busy,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    ) {
+                        Text("取消邀约", color = actionColor, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+            if (item.area.isNotBlank()) {
+                Text(
+                    item.area,
+                    modifier = Modifier.padding(top = 4.dp),
+                    color = metaColor,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            formatMeetAt(item.meetAt)?.let { whenText ->
+                Text(
+                    "见面 $whenText",
+                    modifier = Modifier.padding(top = 8.dp),
+                    color = meetColor,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            formatMeetAt(item.createdAt)?.let { whenText ->
+                Text(
+                    "发起于 $whenText",
+                    modifier = Modifier.padding(top = 4.dp),
+                    color = metaColor,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+            if (item.status == "cancelled") {
+                formatMeetAt(item.resolvedAt)?.let { whenText ->
+                    Text(
+                        "取消于 $whenText",
+                        modifier = Modifier.padding(top = 4.dp),
+                        color = metaColor,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
             }
         }
     }

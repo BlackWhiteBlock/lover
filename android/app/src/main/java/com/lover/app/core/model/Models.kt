@@ -522,6 +522,7 @@ data class OutingHistoryItem(
     val createdAt: String = "",
     val resolvedAt: String? = null,
     val completedAt: String? = null,
+    val imageUrl: String? = null,
 )
 
 @Serializable

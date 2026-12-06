@@ -294,38 +294,46 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
       status: string;
       initiatorId: string;
       recipientId: string;
+      placeId: string;
       placeName: string;
       area: string;
+      imageKey: string | null;
+      imageMime: string | null;
       meetAt: Date | string | null;
       createdAt: Date | string;
       resolvedAt: Date | string | null;
       completedAt: Date | string | null;
     }>(
       `select i.id, i.status, i.initiator_id as "initiatorId", i.recipient_id as "recipientId",
-              p.name as "placeName", p.area,
+              p.id as "placeId", p.name as "placeName", p.area, ${placeImageColumns},
               i.meet_at as "meetAt", i.created_at as "createdAt", i.resolved_at as "resolvedAt",
               m.outing_completed_at as "completedAt"
        from outing_invites i
        join outing_places p on p.id = i.place_id
        left join media_items m on m.id = i.media_item_id
        where i.couple_link_id = $1
+         and not (i.status = 'cancelled' and i.accepted_at is null)
        order by i.created_at desc
        limit 50`,
       [link.id],
     );
-    return {
-      items: rows.rows.map((row) => ({
-        id: row.id,
-        status: row.status,
-        role: outingRole(row.initiatorId, row.recipientId, request.user.id) ?? 'recipient',
-        placeName: row.placeName,
-        area: row.area,
-        meetAt: isoOrNull(row.meetAt),
-        createdAt: isoOrEmpty(row.createdAt),
-        resolvedAt: isoOrNull(row.resolvedAt),
-        completedAt: isoOrNull(row.completedAt),
-      })),
-    };
+    const items = await Promise.all(rows.rows.map(async (row) => ({
+      id: row.id,
+      status: row.status,
+      role: outingRole(row.initiatorId, row.recipientId, request.user.id) ?? 'recipient',
+      placeName: row.placeName,
+      area: row.area,
+      meetAt: isoOrNull(row.meetAt),
+      createdAt: isoOrEmpty(row.createdAt),
+      resolvedAt: isoOrNull(row.resolvedAt),
+      completedAt: isoOrNull(row.completedAt),
+      imageUrl: await signOutingPlaceImage(context, {
+        id: row.placeId,
+        imageKey: row.imageKey,
+        imageMime: row.imageMime,
+      }),
+    })));
+    return { items };
   });
 
   app.get('/api/outings/current', { preHandler: auth }, async (request) => {
@@ -503,7 +511,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
         if (!row.recordMemory) {
           const updated = await client.query(
             `update outing_invites
-             set status = 'accepted', resolved_at = now()
+             set status = 'accepted', accepted_at = now(), resolved_at = now()
              where id = $1 and status = 'pending'`,
             [id],
           );
@@ -521,7 +529,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
         const mediaId = media.rows[0]!.id;
         const updated = await client.query<InviteRow>(
           `update outing_invites
-           set status = 'accepted', media_item_id = $2, resolved_at = now()
+           set status = 'accepted', media_item_id = $2, accepted_at = now(), resolved_at = now()
            where id = $1 and status = 'pending'
            returning id, initiator_id as "initiatorId", recipient_id as "recipientId",
                      status, media_item_id as "mediaItemId", created_at as "createdAt", place_id as "placeId"`,

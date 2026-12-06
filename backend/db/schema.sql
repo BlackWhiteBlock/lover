@@ -42,3 +42,4 @@
 \ir migrations/034_refresh_token_grace.sql
 \ir migrations/035_review_login_and_sms_guard.sql
 \ir migrations/036_push_ios.sql
+\ir migrations/037_outing_accepted_at.sql
