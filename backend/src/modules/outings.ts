@@ -120,6 +120,7 @@ const inviteSelect = `
          p.latitude, p.longitude, ${placeImageColumns}
   from outing_invites i
   join outing_places p on p.id = i.place_id
+  left join media_items m on m.id = i.media_item_id
 `;
 
 async function requireLink(context: AppContext, userId: string) {
@@ -327,7 +328,10 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
     const link = await requireLink(context, request.user.id);
     const result = await db.query<InviteRow>(
       `${inviteSelect}
-       where i.couple_link_id = $1 and i.status = 'pending'
+       where i.couple_link_id = $1
+         and (i.status = 'pending'
+              or (i.status = 'accepted' and m.outing_completed_at is null))
+       order by case when i.status = 'pending' then 0 else 1 end, i.created_at desc
        limit 1`,
       [link.id],
     );
@@ -621,7 +625,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
       await tellPartner(context, request.user.id, request.user.nickname, link, id, 'cancelled', await invitePlaceName(context, id));
       return { ok: true };
     }
-    if (row.status !== 'accepted' || !row.mediaItemId) {
+    if (row.status !== 'accepted') {
       throw conflict('OUTING_CLOSED', '邀约已处理');
     }
     if (row.completedAt) throw conflict('OUTING_COMPLETED', '完成后请在时光里删除');
@@ -632,7 +636,9 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
          where id = $1`,
         [id],
       );
-      await client.query(`delete from media_items where id = $1 and origin = 'outing'`, [row.mediaItemId]);
+      if (row.mediaItemId) {
+        await client.query(`delete from media_items where id = $1 and origin = 'outing'`, [row.mediaItemId]);
+      }
     });
     // 已约定的邀约被取消时同样通知对方，与 cancel/decline 通知链一致
     await tellPartner(context, request.user.id, request.user.nickname, link, id, 'cancelled', await invitePlaceName(context, id));

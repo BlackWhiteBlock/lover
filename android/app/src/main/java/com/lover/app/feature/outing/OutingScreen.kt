@@ -284,7 +284,7 @@ fun OutingScreen(
     val mood = LocalMood.current
     val upcoming = state.pendingOutingMemories.sortedBy { planSortKey(it) }
     var composing by rememberSaveable { mutableStateOf(false) }
-    val showDraw = invite == null && (upcoming.isEmpty() || composing)
+    val showDraw = invite?.status != "pending" && (upcoming.isEmpty() || composing)
     var showHistory by remember { mutableStateOf(false) }
     var showFavorites by remember { mutableStateOf(false) }
     if (showHistory) {
@@ -400,15 +400,21 @@ fun OutingScreen(
             )
         }
         Spacer(modifier = Modifier.height(12.dp))
-        if (invite == null && upcoming.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                upcoming.forEach { memory ->
-                    AgreedPlanCard(place = planPlace(memory, places), whenText = planWhen(memory))
+        if (invite == null || invite.status == "accepted") {
+            val agreedCurrent = invite?.takeIf { it.status == "accepted" && !composing }
+            val listedPlans = if (agreedCurrent != null) upcoming.filter { it.id != agreedCurrent.id } else upcoming
+            if (listedPlans.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    listedPlans.forEach { memory ->
+                        AgreedPlanCard(place = planPlace(memory, places), whenText = planWhen(memory))
+                    }
                 }
+                Spacer(modifier = Modifier.height(14.dp))
             }
-            Spacer(modifier = Modifier.height(14.dp))
-            PlanAction(text = if (composing) "收起" else "新建要约", onClick = { composing = !composing })
-            Spacer(modifier = Modifier.height(16.dp))
+            if (upcoming.isNotEmpty() || invite?.status == "accepted") {
+                PlanAction(text = if (composing) "收起" else "新建要约", onClick = { composing = !composing })
+                Spacer(modifier = Modifier.height(16.dp))
+            }
         }
         if (showDraw) {
             Row(
@@ -541,6 +547,12 @@ fun OutingScreen(
             )
         }
         when {
+            invite != null && invite.status == "accepted" && !composing -> AgreedStage(
+                invite = invite,
+                busy = busy,
+                onRecord = { memoryOpen = true },
+                onCancel = { showAbandonConfirm = true },
+            )
             showDraw -> DrawStage(
                 place = drawnPlace,
                 distance = distanceLabel(here, drawnPlace),
@@ -561,12 +573,6 @@ fun OutingScreen(
                     val id = drawnPlace?.id ?: return@DrawStage
                     viewModel.invite(id, recordMemory, meetAtIso(meetDate, meetTime))
                 },
-            )
-            invite != null && invite.status == "accepted" -> AgreedStage(
-                invite = invite,
-                busy = busy,
-                onRecord = { memoryOpen = true },
-                onCancel = { showAbandonConfirm = true },
             )
             invite != null && invite.role == "recipient" -> RespondStage(
                 invite = invite,
@@ -828,15 +834,16 @@ private fun AgreedStage(
     PlaceCard(place = invite.place, idle = "")
     MeetWhen(invite.meetAt)
     Spacer(modifier = Modifier.height(12.dp))
+    val canRecord = invite.mediaItemId != null
     Text(
-        "已约定 · 补上一张照片或视频，就能完成这次时光",
+        if (canRecord) "已约定 · 补上一张照片或视频，就能完成这次时光" else "已约定 · 这次不记时光，玩得开心",
         modifier = Modifier.fillMaxWidth(),
         textAlign = TextAlign.Center,
         color = LocalMood.current.stone,
         style = MaterialTheme.typography.bodyMedium,
     )
     Spacer(modifier = Modifier.height(16.dp))
-    RoseButton("去补记这次时光", enabled = !busy, onClick = onRecord)
+    if (canRecord) RoseButton("去补记这次时光", enabled = !busy, onClick = onRecord)
     TextButton(onClick = onCancel, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
         Text("取消邀约", color = LocalMood.current.stone)
     }
