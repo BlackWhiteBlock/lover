@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -114,6 +115,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lover.app.core.design.LocalMood
 import com.lover.app.core.design.LoverDateField
+import com.lover.app.core.design.LoverLogoPhoto
 import com.lover.app.core.design.LoverTimeField
 import com.lover.app.core.design.SoftTextField
 import com.lover.app.core.media.PickGalleryImageAndVideoMultiple
@@ -149,7 +151,7 @@ fun OutingScreen(
     val visited by viewModel.visited.collectAsStateWithLifecycle()
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
     val busy by viewModel.busy.collectAsStateWithLifecycle()
-    val invite = state.currentOuting?.takeIf { it.status == "pending" }
+    val invite = state.currentOuting?.takeIf { it.status == "pending" || it.status == "accepted" }
     var drawn by remember { mutableStateOf<String?>(null) }
     var seen by remember { mutableStateOf(setOf<String>()) }
     var category by remember { mutableStateOf("") }
@@ -162,6 +164,8 @@ fun OutingScreen(
     var showCategory by remember { mutableStateOf(false) }
     var showDistance by remember { mutableStateOf(false) }
     var showCity by remember { mutableStateOf(false) }
+    var memoryOpen by remember { mutableStateOf(false) }
+    var showAbandonConfirm by remember { mutableStateOf(false) }
     var city by rememberSaveable { mutableStateOf("南京") }
     val initialMeet = remember { nextShanghaiHour() }
     var meetDate by remember { mutableStateOf(initialMeet.toLocalDate().toString()) }
@@ -289,6 +293,20 @@ fun OutingScreen(
     }
     if (showFavorites) {
         FavoritePlacesScreen(onClose = { showFavorites = false }, viewModel = viewModel)
+        return
+    }
+    val agreedMediaId = invite?.mediaItemId
+    if (memoryOpen && invite != null && agreedMediaId != null) {
+        OutingMemoryScreen(
+            inviteId = invite.id,
+            mediaId = agreedMediaId,
+            placeName = invite.place.name,
+            area = invite.place.area,
+            address = invite.place.address,
+            initialDate = invite.meetAt?.take(10) ?: LocalDate.now().toString(),
+            initialCaption = "",
+            onClose = { memoryOpen = false },
+        )
         return
     }
     Column(
@@ -500,6 +518,28 @@ fun OutingScreen(
                 onDismiss = { showDistance = false },
             )
         }
+        if (showAbandonConfirm) {
+            AlertDialog(
+                onDismissRequest = { showAbandonConfirm = false },
+                shape = RoundedCornerShape(28.dp),
+                containerColor = mood.background,
+                title = { Text("取消这次邀约？") },
+                text = { Text("取消后会通知对方，这次邀约的时光草稿也会一并删除。") },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showAbandonConfirm = false
+                            invite?.let { viewModel.abandon(it.id) { } }
+                        },
+                    ) { Text("取消邀约", color = mood.accent) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showAbandonConfirm = false }) {
+                        Text("再想想", color = mood.stone)
+                    }
+                },
+            )
+        }
         when {
             showDraw -> DrawStage(
                 place = drawnPlace,
@@ -521,6 +561,12 @@ fun OutingScreen(
                     val id = drawnPlace?.id ?: return@DrawStage
                     viewModel.invite(id, recordMemory, meetAtIso(meetDate, meetTime))
                 },
+            )
+            invite != null && invite.status == "accepted" -> AgreedStage(
+                invite = invite,
+                busy = busy,
+                onRecord = { memoryOpen = true },
+                onCancel = { showAbandonConfirm = true },
             )
             invite != null && invite.role == "recipient" -> RespondStage(
                 invite = invite,
@@ -769,6 +815,30 @@ private fun WaitingStage(invite: OutingInvite, busy: Boolean, onCancel: () -> Un
     )
     TextButton(onClick = onCancel, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
         Text("取消邀请", color = LocalMood.current.stone)
+    }
+}
+
+@Composable
+private fun AgreedStage(
+    invite: OutingInvite,
+    busy: Boolean,
+    onRecord: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    PlaceCard(place = invite.place, idle = "")
+    MeetWhen(invite.meetAt)
+    Spacer(modifier = Modifier.height(12.dp))
+    Text(
+        "已约定 · 补上一张照片或视频，就能完成这次时光",
+        modifier = Modifier.fillMaxWidth(),
+        textAlign = TextAlign.Center,
+        color = LocalMood.current.stone,
+        style = MaterialTheme.typography.bodyMedium,
+    )
+    Spacer(modifier = Modifier.height(16.dp))
+    RoseButton("去补记这次时光", enabled = !busy, onClick = onRecord)
+    TextButton(onClick = onCancel, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+        Text("取消邀约", color = LocalMood.current.stone)
     }
 }
 
@@ -1051,24 +1121,275 @@ private fun RoseButton(text: String, enabled: Boolean, onClick: () -> Unit) {
     ) { Text(text) }
 }
 
+/**
+ * 首页「去哪玩」邀约卡：与天数卡同族的 blush→peach 渐变圆角卡。
+ * recipient+pending 完整卡（可快速接受/拒绝）；initiator+pending 紧凑等待变体（可取消）；
+ * accepted 成功条（由首页短暂停留后收起）。整卡点击进 OutingScreen 详情。
+ */
 @Composable
-internal fun OutingHomeBanner(
-    placeName: String,
-    onClick: () -> Unit,
+internal fun OutingInviteCard(
+    invite: OutingInvite,
+    partnerNickname: String,
+    partnerAvatarUrl: String?,
+    busy: Boolean,
+    onAccept: () -> Unit,
+    onDecline: () -> Unit,
+    onCancel: () -> Unit,
+    onOpen: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val mood = LocalMood.current
-    Text(
-        "你的另一半随机了一个地方，我们一起去 $placeName 玩呀",
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(28.dp))
-            .background(mood.blush)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        style = MaterialTheme.typography.titleMedium,
-        color = mood.accent,
-    )
+    val nickname = partnerNickname.trim().ifBlank { "TA" }
+    AnimatedContent(
+        targetState = invite.status == "accepted",
+        transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(220)) },
+        label = "invite-state",
+        modifier = modifier,
+    ) { accepted ->
+        if (accepted) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(mood.softSurface)
+                    .border(1.dp, mood.softOutline, RoundedCornerShape(28.dp))
+                    .clickable(onClick = onOpen)
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("✓", color = mood.soft, style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "已约定 · " + listOfNotNull(
+                        formatMeetAt(invite.meetAt),
+                        invite.place.name.takeIf { it.isNotBlank() },
+                    ).joinToString(" "),
+                    color = mood.accent,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        } else {
+            val recipient = invite.role == "recipient"
+            val pulse = rememberInfiniteTransition(label = "invite-card-pulse")
+            val breath by pulse.animateFloat(
+                initialValue = 1f,
+                targetValue = 1.03f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(1400, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "breath",
+            )
+            val buttonScale = if (recipient && !busy) breath else 1f
+            // 地点图做背景：与 PlaceCard 同族的暖暗遮罩 + 白字层次；无图/加载失败回退渐变软卡
+            val photoUrl = invite.place.imageUrl?.takeIf { it.isNotBlank() }
+            var photoLoaded by remember(photoUrl) { mutableStateOf(false) }
+            val onPhoto = photoUrl != null && photoLoaded
+            val nameColor = if (onPhoto) Color.White else mood.accent
+            val nickColor = if (onPhoto) Color.White.copy(alpha = 0.92f) else mood.accent
+            val labelColor = if (onPhoto) Color.White.copy(alpha = 0.7f) else mood.stone
+            val leadColor = if (onPhoto) Color.White.copy(alpha = 0.78f) else mood.stone
+            val metaColor = if (onPhoto) Color.White.copy(alpha = 0.78f) else mood.stone
+            val quietColor = if (onPhoto) Color.White.copy(alpha = 0.85f) else mood.stone
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(28.dp))
+                    .clickable(onClick = onOpen),
+            ) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.linearGradient(listOf(mood.blush, mood.peach.copy(alpha = 0.55f))),
+                        ),
+                )
+                if (photoUrl != null) {
+                    AsyncImage(
+                        model = signedMediaImageRequest(LocalContext.current, photoUrl),
+                        contentDescription = invite.place.name,
+                        modifier = Modifier.matchParentSize(),
+                        contentScale = ContentScale.Crop,
+                        onSuccess = { photoLoaded = true },
+                        onError = { photoLoaded = false },
+                    )
+                    if (onPhoto) {
+                        Box(
+                            Modifier
+                                .matchParentSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color.Black.copy(alpha = 0.22f),
+                                            Color(0xFF4A2A32).copy(alpha = 0.55f),
+                                        ),
+                                    ),
+                                ),
+                        )
+                    }
+                }
+                if (!onPhoto) {
+                    LoverLogoPhoto(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(10.dp)
+                            .graphicsLayer {
+                                rotationZ = 12f
+                                alpha = 0.14f
+                            },
+                        size = 64.dp,
+                    )
+                }
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        InviteAvatar(nickname = nickname, avatarUrl = partnerAvatarUrl)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                nickname,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = nickColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                if (recipient) "OUTING INVITE · 去哪玩邀约" else "OUTING INVITE · 已邀请",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = labelColor,
+                                letterSpacing = 1.2.sp,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        if (recipient) "我们一起去" else "已邀请 TA 去",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = leadColor,
+                    )
+                    Text(
+                        if (recipient) "${invite.place.name} 玩呀" else invite.place.name,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = nameColor,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Rounded.Place,
+                            null,
+                            tint = metaColor,
+                            modifier = Modifier.size(12.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            buildList {
+                                if (invite.place.area.isNotBlank()) add(invite.place.area)
+                                formatMeetAt(invite.meetAt)?.let { add(it) }
+                                if (!recipient) add("等 TA 回应")
+                            }.joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = metaColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    if (recipient) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Button(
+                                onClick = onAccept,
+                                enabled = !busy,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(40.dp)
+                                    .graphicsLayer {
+                                        scaleX = buttonScale
+                                        scaleY = buttonScale
+                                    },
+                                shape = RoundedCornerShape(20.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = mood.soft,
+                                    contentColor = Color.White,
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp),
+                            ) {
+                                Text(
+                                    "好呀，一起去",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                )
+                            }
+                            TextButton(onClick = onDecline, enabled = !busy) {
+                                Text(
+                                    "下次再说",
+                                    color = quietColor,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                        }
+                    } else {
+                        TextButton(
+                            onClick = onCancel,
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                "取消邀请",
+                                color = quietColor,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InviteAvatar(nickname: String, avatarUrl: String?) {
+    val mood = LocalMood.current
+    Box(
+        Modifier
+            .size(32.dp)
+            .background(Color.White, CircleShape)
+            .padding(2.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+                .background(mood.soft.copy(alpha = 0.9f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (!avatarUrl.isNullOrBlank()) {
+                val context = LocalContext.current
+                AsyncImage(
+                    model = signedMediaImageRequest(context, avatarUrl),
+                    contentDescription = nickname,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            } else {
+                Text(
+                    nickname.take(1),
+                    color = Color.White,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+    }
 }
 
 private fun outingBackdrop(): Int = R.drawable.outing_idle

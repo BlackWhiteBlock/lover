@@ -198,6 +198,31 @@ class MainViewModel @Inject constructor(
         runCatching { repository.refreshOutingState() }
     }
 
+    private val _outingBusy = MutableStateFlow(false)
+    val outingBusy = _outingBusy.asStateFlow()
+
+    /** 首页邀约卡快速回应，与 OutingViewModel 同源 Repository，状态经 currentOuting 自动同步。 */
+    fun acceptOuting(id: String) = respondOuting("要约成功") { repository.acceptOuting(id) }
+
+    fun declineOuting(id: String) = respondOuting("已告诉对方，这次先不去") { repository.declineOuting(id) }
+
+    fun cancelOuting(id: String) = respondOuting("已取消邀请") { repository.cancelOuting(id) }
+
+    private fun respondOuting(success: String, block: suspend () -> Unit) {
+        if (_outingBusy.value) return
+        viewModelScope.launch {
+            _outingBusy.value = true
+            try {
+                block()
+                noticeStore.success(success)
+            } catch (error: Throwable) {
+                noticeStore.error(error.message ?: "操作失败")
+            } finally {
+                _outingBusy.value = false
+            }
+        }
+    }
+
     val mediaUnreadCount = repository.mediaUnreadCount
     val letterUnreadCount = repository.letterUnreadCount
     val mediaHasMore = repository.mediaHasMore

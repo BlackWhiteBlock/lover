@@ -618,6 +618,7 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
          where id = $1 and status = 'pending'`,
         [id],
       );
+      await tellPartner(context, request.user.id, request.user.nickname, link, id, 'cancelled', await invitePlaceName(context, id));
       return { ok: true };
     }
     if (row.status !== 'accepted' || !row.mediaItemId) {
@@ -633,6 +634,8 @@ export function registerOutings(app: FastifyInstance, context: AppContext, auth:
       );
       await client.query(`delete from media_items where id = $1 and origin = 'outing'`, [row.mediaItemId]);
     });
+    // 已约定的邀约被取消时同样通知对方，与 cancel/decline 通知链一致
+    await tellPartner(context, request.user.id, request.user.nickname, link, id, 'cancelled', await invitePlaceName(context, id));
     return { ok: true };
   });
 }

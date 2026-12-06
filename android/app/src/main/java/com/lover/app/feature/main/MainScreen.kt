@@ -18,8 +18,10 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -89,7 +91,7 @@ import com.lover.app.core.media.listMediaImageRequest
 import com.lover.app.core.media.signedMediaImageRequest
 import com.lover.app.core.model.*
 import com.lover.app.feature.outing.OutingEntryBall
-import com.lover.app.feature.outing.OutingHomeBanner
+import com.lover.app.feature.outing.OutingInviteCard
 import com.lover.app.feature.outing.OutingMemoryScreen
 import com.lover.app.feature.outing.OutingScreen
 import kotlinx.coroutines.launch
@@ -163,6 +165,7 @@ fun MainScreen(
     val mediaYears by viewModel.mediaYears.collectAsState()
     val mediaYearFilter by viewModel.mediaYearFilter.collectAsState()
     val letterHistoryFilter by viewModel.letterHistoryFilter.collectAsState()
+    val outingBusy by viewModel.outingBusy.collectAsState()
     val scope = rememberCoroutineScope()
     var editor by remember { mutableStateOf<Editor?>(null) }
     var mediaDetail by remember { mutableStateOf<MediaItem?>(null) }
@@ -262,6 +265,10 @@ fun MainScreen(
                             onViewAllTimeline = { viewModel.selectTab(MainTab.TIMELINE) },
                             onGoSetTogetherDate = { viewModel.selectTab(MainTab.PROFILE) },
                             onOpenOuting = { showOuting = true },
+                            outingBusy = outingBusy,
+                            onAcceptOuting = { viewModel.acceptOuting(it) },
+                            onDeclineOuting = { viewModel.declineOuting(it) },
+                            onCancelOuting = { viewModel.cancelOuting(it) },
                         )
                         MainTab.TIMELINE -> TimelinePage(
                             pendingOutings = state.pendingOutingMemories,
@@ -752,6 +759,10 @@ private fun HomePage(
     onViewAllTimeline: () -> Unit,
     onGoSetTogetherDate: () -> Unit,
     onOpenOuting: () -> Unit,
+    outingBusy: Boolean,
+    onAcceptOuting: (String) -> Unit,
+    onDeclineOuting: (String) -> Unit,
+    onCancelOuting: (String) -> Unit,
 ) {
     val mood = LocalMood.current
     val days = state.lovingDays
@@ -763,20 +774,57 @@ private fun HomePage(
     val waitingDays = remember(state.user?.createdAt) {
         waitingDaysSinceRegistration(state.user?.createdAt)
     }
+    val outing = state.currentOuting
+    val pendingOuting = outing?.takeIf { it.status == "pending" }
+    // 接受成功后成功条短暂停留 2.5s 再收起；仅在 pending→accepted 跳变时触发，避免重进首页重复闪现
+    var acceptedFlash by remember { mutableStateOf<OutingInvite?>(null) }
+    var lastOutingStatus by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(outing?.id, outing?.status) {
+        val previous = lastOutingStatus
+        lastOutingStatus = outing?.status
+        if (outing != null && outing.status == "accepted" && previous == "pending") {
+            acceptedFlash = outing
+            delay(2500)
+            acceptedFlash = null
+        }
+    }
+    val cardInvite = pendingOuting ?: acceptedFlash
+    // 退出动画期间保留最后一帧邀请数据，避免收起过程中内容空掉
+    var renderedInvite by remember { mutableStateOf<OutingInvite?>(null) }
+    LaunchedEffect(cardInvite) { if (cardInvite != null) renderedInvite = cardInvite }
+    val outingPartner = state.couple?.members?.firstOrNull { it.id != state.user?.id }
     LazyColumn(contentPadding = PaddingValues(bottom = 28.dp)) {
         item {
             HomeTopBar(
                 modifier = Modifier.padding(horizontal = 22.dp, vertical = 16.dp),
             )
         }
-        val incoming = state.currentOuting?.takeIf { it.role == "recipient" && it.status == "pending" }
-        if (incoming != null) {
-            item {
-                OutingHomeBanner(
-                    placeName = incoming.place.name,
-                    onClick = onOpenOuting,
-                    modifier = Modifier.padding(horizontal = 20.dp),
-                )
+        item {
+            AnimatedVisibility(
+                visible = cardInvite != null,
+                enter = fadeIn(tween(300)) +
+                    slideInVertically(tween(300)) { -it / 4 } +
+                    expandVertically(tween(300)),
+                exit = fadeOut(tween(250)) + shrinkVertically(tween(250)),
+            ) {
+                val invite = cardInvite ?: renderedInvite
+                if (invite != null) {
+                    Column {
+                        OutingInviteCard(
+                            invite = invite,
+                            partnerNickname = outingPartner?.nickname ?: "TA",
+                            partnerAvatarUrl = outingPartner?.avatarUrl,
+                            busy = outingBusy,
+                            onAccept = { onAcceptOuting(invite.id) },
+                            onDecline = { onDeclineOuting(invite.id) },
+                            onCancel = { onCancelOuting(invite.id) },
+                            onOpen = onOpenOuting,
+                            modifier = Modifier.padding(horizontal = 20.dp),
+                        )
+                        // 与鸿蒙首页 Column space 18 对齐的呼吸间距，修复与天数卡贴死
+                        Spacer(modifier = Modifier.height(18.dp))
+                    }
+                }
             }
         }
         item {
