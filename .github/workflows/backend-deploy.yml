@@ -2,6 +2,8 @@ name: Backend Deploy
 
 # 单元测试、集成测试、类型检查和依赖审计在 CI 里跑。
 # 这里只在 CI 通过后由 CI 调用，或在 Actions 页面手动重新部署。
+# admin 构建与同步仅在推送命中 admin/** 时执行（gate job 检测），
+# 手动部署保持全量行为；backend 核心部署不依赖 admin 结果。
 on:
   workflow_call:
   workflow_dispatch:
@@ -13,8 +15,43 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  gate:
+    name: Detect admin changes
+    runs-on: ubuntu-latest
+    outputs:
+      admin_changed: ${{ steps.resolve.outputs.admin_changed }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # paths-filter 需要 base commit（github.event.before）在本地历史里。
+          fetch-depth: 0
+
+      - name: Filter admin paths
+        id: filter
+        if: github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000'
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            admin:
+              - 'admin/**'
+
+      - name: Resolve admin flag
+        id: resolve
+        run: |
+          if [ "${{ github.event_name }}" != "push" ]; then
+            echo "::notice::Manual deploy: admin build & sync enabled (full deploy)."
+            echo "admin_changed=true" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event.before }}" = "0000000000000000000000000000000000000000" ]; then
+            echo "::notice::No base commit (first push): admin build & sync enabled."
+            echo "admin_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "admin_changed=${{ steps.filter.outputs.admin }}" >> "$GITHUB_OUTPUT"
+          fi
+
   deploy:
     name: Deploy backend
+    needs: gate
     runs-on: ubuntu-latest
     env:
       # Defaults are deliberately different from the co-hosted Family service
@@ -312,20 +349,20 @@ jobs:
           REMOTE
 
       - name: Setup Node.js for admin
-        if: steps.deployment-config.outputs.enabled == 'true'
+        if: steps.deployment-config.outputs.enabled == 'true' && needs.gate.outputs.admin_changed == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 22
 
       - name: Setup pnpm
-        if: steps.deployment-config.outputs.enabled == 'true'
+        if: steps.deployment-config.outputs.enabled == 'true' && needs.gate.outputs.admin_changed == 'true'
         uses: pnpm/action-setup@v4
         with:
           version: 11.16.0
           package_json_file: admin/package.json
 
       - name: Build admin static site
-        if: steps.deployment-config.outputs.enabled == 'true'
+        if: steps.deployment-config.outputs.enabled == 'true' && needs.gate.outputs.admin_changed == 'true'
         working-directory: admin
         env:
           VITE_GLOB_API_URL: /api
@@ -335,7 +372,7 @@ jobs:
           test -f apps/web-antd/dist/index.html
 
       - name: Publish admin static files
-        if: steps.deployment-config.outputs.enabled == 'true'
+        if: steps.deployment-config.outputs.enabled == 'true' && needs.gate.outputs.admin_changed == 'true'
         env:
           DEPLOY_HOST: ${{ secrets.BACKEND_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.BACKEND_DEPLOY_USER }}
