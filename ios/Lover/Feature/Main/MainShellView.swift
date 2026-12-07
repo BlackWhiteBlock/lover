@@ -191,12 +191,7 @@ struct MainShellView: View {
                     .foregroundStyle(mood.accent)
                 Text("可以稍后在「我们」里再设置")
                     .foregroundStyle(mood.stone)
-                DatePicker(
-                    "在一起的那天",
-                    selection: $togetherDraft,
-                    in: ...Date(),
-                    displayedComponents: .date
-                )
+                LoverDateField(label: "在一起的那天", selection: $togetherDraft, maxDate: Date())
                 HStack {
                     Spacer()
                     Button("跳过") {

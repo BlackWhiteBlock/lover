@@ -110,4 +110,18 @@
 - 验收结果：命令行 `xcodebuild build`（generic/platform=iOS Simulator，免签名）通过；真机拖动验收待用户在 Xcode 运行确认。
 - divergence：无新增。
 
+## 去哪玩「今天去哪儿」背景图对齐安卓 — 2026-12-07
+
+- 安卓参考：`OutingScreen.kt` `PlaceCard`（无远程图时 `painterResource(R.drawable.outing_idle)` + ContentScale.Crop，上覆黑 0.12 → 0x4A2A32 0.46 垂直渐变）
+- iOS 主要文件：`OutingPlayView.swift`（placeCard）、新增 `Assets.xcassets/OutingIdle.imageset/outing_idle.jpg`（从安卓 `drawable-nodpi/outing_idle.jpg` 字节级复制，1280×720）
+- 验收结果：随机地址前的「今天去哪儿」_idle 卡片（以及抽到无图地址时）背景改为与安卓同一张图，填充裁切等价 Crop，渐变遮罩与白字保持不变。命令行 `xcodebuild build` 通过，`assetutil --info` 确认 OutingIdle 已编入 Assets.car。真机视觉验收待用户在 Xcode 运行确认。
+- divergence：无新增。
+
+## 日期选择统一下拉底部弹层（对齐安卓 LoverDateField）— 2026-12-07
+
+- 安卓参考：`SoftInputs.kt` `LoverDateField`/`LoverDatePickerSheet`（只读字段 + 日历图标，ModalBottomSheet 滚轮 + 确认）；各调用点范围约束（OnboardingScreen、MainScreen、ComposerScreens、OutingScreen）
+- iOS 主要文件：新增 `Core/Design/LoverDateField.swift`（LoverDateField + LoverDateSheet）；替换 7 处 compact DatePicker：`OnboardingView.swift` 生日、`MainShellView.swift` 在一起日子提示、`ProfileCards.swift` 空间编辑、`FeedScreens.swift` 时光草稿日期/补遗憾记录日期/纪念日期/拆信日期
+- 验收结果：字段显示格式 yyyy年M月d日、弹层预览带星期（对齐 dateWithWeekday），主题背景 + 拖拽把手 + 半屏 detent + 滚轮 + 确认；点确认才写回，下拉关闭不改值。范围对齐安卓：生日/在一起日子/时光草稿/补遗憾 maxDate=今天，拆信日期 minDate=明天（此前 iOS 无此约束，本轮补齐），纪念日无范围；默认 1970–2100。去哪玩页邀约日期/时间本就是底部弹层，保持不变。命令行 `xcodebuild build` 通过；真机点按验收待用户在 Xcode 运行确认。
+- divergence：滚轮用 SwiftUI `.wheel` DatePicker（zh_CN 自带年月日后缀），等价安卓自绘 WheelNumberPicker；弹层用系统 sheet 圆角而非安卓 28dp 自绘顶角，平台控件差异，行为一致。
+
 

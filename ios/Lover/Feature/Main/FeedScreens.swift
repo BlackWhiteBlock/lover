@@ -1809,7 +1809,7 @@ struct MediaComposeSheet: View {
                     MediaDraftGrid(cells: $cells, canEdit: canEditMedia)
                     SoftField(label: "说明", text: $caption, placeholder: "写一句想留下的话", limit: 200)
                     if canEditMedia {
-                        DatePicker("日期", selection: $date, displayedComponents: .date)
+                        LoverDateField(label: "日期", selection: $date, maxDate: Date())
                     } else {
                         HStack {
                             Text("记录日期")
@@ -1945,7 +1945,7 @@ struct MemoryComposeSheet: View {
                             MemoryPlaceHeader(memory: memory)
                             MediaDraftGrid(cells: $cells)
                             SoftField(label: "这一次想说…", text: $caption, placeholder: "想补一句就写在这里", limit: 200)
-                            DatePicker("记录日期", selection: $date, displayedComponents: .date)
+                            LoverDateField(label: "记录日期", selection: $date, maxDate: Date())
                             Text("优先使用草稿日期，可手动修改")
                                 .font(.system(size: 12))
                                 .foregroundStyle(mood.stone)
@@ -2166,14 +2166,7 @@ struct AnniversaryEditor: View {
                         anniversaryTypeButton("里程碑", selected: !yearly) { yearly = false }
                     }
                     SoftField(label: "纪念日名称", text: $title, placeholder: "例如：正式在一起", limit: 30)
-                    DatePicker("纪念日期", selection: $date, displayedComponents: .date)
-                        .tint(mood.soft)
-                        .padding(.horizontal, 14)
-                        .frame(height: 52)
-                        .background(.white, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(mood.softOutline)
-                        }
+                    LoverDateField(label: "纪念日期", selection: $date)
                     Button(busy ? "保存中…" : "保存") { Task { await save() } }
                         .buttonStyle(LoverPrimaryButtonStyle())
                         .disabled(!canSave)
@@ -2295,7 +2288,14 @@ struct LetterComposeSheet: View {
                     TextEditor(text: $content).frame(minHeight: 160).overlay { RoundedRectangle(cornerRadius: 16).stroke(.gray.opacity(0.2)) }
                     if !instant {
                         Toggle("对方和我绑定后拆开", isOn: $onBind)
-                        if !onBind { DatePicker("拆信日期", selection: $unlock, displayedComponents: .date) }
+                        if !onBind {
+                            // 对齐安卓：解锁日期最早明天。
+                            LoverDateField(
+                                label: "拆信日期",
+                                selection: $unlock,
+                                minDate: Calendar.current.date(byAdding: .day, value: 1, to: Date())
+                            )
+                        }
                     }
                     Button(instant ? "寄出" : "封存") { Task { await save() } }
                         .buttonStyle(LoverPrimaryButtonStyle())

@@ -874,6 +874,15 @@ struct OutingPlayView: View {
                 .fill(Color(hex: 0x4A2A32))
             if let url = place?.imageUrl, !url.isEmpty {
                 RemoteImage(urlString: url)
+            } else {
+                // 对齐安卓 PlaceCard：无远程图时用 outing_idle 背景图（ContentScale.Crop）。
+                Color.clear
+                    .overlay {
+                        Image("OutingIdle")
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                    }
+                    .clipped()
             }
             LinearGradient(
                 colors: [Color.black.opacity(0.12), Color(hex: 0x4A2A32).opacity(0.46)],

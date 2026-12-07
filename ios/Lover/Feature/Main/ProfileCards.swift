@@ -442,8 +442,8 @@ struct CoupleCardEditSheet: View {
                     }
                     .frame(maxWidth: .infinity)
                     SoftField(label: "空间名称", text: $name, placeholder: "我们的小宇宙", limit: 40)
-                    DatePicker(
-                        "在一起的那天",
+                    LoverDateField(
+                        label: "在一起的那天",
                         selection: Binding(
                             get: { together },
                             set: {
@@ -451,8 +451,7 @@ struct CoupleCardEditSheet: View {
                                 dateTouched = true
                             }
                         ),
-                        in: ...Date(),
-                        displayedComponents: .date
+                        maxDate: Date()
                     )
                     if (initialTogetherDate ?? "").isEmpty && !dateTouched {
                         Text("尚未设置在一起的日子，选择日期后保存即可同步给双方")

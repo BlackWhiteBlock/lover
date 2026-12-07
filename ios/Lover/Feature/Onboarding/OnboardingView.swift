@@ -69,21 +69,7 @@ struct OnboardingView: View {
                     GenderChip(title: "女", value: "female", selected: gender) { gender = $0 }
                     GenderChip(title: "不愿透露", value: "unspecified", selected: gender) { gender = $0 }
                 }
-                DatePicker(
-                    "生日",
-                    selection: $birthday,
-                    in: ...Date(),
-                    displayedComponents: .date
-                )
-                .datePickerStyle(.compact)
-                .environment(\.locale, Locale(identifier: "zh_CN"))
-                .padding(.horizontal, 16)
-                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                .background(mood.softSurface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .stroke(mood.softOutline, lineWidth: 1)
-                }
+                LoverDateField(label: "生日", selection: $birthday, maxDate: Date())
                 SoftField(label: "空间昵称", text: $spaceName, placeholder: "我们的小宇宙", limit: 40)
                 Button(submitting ? "创建中…" : "完成并进入") {
                     Task { await submit() }
