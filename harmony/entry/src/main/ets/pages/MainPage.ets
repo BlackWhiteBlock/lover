@@ -12,7 +12,7 @@ import { LoverNoticeBar } from '../core/design/LoverNotice'
 import {
   MediaItem, Anniversary, Letter, AnniversaryType, LetterType, MediaType,
   CoupleMember, IncomingBindRequest, OutgoingBindRequest, UnbindingRequest,
-  PendingOutingMemory,
+  PendingOutingMemory, OutingInvite,
 } from '../core/model/Models'
 import { DateUtils } from '../core/util/DateUtils'
 import { SoftTextField } from '../core/design/SoftInputs'
@@ -21,7 +21,7 @@ import {
   HomeTopBar, LovingJourneyCard, DailyQuoteCard, RecentGlimpseSection,
 } from './HomeSections'
 import { TimelineGalleryContent } from './TimelineGallery'
-import { OutingPageParams } from './OutingPage'
+import { OutingPageParams, OutingInviteCard } from './OutingPage'
 import { curves } from '@kit.ArkUI'
 import {
   EmptyCoupleCard, IncomingBindCard, BoundCoupleCard, ProfileSettingRow, bindInviterLabel,
@@ -677,36 +677,126 @@ struct HomeTabContent {
   onGoTimeline: () => void = () => {}
   onGoProfile: () => void = () => {}
   @State mediaPreview: MediaItem[] = []
-  @State incomingPlace: string = ''
+  // 首页邀约轮播（对齐安卓 MainScreen）：多条待回应 5s 自动翻页 + 圆点；acceptedFlash 停留 2.5s
+  @State invites: OutingInvite[] = []
+  @State renderedInvites: OutingInvite[] = []
+  @State acceptedFlash: OutingInvite | null = null
+  @State page: number = 0
+  @State outingBusy: boolean = false
+  private lastOutingStatus: string = ''
+  private rotateTimer: number = -1
+  private flashTimer: number = -1
+  private swiperController: SwiperController = new SwiperController()
   private vm: AppViewModel = AppViewModel.getInstance()
 
-  aboutToAppear(): void { this.reload() }
+  aboutToAppear(): void {
+    this.reload()
+    this.rotateTimer = setInterval(() => {
+      if (this.displayInvites().length > 1) {
+        this.swiperController.showNext()
+      }
+    }, 5000)
+  }
+
+  aboutToDisappear(): void {
+    if (this.rotateTimer >= 0) {
+      clearInterval(this.rotateTimer)
+      this.rotateTimer = -1
+    }
+    if (this.flashTimer >= 0) {
+      clearTimeout(this.flashTimer)
+      this.flashTimer = -1
+    }
+  }
+
   onEpoch(): void { this.reload() }
 
   reload(): void {
     this.mediaPreview = this.vm.data.media.slice(0, 8)
-    const invite = this.vm.data.currentOuting
-    if (invite && invite.role === 'recipient' && invite.status === 'pending') {
-      this.incomingPlace = invite.place.name
-    } else {
-      this.incomingPlace = ''
+    const pendings = this.vm.data.pendingOutings
+    this.invites = [...pendings]
+    // 退出动画期间保留最后一帧邀请列表，避免收起过程中内容空掉（对齐安卓 renderedInvites）
+    if (pendings.length > 0) {
+      this.renderedInvites = [...pendings]
     }
+    const shown = this.displayInvites().length
+    if (this.page >= shown) {
+      this.page = Math.max(0, shown - 1)
+    }
+    this.syncFlash()
+  }
+
+  private displayInvites(): OutingInvite[] {
+    if (this.acceptedFlash !== null && this.invites.length === 0) {
+      return []
+    }
+    return this.invites.length === 0 ? this.renderedInvites : this.invites
+  }
+
+  /** 仅在 pending→accepted 跳变时触发成功条，避免重进首页重复闪现（对齐安卓）。 */
+  private syncFlash(): void {
+    const outing = this.vm.data.currentOuting
+    const previous = this.lastOutingStatus
+    this.lastOutingStatus = outing !== null ? outing.status : ''
+    if (outing !== null && outing.status === 'accepted' && previous === 'pending') {
+      this.acceptedFlash = outing
+      if (this.flashTimer >= 0) {
+        clearTimeout(this.flashTimer)
+      }
+      this.flashTimer = setTimeout(() => {
+        this.acceptedFlash = null
+        this.flashTimer = -1
+      }, 2500)
+    }
+  }
+
+  private partner(): CoupleMember | null {
+    const meId = this.vm.data.user?.id ?? ''
+    const members = this.vm.data.couple?.members ?? []
+    for (const member of members) {
+      if (member.id !== meId) {
+        return member
+      }
+    }
+    return null
+  }
+
+  private act(work: () => Promise<void>): void {
+    if (this.outingBusy) {
+      return
+    }
+    this.outingBusy = true
+    work().then(() => {
+      this.outingBusy = false
+    }).catch(() => {
+      this.outingBusy = false
+    })
+  }
+
+  @Builder
+  inviteCard(invite: OutingInvite) {
+    // 待回应只展示邀约方头像：我发起显示我，对方发起显示对方（对齐安卓）
+    OutingInviteCard({
+      mood: this.mood,
+      invite: invite,
+      inviterNickname: invite.role === 'initiator'
+        ? (this.vm.data.user?.nickname ?? 'TA')
+        : (this.partner()?.nickname ?? 'TA'),
+      inviterAvatarUrl: invite.role === 'initiator'
+        ? (this.vm.data.user?.avatarUrl ?? '')
+        : (this.partner()?.avatarUrl ?? ''),
+      busy: this.outingBusy,
+      onAccept: () => { this.act(() => this.vm.repository.acceptOuting(invite.id)) },
+      onDecline: () => { this.act(() => this.vm.repository.declineOuting(invite.id)) },
+      onCancel: () => { this.act(() => this.vm.repository.cancelOuting(invite.id)) },
+      onOpen: () => { AppNav.push('pages/OutingPage') },
+    })
   }
 
   build() {
     Scroll() {
       Column({ space: 18 }) {
         HomeTopBar({ mood: this.mood, fontEpoch: this.fontEpoch })
-        if (this.incomingPlace.length > 0) {
-          Text(`你的另一半随机了一个地方，我们一起去 ${this.incomingPlace} 玩呀`)
-            .width('100%')
-            .fontSize(FontSizes.titleLarge)
-            .fontColor(this.mood.accent)
-            .padding({ left: 20, right: 20, top: 16, bottom: 16 })
-            .borderRadius(28)
-            .backgroundColor(this.mood.blush)
-            .onClick(() => AppNav.push('pages/OutingPage'))
-        }
         LovingJourneyCard({
           mood: this.mood,
           linked: this.vm.data.linked,
@@ -715,6 +805,43 @@ struct HomeTabContent {
             (this.vm.data.linked && !this.vm.data.couple?.togetherDate),
           onSetTogetherDate: () => this.onGoProfile(),
         })
+        // 对齐安卓：邀约卡移到天数卡下方，多条待回应轮播 + 双角色 + acceptedFlash
+        if (this.displayInvites().length > 0 || this.acceptedFlash !== null) {
+          Column({ space: 8 }) {
+            if (this.displayInvites().length > 0) {
+              // divergence: 鸿蒙用 Swiper 分页，固定卡高 — 原因: Swiper 需显式高度 — 替代方案: 按最高卡（recipient 双行地址）预留 252vp
+              Swiper(this.swiperController) {
+                ForEach(this.displayInvites(), (invite: OutingInvite) => {
+                  this.inviteCard(invite)
+                }, (invite: OutingInvite) => invite.id)
+              }
+              .index(this.page)
+              .autoPlay(false)
+              .loop(true)
+              .indicator(false)
+              .itemSpace(12)
+              .height(252)
+              .onChange((index: number) => { this.page = index })
+              if (this.displayInvites().length > 1) {
+                Row({ space: 6 }) {
+                  ForEach(this.displayInvites(), (invite: OutingInvite, index: number) => {
+                    Column()
+                      .width(6)
+                      .height(6)
+                      .borderRadius(3)
+                      .backgroundColor(index === this.page ? this.mood.soft : this.mood.softOutline)
+                  }, (invite: OutingInvite, index: number) => `${index}_${invite.id}`)
+                }
+                .width('100%')
+                .justifyContent(FlexAlign.Center)
+              }
+            } else if (this.acceptedFlash !== null) {
+              this.inviteCard(this.acceptedFlash)
+            }
+          }
+          .width('100%')
+          .transition(TransitionEffect.OPACITY.combine(TransitionEffect.move(TransitionEdge.TOP)).animation({ duration: 300 }))
+        }
         DailyQuoteCard({ mood: this.mood, quote: this.vm.data.dailyQuote })
         RecentGlimpseSection({
           mood: this.mood,

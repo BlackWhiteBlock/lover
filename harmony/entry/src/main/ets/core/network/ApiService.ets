@@ -23,7 +23,7 @@ import type {
   ItemPage, DailyQuote, PartnerActivityPage, MarkActivityReadRequest,
   MarkActivityReadResponse, CoupleSpace,
   MediaYearsResponse, MediaUnreadSummary, MediaUnreadPage, MarkMediaReadRequest,
-  OutingPlaceCategoryList, OutingPlacesResponse, OutingCitiesResponse, CurrentOutingResponse, PendingOutingList, OutingInvite, CreateOutingRequest, HereAddress, OutingCompleteResult, FavoritePlacesResponse,
+  OutingPlaceCategoryList, OutingPlacesResponse, OutingCitiesResponse, CurrentOutingResponse, PendingOutingList, OutingPendingList, OutingInvite, CreateOutingRequest, HereAddress, OutingCompleteResult, FavoritePlacesResponse,
   VisitedPlacesResponse, OutingHistoryResponse,
   RegisterPushRequest, UnregisterPushRequest,
 } from '../model/Models'
@@ -351,8 +351,17 @@ export class ApiService {
     return this.http.post<OkResponse>('api/outings/favorite-places', body as Object)
   }
 
+  /// 对齐安卓 `ApiService.unfavoriteOutingPlace`：DELETE 真实发出，不退化成其他方法。
+  async unfavoriteOutingPlace(placeId: string): Promise<OkResponse> {
+    return this.http.delete<OkResponse>(`api/outings/favorite-places/${placeId}`)
+  }
+
   async currentOuting(): Promise<CurrentOutingResponse> {
     return this.http.get<CurrentOutingResponse>('api/outings/current')
+  }
+
+  async pendingOutings(): Promise<OutingPendingList> {
+    return this.http.get<OutingPendingList>('api/outings/pending')
   }
 
   async outingHistory(): Promise<OutingHistoryResponse> {

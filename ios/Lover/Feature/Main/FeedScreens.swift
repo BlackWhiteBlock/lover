@@ -476,7 +476,7 @@ struct TimelinePage: View {
                     .frame(height: 40)
                     .zIndex(2)
                 }
-                ForEach(repository.session.pendingOutingMemories) { item in
+                ForEach(repository.session.pendingOutingMemories.filter { !$0.mediaItemId.isEmpty }) { item in
                     Button { memory = item } label: {
                         PendingOutingCardView(item: item)
                     }
@@ -1902,6 +1902,7 @@ struct MemoryComposeSheet: View {
     @State private var offer: OutingCompleteResult?
     @State private var date = Date()
     @State private var confirmDeleteDraft = false
+    @State private var seeded = false
 
     var body: some View {
         NavigationStack {
@@ -1950,7 +1951,7 @@ struct MemoryComposeSheet: View {
                                 .foregroundStyle(mood.stone)
                             Button(busy ? "保存中…" : "完成这次时光") { Task { await save() } }
                                 .buttonStyle(LoverPrimaryButtonStyle())
-                                .disabled(busy)
+                                .disabled(busy || cells.isEmpty)
                             if !memory.mediaItemId.isEmpty {
                                 Button("删除这次时光记录", role: .destructive) { confirmDeleteDraft = true }
                                     .frame(maxWidth: .infinity)
@@ -1971,9 +1972,18 @@ struct MemoryComposeSheet: View {
                 }
             }
         }
-        .onAppear {
+        .task {
+            guard !seeded else { return }
+            seeded = true
             caption = memory.caption
             if let parsed = dateFromDay(memory.mediaDate) { date = parsed }
+            // 编辑已有草稿：加载并签名已有媒体，seed 成 remote cells，支持显示/删除/混排（对齐安卓 loadMedia）。
+            if !memory.mediaItemId.isEmpty,
+               let item = try? await repository.outingMemoryMedia(id: memory.mediaItemId) {
+                cells = item.assets.sorted { $0.sortOrder < $1.sortOrder }.map { .remote($0) }
+                if caption.isEmpty { caption = item.caption }
+                if let parsed = dateFromDay(item.mediaDate) { date = parsed }
+            }
         }
         .alert("删除这次时光记录？", isPresented: $confirmDeleteDraft) {
             Button("再想想", role: .cancel) {}
@@ -1995,19 +2005,25 @@ struct MemoryComposeSheet: View {
     }
 
     private func save() async {
+        guard !cells.isEmpty else {
+            notices.error("请至少保留一项照片或视频")
+            return
+        }
         busy = true
         defer { busy = false }
-        let picks = cells.compactMap { cell -> PickedMedia? in
-            if case .local(let pick) = cell { return pick }
-            return nil
-        }
         do {
-            if !memory.mediaItemId.isEmpty {
-                try await repository.updateMedia(
-                    id: memory.mediaItemId,
+            // 以 cells 当前顺序全量同步媒体（已有 remote + 新选 local 交叉混排），对齐安卓 saveAndComplete。
+            var mediaId = memory.mediaItemId
+            if mediaId.isEmpty, !memory.id.isEmpty {
+                mediaId = try await repository.makeupOutingMemory(id: memory.id).mediaItemId
+            }
+            if !mediaId.isEmpty {
+                try await repository.saveMedia(
+                    id: mediaId,
                     caption: caption,
                     date: dayString(date),
-                    picks: picks
+                    cells: cells,
+                    canEditAssets: true
                 )
             }
             if !memory.id.isEmpty {

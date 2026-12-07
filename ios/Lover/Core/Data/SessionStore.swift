@@ -38,6 +38,7 @@ final class SessionStore {
     var mediaYears: [Int] = []
     var currentOuting: OutingInviteDTO?
     var pendingOutingMemories: [PendingOutingMemory] = []
+    var pendingOutings: [OutingInviteDTO] = []
 
     func loadFromDisk() {
         accessToken = KeychainStore.read(account: "accessToken")
@@ -97,6 +98,7 @@ final class SessionStore {
         mediaYears = []
         currentOuting = nil
         pendingOutingMemories = []
+        pendingOutings = []
         sessionReady = true
         sessionLoaded = true
         KeychainStore.write(nil, account: "accessToken")

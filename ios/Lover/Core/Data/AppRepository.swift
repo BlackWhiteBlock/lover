@@ -184,8 +184,8 @@ final class AppRepository {
         guard session.linked else { return }
         guard let page = try? await api.unreadPartnerActivity() else { return }
         let outing = page.items.filter { $0.type.hasPrefix("outing_") && !$0.title.isEmpty }
-        guard let first = outing.first else { return }
-        notices.info(first.title)
+        guard !outing.isEmpty else { return }
+        // 对齐安卓：删除 App 内顶部横幅，对方动态仅以极光系统通知呈现；回前台仍静默标记已读 + 刷新邀约状态。
         let ids = outing.map(\.id).filter { !$0.isEmpty }
         if !ids.isEmpty {
             _ = try? await api.markPartnerActivityRead(ids: ids)
@@ -248,6 +248,11 @@ final class AppRepository {
         try await api.currentOuting().invite
     }
 
+    /// 全部待回应邀约（含 role），对齐安卓 pendingOutings。
+    func pendingOutings() async throws -> [OutingInviteDTO] {
+        try await api.pendingOutings().items ?? []
+    }
+
     func outingHistory() async throws -> [OutingHistoryItem] {
         try await api.outingHistory().items
     }
@@ -258,18 +263,22 @@ final class AppRepository {
 
     func createOuting(placeId: String, recordMemory: Bool, meetAt: String) async throws {
         _ = try await api.createOuting(placeId: placeId, recordMemory: recordMemory, meetAt: meetAt)
+        await refreshOutingState()
     }
 
     func cancelOuting(id: String) async throws {
         try await api.cancelOuting(id: id)
+        await refreshOutingState()
     }
 
     func acceptOuting(id: String) async throws {
         try await api.acceptOuting(id: id)
+        await refreshOutingState()
     }
 
     func declineOuting(id: String) async throws {
         try await api.declineOuting(id: id)
+        await refreshOutingState()
     }
 
     /// 取消/删除一条邀约记录（对齐安卓 abandon），完成后刷新邀约状态。

@@ -517,12 +517,14 @@ export class AppRepository {
       this.tokenStore.update((s) => {
         s.currentOuting = null
         s.pendingOutingMemories = []
+        s.pendingOutings = []
         return s
       })
       return
     }
     let current: OutingInvite | null = this.tokenStore.snapshot.currentOuting
     let pending: PendingOutingMemory[] = this.tokenStore.snapshot.pendingOutingMemories
+    let pendings: OutingInvite[] = this.tokenStore.snapshot.pendingOutings
     try {
       const response = await this.call(() => this.api.currentOuting())
       current = response.invite ? OutingInvite.fromJson(response.invite) : null
@@ -536,9 +538,17 @@ export class AppRepository {
     } catch (_e) {
       pending = this.tokenStore.snapshot.pendingOutingMemories
     }
+    try {
+      const response = await this.call(() => this.api.pendingOutings())
+      const rows = response.items ?? []
+      pendings = rows.map((row) => OutingInvite.fromJson(row))
+    } catch (_e) {
+      pendings = this.tokenStore.snapshot.pendingOutings
+    }
     this.tokenStore.update((s) => {
       s.currentOuting = current
       s.pendingOutingMemories = pending
+      s.pendingOutings = pendings
       return s
     })
   }
@@ -576,6 +586,10 @@ export class AppRepository {
 
   async favoriteOutingPlace(placeId: string): Promise<void> {
     await this.call(() => this.api.favoriteOutingPlace(placeId))
+  }
+
+  async unfavoriteOutingPlace(placeId: string): Promise<void> {
+    await this.call(() => this.api.unfavoriteOutingPlace(placeId))
   }
 
   async outingHistory(): Promise<OutingHistoryItem[]> {

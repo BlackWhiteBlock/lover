@@ -485,6 +485,7 @@ extension AppRepository {
         guard session.linked else {
             session.currentOuting = nil
             session.pendingOutingMemories = []
+            session.pendingOutings = []
             return
         }
         if let page = try? await api.currentOuting() {
@@ -492,6 +493,9 @@ extension AppRepository {
         }
         if let page = try? await api.pendingOutingMemories() {
             session.pendingOutingMemories = page.items ?? []
+        }
+        if let page = try? await api.pendingOutings() {
+            session.pendingOutings = page.items ?? []
         }
     }
 
@@ -510,6 +514,12 @@ extension AppRepository {
     /// 记录页整卡点击已发布时光时按 id 拉取详情（对齐安卓 onOpenMemory）。
     func mediaDetail(id: String) async throws -> MediaItem {
         try await api.mediaDetail(id: id)
+    }
+
+    /// 补记页加载已有草稿媒体并签名缩略图，供 MediaDraftGrid 显示/删除/混排（对齐安卓 OutingMemoryScreen.loadMedia）。
+    func outingMemoryMedia(id: String) async throws -> MediaItem {
+        let item = try await api.mediaDetail(id: id)
+        return await signCovers([item]).first ?? item
     }
 
     func favoriteOutingPlaces() async throws -> [OutingPlaceDTO] {

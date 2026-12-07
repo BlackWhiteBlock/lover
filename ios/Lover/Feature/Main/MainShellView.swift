@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 
 enum MainTab: String, CaseIterable, Identifiable {
     case home, timeline, anniversary, letters, profile
@@ -317,20 +318,9 @@ private struct HomeShellPage: View {
                 }
                 .padding(.horizontal, 22)
                 .padding(.top, 16)
-                if let invite = repository.session.currentOuting, invite.role == "recipient", invite.status == "pending" {
-                    Button { onOuting() } label: {
-                        Text("你的另一半随机了一个地方，我们一起去 \(invite.place.name) 玩呀")
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(mood.accent)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 16)
-                            .background(mood.blush, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal, 20)
-                }
                 JourneyCard(onUnset: onSetTogether)
+                // 对齐安卓：邀约卡移到天数卡下方，多条待回应轮播 + 双角色 + acceptedFlash
+                HomeInviteCarousel(onOuting: onOuting)
                 QuoteCard(quote: repository.session.dailyQuote)
                 GlimpseStrip(media: repository.session.media, onMedia: onMedia, onAll: onTimeline)
             }
@@ -366,4 +356,124 @@ private func chineseWeekday(_ date: Date) -> String {
     let weekday = Calendar.current.component(.weekday, from: date)
     let index = (weekday + 5) % 7
     return map[index]
+}
+
+/// 首页「去哪玩」邀约轮播（对齐安卓 MainScreen）：
+/// 多条待回应 5s 自动翻页 + 圆点指示；接受成功后成功条停留 2.5s 再收起（仅 pending→accepted 跳变触发，避免重进首页重复闪现）。
+private struct HomeInviteCarousel: View {
+    @Environment(\.mood) private var mood
+    @Environment(AppRepository.self) private var repository
+    var onOuting: () -> Void
+    @State private var page = 0
+    @State private var busy = false
+    @State private var acceptedFlash: OutingInviteDTO?
+    @State private var lastOutingStatus: String?
+    // 退出动画期间保留最后一帧邀请列表，避免收起过程中内容空掉（对齐安卓 renderedInvites）
+    @State private var renderedInvites: [OutingInviteDTO] = []
+
+    private var pendings: [OutingInviteDTO] { repository.session.pendingOutings }
+
+    private var displayInvites: [OutingInviteDTO] {
+        if acceptedFlash != nil && pendings.isEmpty { return [] }
+        return pendings.isEmpty ? renderedInvites : pendings
+    }
+
+    private var outingKey: String {
+        let outing = repository.session.currentOuting
+        return (outing?.id ?? "") + "|" + (outing?.status ?? "")
+    }
+
+    var body: some View {
+        let invites = displayInvites
+        let visible = !invites.isEmpty || acceptedFlash != nil
+        Group {
+            if visible {
+                VStack(spacing: 8) {
+                    if !invites.isEmpty {
+                        // divergence: iOS 用 TabView 分页，固定卡高 — 原因: SwiftUI 无内容自适应 HorizontalPager — 替代方案: 按最高卡（recipient 双行地址）预留 252pt
+                        TabView(selection: $page) {
+                            ForEach(Array(invites.enumerated()), id: \.element.id) { index, invite in
+                                inviteCard(invite)
+                                    .padding(.horizontal, 20)
+                                    .tag(index)
+                            }
+                        }
+                        .tabViewStyle(.page(indexDisplayMode: .never))
+                        .frame(height: 252)
+                        if invites.count > 1 {
+                            HStack(spacing: 6) {
+                                ForEach(invites.indices, id: \.self) { index in
+                                    Circle()
+                                        .fill(index == page ? mood.soft : mood.softOutline)
+                                        .frame(width: 6, height: 6)
+                                }
+                            }
+                        }
+                    } else if let flash = acceptedFlash {
+                        inviteCard(flash)
+                            .padding(.horizontal, 20)
+                    }
+                }
+                .padding(.vertical, 2)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .animation(.easeInOut(duration: 0.3), value: visible)
+        .onAppear {
+            renderedInvites = pendings
+            syncFlash()
+        }
+        .onChange(of: outingKey) { _, _ in syncFlash() }
+        .onChange(of: pendings.map(\.id)) { _, _ in
+            if !pendings.isEmpty { renderedInvites = pendings }
+            if page >= displayInvites.count { page = max(0, displayInvites.count - 1) }
+        }
+        .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in
+            let count = displayInvites.count
+            guard count > 1 else { return }
+            withAnimation(.easeInOut(duration: 0.9)) {
+                page = (page + 1) % count
+            }
+        }
+    }
+
+    private func inviteCard(_ invite: OutingInviteDTO) -> some View {
+        // 待回应只展示邀约方头像：我发起显示我，对方发起显示对方（对齐安卓）
+        let inviterIsMe = invite.role == "initiator"
+        let partner = repository.session.members.first { $0.id != repository.session.user?.id }
+        let nickname = (inviterIsMe ? repository.session.user?.nickname : partner?.nickname) ?? "TA"
+        let avatarUrl = inviterIsMe ? repository.session.user?.avatarUrl : partner?.avatarUrl
+        return OutingInviteCard(
+            invite: invite,
+            inviterNickname: nickname,
+            inviterAvatarUrl: avatarUrl,
+            busy: busy,
+            onAccept: { act { try await repository.acceptOuting(id: invite.id) } },
+            onDecline: { act { try await repository.declineOuting(id: invite.id) } },
+            onCancel: { act { try await repository.cancelOuting(id: invite.id) } },
+            onOpen: onOuting
+        )
+    }
+
+    private func act(_ work: @escaping () async throws -> Void) {
+        guard !busy else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            try? await work()
+        }
+    }
+
+    private func syncFlash() {
+        let outing = repository.session.currentOuting
+        let previous = lastOutingStatus
+        lastOutingStatus = outing?.status
+        if let outing, outing.status == "accepted", previous == "pending" {
+            acceptedFlash = outing
+            Task {
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                acceptedFlash = nil
+            }
+        }
+    }
 }

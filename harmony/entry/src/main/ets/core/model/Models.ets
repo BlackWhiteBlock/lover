@@ -885,6 +885,11 @@ export interface PendingOutingList {
   items: JsonMap[]
 }
 
+/** 全部待回应邀约（含 role），对齐安卓 OutingPendingList。 */
+export interface OutingPendingList {
+  items?: JsonMap[]
+}
+
 export interface HereAddress {
   city?: string
   detail?: string
@@ -946,6 +951,7 @@ export class AppState {
   media: MediaItem[] = []
   currentOuting: OutingInvite | null = null
   pendingOutingMemories: PendingOutingMemory[] = []
+  pendingOutings: OutingInvite[] = []
   anniversaries: Anniversary[] = []
   letters: Letter[] = []
   loading: boolean = false
@@ -973,6 +979,7 @@ export class AppState {
     s.media = [...this.media]
     s.currentOuting = this.currentOuting
     s.pendingOutingMemories = [...this.pendingOutingMemories]
+    s.pendingOutings = [...this.pendingOutings]
     s.anniversaries = [...this.anniversaries]
     s.letters = [...this.letters]
     s.loading = this.loading

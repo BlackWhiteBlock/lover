@@ -7,6 +7,7 @@ import { Colors, CoupleMood, FontSizes, Radii, MoodPalette } from '../core/desig
 import { SoftTextField, LoverDateField, SoftPrimaryButton } from '../core/design/SoftInputs'
 import { MediaPicker } from '../core/media/MediaPicker'
 import {
+  CoupleMember,
   HereAddress,
   MediaEditStep,
   MediaFileInput,
@@ -32,13 +33,6 @@ class MeetDateValue {
 class MeetTimeValue {
   hour: number = 14
   minute: number = 0
-}
-
-class FavoriteLine {
-  key: string = ''
-  heading: boolean = false
-  title: string = ''
-  detail: string = ''
 }
 
 class StreetReading {
@@ -114,11 +108,10 @@ struct OutingPage {
   @State pickHour: number = 14
   @State pickMinute: number = 0
   private readonly radiusChoices: number[] = [0, 1, 3, 5, 10]
-  @State invite: OutingInvite | null = null
   @State composing: boolean = false
   @State historyOpen: boolean = false
   @State favoritesOpen: boolean = false
-  @State favoriteLines: FavoriteLine[] = []
+  @State favoritePlaces: OutingPlace[] = []
   @State favoritesReady: boolean = false
   @State favoritesFailed: boolean = false
   @State favoriteOffer: boolean = false
@@ -195,14 +188,6 @@ struct OutingPage {
     this.pickMinute = 0
   }
 
-  private currentMeetText(): string {
-    const invite = this.invite
-    if (invite === null) {
-      return ''
-    }
-    return this.formatMeet(invite.meetAt)
-  }
-
   private meetAtIso(): string {
     return `${this.meetDate}T${this.meetTime}:00+08:00`
   }
@@ -220,6 +205,17 @@ struct OutingPage {
       this.historyFailed = false
     } catch (_e) {
       this.historyFailed = true
+    }
+    // 收藏集合失败静默保留旧值（对齐安卓 refreshFavorites 的 runCatching）。
+    try {
+      const liked = await this.vm.repository.favoriteOutingPlaces()
+      const ids: string[] = []
+      for (const place of liked) {
+        ids.push(place.id)
+      }
+      this.favoriteIds = ids
+    } catch (_e) {
+      // 保留旧 favoriteIds
     }
     this.historyReady = true
   }
@@ -295,7 +291,6 @@ struct OutingPage {
     } catch (_e) {
       // Repository keeps the last known invite when refresh fails.
     }
-    this.invite = this.pendingInvite()
     try {
       this.categories = await this.vm.repository.outingPlaceCategories()
     } catch (_e) { /* keep last known categories */ }
@@ -402,7 +397,7 @@ struct OutingPage {
   }
 
   private filterNote(): string {
-    if (this.invite !== null) {
+    if (!this.showDraw()) {
       return ''
     }
     const inCity: OutingPlace[] = []
@@ -630,12 +625,8 @@ struct OutingPage {
     return `${hh}:${mm}`
   }
 
-  /** 卡片文案直接读 drawnId / invite，避免 @Builder 参数传值后不刷新。 */
-  private shownPlace(drawnId: string, hasInvite: boolean): OutingPlace | null {
-    if (hasInvite) {
-      const invite = this.invite
-      return invite !== null ? invite.place : null
-    }
+  /** 卡片文案直接读 drawnId，避免 @Builder 参数传值后不刷新。 */
+  private shownPlace(drawnId: string): OutingPlace | null {
     if (drawnId.length === 0) {
       return null
     }
@@ -647,16 +638,16 @@ struct OutingPage {
     return null
   }
 
-  private placeNote(drawnId: string, hasInvite: boolean): string {
-    const place = this.shownPlace(drawnId, hasInvite)
+  private placeNote(drawnId: string): string {
+    const place = this.shownPlace(drawnId)
     if (place === null) {
       return ''
     }
     return place.note.trim()
   }
 
-  private shownField(drawnId: string, hasInvite: boolean, field: number): string {
-    const place = this.shownPlace(drawnId, hasInvite)
+  private shownField(drawnId: string, field: number): string {
+    const place = this.shownPlace(drawnId)
     if (place === null) {
       return ''
     }
@@ -678,8 +669,8 @@ struct OutingPage {
     return this.distanceText(place)
   }
 
-  private shownImage(drawnId: string, hasInvite: boolean): string {
-    const place = this.shownPlace(drawnId, hasInvite)
+  private shownImage(drawnId: string): string {
+    const place = this.shownPlace(drawnId)
     return place !== null ? place.imageUrl : ''
   }
 
@@ -744,7 +735,7 @@ struct OutingPage {
     }
   }
 
-  private async run(action: () => Promise<void>, success: string): Promise<void> {
+  private async run(action: () => Promise<void>, success: string, onDone?: () => void): Promise<void> {
     if (this.busy) {
       return
     }
@@ -753,7 +744,10 @@ struct OutingPage {
     try {
       await action()
       this.message = success
-      this.invite = this.pendingInvite()
+      // 邀约操作内部已刷新待回应列表与已约定卡（refreshOutingState）
+      if (onDone) {
+        onDone()
+      }
     } catch (e) {
       this.message = e instanceof Error ? e.message : '操作失败'
     }
@@ -966,6 +960,10 @@ struct OutingPage {
                 onOpen: () => {
                   this.openHistoryItem(item)
                 },
+                favorited: this.favoriteIds.indexOf(item.placeId) >= 0,
+                onToggleFavorite: () => {
+                  this.toggleHistoryFavorite(item)
+                },
               })
             }, (item: OutingHistoryItem) => item.id)
           }
@@ -1026,44 +1024,38 @@ struct OutingPage {
           .width('100%')
           .textAlign(TextAlign.Center)
           .margin({ top: 48 })
-      } else if (this.favoriteLines.length === 0) {
-        Text('还没有我们喜欢的地址')
-          .fontSize(FontSizes.bodyLarge)
-          .fontColor(this.mood.stone)
-          .width('100%')
-          .textAlign(TextAlign.Center)
-          .margin({ top: 48 })
+      } else if (this.favoritePlaces.length === 0) {
+        Column({ space: 12 }) {
+          Image($r('app.media.lover_logo_full'))
+            .width(64)
+            .height(64)
+            .objectFit(ImageFit.Contain)
+            .opacity(0.14)
+            .rotate({ angle: 12 })
+          Text('还没有我们喜欢的地址')
+            .fontSize(FontSizes.bodyMedium)
+            .fontColor(this.mood.stone)
+            .textAlign(TextAlign.Center)
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Center)
+        .margin({ top: 48 })
       } else {
         Scroll() {
           Column({ space: 12 }) {
-            ForEach(this.favoriteLines, (line: FavoriteLine) => {
-              if (line.heading) {
-                Text(line.title)
-                  .fontSize(FontSizes.bodyLarge)
-                  .fontColor(this.mood.accent)
-                  .width('100%')
-                  .margin({ top: 8 })
-              }
-              if (!line.heading) {
-                Column() {
-                  Text(line.title)
-                    .fontSize(FontSizes.bodyLarge)
-                    .fontColor(this.mood.accent)
-                    .width('100%')
-                  if (line.detail.length > 0) {
-                    Text(line.detail)
-                      .fontSize(FontSizes.bodySmall)
-                      .fontColor(this.mood.stone)
-                      .margin({ top: 4 })
-                  }
-                }
-                .width('100%')
-                .padding(16)
-                .backgroundColor(Colors.white)
-                .borderRadius(20)
-                .alignItems(HorizontalAlign.Start)
-              }
-            }, (line: FavoriteLine) => line.key)
+            ForEach(this.favoritePlaces, (place: OutingPlace) => {
+              FavoritePlaceCard({
+                mood: this.mood,
+                place: place,
+                busy: this.busy,
+                onDrop: () => {
+                  this.confirmDropFavorite(place)
+                },
+                onAgain: () => {
+                  this.goAgainPlace(place.id)
+                },
+              })
+            }, (place: OutingPlace) => place.id)
           }
           .width('100%')
           .padding({ top: 12, bottom: 24 })
@@ -1124,23 +1116,8 @@ struct OutingPage {
           .justifyContent(FlexAlign.SpaceBetween)
           .alignItems(VerticalAlign.Bottom)
           .margin({ top: 4 })
-        if (this.invite === null && this.upcomingPlans().length > 0) {
-          ForEach(this.upcomingPlans(), (item: PendingOutingMemory) => {
-            AgreedPlanCard({
-              mood: this.mood,
-              name: item.placeName,
-              whenText: this.planWhen(item),
-              area: item.area,
-              address: item.address,
-              imageUrl: this.planImage(item),
-              note: this.planNote(item),
-              canComplete: item.mediaItemId.length === 0,
-              busy: this.busy,
-              onComplete: () => {
-                this.confirmCompletePlan(item)
-              },
-            })
-          }, (item: PendingOutingMemory) => item.id)
+        // 对齐安卓：新建/收起按钮置顶，有任一待回应或已约定卡时可见
+        if (this.theirPending().length > 0 || this.myPending().length > 0 || this.upcomingPlans().length > 0) {
           Text(this.composing ? '收起' : '新建要约')
             .fontSize(FontSizes.titleMedium)
             .fontColor(this.mood.accent)
@@ -1202,16 +1179,8 @@ struct OutingPage {
               .fontColor(this.mood.stone)
           }
         }
-        if (this.invite !== null || this.showDraw()) {
-        this.placeCard()
-        if (this.currentMeetText().length > 0) {
-          Text(this.currentMeetText())
-            .fontSize(FontSizes.titleLarge)
-            .fontColor(this.mood.accent)
-            .width('100%')
-            .textAlign(TextAlign.Center)
-        }
         if (this.showDraw()) {
+          this.placeCard()
           if (this.drawnId.length === 0) {
             this.roseButton('去哪玩', () => { this.pickNext() })
           } else {
@@ -1266,7 +1235,11 @@ struct OutingPage {
             this.roseButton('邀请 TA', () => {
               const place = this.drawnPlace()
               if (place) {
-                void this.run(() => this.vm.repository.createOuting(place.id, this.recordMemory, this.meetAtIso()), '已邀请，等 TA 回应')
+                // 邀约发出后收起新建面板，回到列表看新发出的卡（对齐安卓 onInvite）
+                void this.run(() => this.vm.repository.createOuting(place.id, this.recordMemory, this.meetAtIso()), '已邀请，等 TA 回应', () => {
+                  this.composing = false
+                  this.drawnId = ''
+                })
               }
             })
             Text('换一个')
@@ -1275,37 +1248,60 @@ struct OutingPage {
               .textAlign(TextAlign.Center)
               .onClick(() => { this.pickNext() })
           }
-        } else if (this.inviteRole() === 'recipient') {
-          Text(`你的另一半随机了一个地方，我们一起去 ${this.currentPlaceName()} 玩呀`)
-            .fontSize(FontSizes.bodyLarge)
-            .fontColor(this.mood.accent)
-            .textAlign(TextAlign.Center)
-          this.roseButton('没问题', () => {
-            const id = this.currentInviteId()
-            void this.run(() => this.vm.repository.acceptOuting(id), '要约成功')
-          })
-          Text('下次再说')
-            .fontColor(this.mood.stone)
-            .width('100%')
-            .textAlign(TextAlign.Center)
-            .onClick(() => {
-              const id = this.currentInviteId()
-              void this.run(() => this.vm.repository.declineOuting(id), '已告诉对方，这次先不去')
-            })
-        } else {
-          Text('已邀请，等 TA 回应')
-            .fontColor(this.mood.stone)
-            .width('100%')
-            .textAlign(TextAlign.Center)
-          Text('取消邀请')
-            .fontColor(this.mood.stone)
-            .width('100%')
-            .textAlign(TextAlign.Center)
-            .onClick(() => {
-              const id = this.currentInviteId()
-              void this.run(() => this.vm.repository.cancelOuting(id), '已取消邀请')
-            })
         }
+        // 卡片顺序对齐安卓：对方发来的 → 我发出的 → 已约定
+        if (this.theirPending().length > 0 || this.myPending().length > 0 || this.upcomingPlans().length > 0) {
+          Column({ space: 12 }) {
+            ForEach(this.theirPending(), (pending: OutingInvite) => {
+              OutingInviteCard({
+                mood: this.mood,
+                invite: pending,
+                inviterNickname: this.outingPartner()?.nickname ?? 'TA',
+                inviterAvatarUrl: this.outingPartner()?.avatarUrl ?? '',
+                busy: this.busy,
+                onAccept: () => {
+                  void this.run(() => this.vm.repository.acceptOuting(pending.id), '要约成功')
+                },
+                onDecline: () => {
+                  void this.run(() => this.vm.repository.declineOuting(pending.id), '已告诉对方，这次先不去')
+                },
+              })
+            }, (pending: OutingInvite) => pending.id)
+            ForEach(this.myPending(), (pending: OutingInvite) => {
+              OutingInviteCard({
+                mood: this.mood,
+                invite: pending,
+                inviterNickname: this.vm.data.user?.nickname ?? 'TA',
+                inviterAvatarUrl: this.vm.data.user?.avatarUrl ?? '',
+                busy: this.busy,
+                onCancel: () => {
+                  void this.run(() => this.vm.repository.cancelOuting(pending.id), '已取消邀请')
+                },
+              })
+            }, (pending: OutingInvite) => pending.id)
+            ForEach(this.upcomingPlans(), (item: PendingOutingMemory) => {
+              AgreedPlanCard({
+                mood: this.mood,
+                name: item.placeName,
+                whenText: this.planWhen(item),
+                area: item.area,
+                address: item.address,
+                imageUrl: this.planImage(item),
+                note: this.planNote(item),
+                meNickname: this.vm.data.user?.nickname ?? '',
+                meAvatarUrl: this.vm.data.user?.avatarUrl ?? '',
+                partnerNickname: this.outingPartner()?.nickname ?? '',
+                partnerAvatarUrl: this.outingPartner()?.avatarUrl ?? '',
+                canComplete: item.mediaItemId.length === 0,
+                busy: this.busy,
+                onComplete: () => {
+                  this.confirmCompletePlan(item)
+                },
+              })
+            }, (item: PendingOutingMemory) => item.id)
+          }
+          .width('100%')
+          .margin({ top: 4 })
         }
       }
       .width('100%')
@@ -1556,8 +1552,8 @@ struct OutingPage {
   @Builder
   placeCard() {
     Stack({ alignContent: Alignment.Center }) {
-      if (this.shownImage(this.drawnId, this.invite !== null).length > 0) {
-        Image(this.shownImage(this.drawnId, this.invite !== null))
+      if (this.shownImage(this.drawnId).length > 0) {
+        Image(this.shownImage(this.drawnId))
           .width('100%')
           .height(280)
           .objectFit(ImageFit.Cover)
@@ -1575,32 +1571,32 @@ struct OutingPage {
           colors: [['#00000000', 0.15], ['#4A2A3278', 1]],
         })
       Column() {
-        if (this.invite === null && this.drawnId.length === 0) {
+        if (this.drawnId.length === 0) {
           Text('今天去哪儿')
             .fontSize(FontSizes.headlineMedium)
             .fontColor(Color.White)
         } else {
-          if (this.shownField(this.drawnId, this.invite !== null, 0).length > 0) {
-            Text(this.shownField(this.drawnId, this.invite !== null, 0))
+          if (this.shownField(this.drawnId, 0).length > 0) {
+            Text(this.shownField(this.drawnId, 0))
               .fontSize(FontSizes.labelSmall)
               .fontColor('rgba(255,255,255,0.78)')
               .margin({ bottom: 8 })
           }
-          Text(this.shownField(this.drawnId, this.invite !== null, 1))
+          Text(this.shownField(this.drawnId, 1))
             .fontSize(FontSizes.headlineMedium)
             .fontColor(Color.White)
             .textAlign(TextAlign.Center)
-          Text(this.shownField(this.drawnId, this.invite !== null, 2))
+          Text(this.shownField(this.drawnId, 2))
             .fontSize(FontSizes.bodyLarge)
             .fontColor('rgba(255,255,255,0.92)')
             .textAlign(TextAlign.Center)
             .margin({ top: 8 })
-          Text(this.shownField(this.drawnId, this.invite !== null, 3))
+          Text(this.shownField(this.drawnId, 3))
             .fontSize(FontSizes.labelSmall)
             .fontColor('rgba(255,255,255,0.78)')
             .margin({ top: 8 })
-          if (this.shownField(this.drawnId, this.invite !== null, 4).length > 0) {
-            Text(this.shownField(this.drawnId, this.invite !== null, 4))
+          if (this.shownField(this.drawnId, 4).length > 0) {
+            Text(this.shownField(this.drawnId, 4))
               .fontSize(FontSizes.labelSmall)
               .fontColor('rgba(255,255,255,0.72)')
               .textAlign(TextAlign.Center)
@@ -1608,8 +1604,8 @@ struct OutingPage {
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .margin({ top: 6 })
           }
-          if (this.shownField(this.drawnId, this.invite !== null, 5).length > 0) {
-            Text(this.shownField(this.drawnId, this.invite !== null, 5))
+          if (this.shownField(this.drawnId, 5).length > 0) {
+            Text(this.shownField(this.drawnId, 5))
               .fontSize(FontSizes.labelSmall)
               .fontColor('rgba(255,255,255,0.86)')
               .margin({ top: 6 })
@@ -1619,7 +1615,7 @@ struct OutingPage {
       .width('100%')
       .padding(28)
       .alignItems(HorizontalAlign.Center)
-      if (this.placeNote(this.drawnId, this.invite !== null).length > 0) {
+      if (this.placeNote(this.drawnId).length > 0) {
         Text('i')
           .fontSize(16)
           .fontWeight(FontWeight.Medium)
@@ -1632,7 +1628,7 @@ struct OutingPage {
           .align(Alignment.TopEnd)
           .margin({ top: 14, right: 14 })
           .onClick(() => {
-            const note = this.placeNote(this.drawnId, this.invite !== null)
+            const note = this.placeNote(this.drawnId)
             if (note.length > 0) {
               AppDialog.notice('注意事项', note)
             }
@@ -1643,7 +1639,7 @@ struct OutingPage {
     .height(280)
     .borderRadius(Radii.large)
     .clip(true)
-    .margin({ top: this.invite === null ? 8 : 0 })
+    .margin({ top: 8 })
   }
 
   @Builder
@@ -2165,17 +2161,29 @@ struct OutingPage {
       .onClick(action)
   }
 
-  private cardPlace(): OutingPlace | null {
-    const invite = this.invite
-    if (invite !== null) {
-      return invite.place
-    }
-    return this.drawnPlace()
+  /** 待回应邀约不再阻塞抽签：无卡或展开新建面板时都可抽（对齐安卓）。 */
+  private showDraw(): boolean {
+    return (this.upcomingPlans().length === 0 && this.myPending().length === 0 && this.theirPending().length === 0) || this.composing
   }
 
-  /** Android only treats a pending invite as the active outing flow. */
-  private showDraw(): boolean {
-    return this.invite === null && (this.upcomingPlans().length === 0 || this.composing)
+  /** 按角色拆分的待回应邀约（对齐安卓 myPending/theirPending），列表来自 /api/outings/pending。 */
+  private myPending(): OutingInvite[] {
+    return this.vm.data.pendingOutings.filter((item: OutingInvite) => item.role === 'initiator')
+  }
+
+  private theirPending(): OutingInvite[] {
+    return this.vm.data.pendingOutings.filter((item: OutingInvite) => item.role === 'recipient')
+  }
+
+  private outingPartner(): CoupleMember | null {
+    const meId = this.vm.data.user?.id ?? ''
+    const members = this.vm.data.couple?.members ?? []
+    for (const member of members) {
+      if (member.id !== meId) {
+        return member
+      }
+    }
+    return null
   }
 
   private upcomingPlans(): PendingOutingMemory[] {
@@ -2233,26 +2241,6 @@ struct OutingPage {
       }
     }
     return item.mediaDate
-  }
-
-  private pendingInvite(): OutingInvite | null {
-    const invite = this.vm.data.currentOuting
-    return invite !== null && invite.status === 'pending' ? invite : null
-  }
-
-  private inviteRole(): string {
-    const invite = this.invite
-    return invite !== null ? invite.role : ''
-  }
-
-  private currentInviteId(): string {
-    const invite = this.invite
-    return invite !== null ? invite.id : ''
-  }
-
-  private currentPlaceName(): string {
-    const place = this.cardPlace()
-    return place !== null ? place.name : ''
   }
 
   private backdrop(): Resource {
@@ -2383,32 +2371,7 @@ struct OutingPage {
 
   private async loadFavorites(): Promise<void> {
     try {
-      const places = await this.vm.repository.favoriteOutingPlaces()
-      const lines: FavoriteLine[] = []
-      let city = ''
-      for (const place of places) {
-        if (place.city !== city) {
-          city = place.city
-          const heading = new FavoriteLine()
-          heading.key = `city-${city}`
-          heading.heading = true
-          heading.title = city
-          lines.push(heading)
-        }
-        const line = new FavoriteLine()
-        line.key = place.id
-        line.title = place.name
-        const bits: string[] = []
-        if (place.area.length > 0) {
-          bits.push(place.area)
-        }
-        if (place.address.length > 0) {
-          bits.push(place.address)
-        }
-        line.detail = bits.join(' · ')
-        lines.push(line)
-      }
-      this.favoriteLines = lines
+      this.favoritePlaces = await this.vm.repository.favoriteOutingPlaces()
       this.favoritesFailed = false
     } catch (_e) {
       this.favoritesFailed = true
@@ -2523,6 +2486,65 @@ struct OutingPage {
     this.message = ''
   }
 
+  /** 再去一次：关喜欢页、展开新建面板并预选该地址（对齐安卓 onAgain）。 */
+  private goAgainPlace(placeId: string): void {
+    if (placeId.length === 0) {
+      return
+    }
+    this.favoritesOpen = false
+    this.composing = true
+    this.drawnId = placeId
+    this.message = ''
+  }
+
+  /** 喜欢页「取消喜欢」：二次确认后 DELETE 并刷新列表（对齐安卓 dropTarget 对话框）。 */
+  private confirmDropFavorite(place: OutingPlace): void {
+    void (async () => {
+      const ok = await AppDialog.confirm(
+        '取消喜欢这个地址？',
+        '取消后它会从我们喜欢的地址里移除，不影响已有的邀约记录。',
+        '取消喜欢',
+        '先留着',
+      )
+      if (!ok) {
+        return
+      }
+      await this.run(async () => {
+        await this.vm.repository.unfavoriteOutingPlace(place.id)
+        await this.loadFavorites()
+      }, '已移出我们喜欢的地址')
+    })()
+  }
+
+  /** 记录卡收藏心形：未收藏直接收进；已收藏先弹确认（对齐安卓 onToggleFavorite）。 */
+  private toggleHistoryFavorite(item: OutingHistoryItem): void {
+    if (this.busy || item.placeId.length === 0) {
+      return
+    }
+    if (this.favoriteIds.indexOf(item.placeId) >= 0) {
+      void (async () => {
+        const ok = await AppDialog.confirm(
+          '取消喜欢这个地址？',
+          '取消后它会从我们喜欢的地址里移除，不影响已有的邀约记录。',
+          '取消喜欢',
+          '先留着',
+        )
+        if (!ok) {
+          return
+        }
+        await this.run(async () => {
+          await this.vm.repository.unfavoriteOutingPlace(item.placeId)
+          await this.loadHistory()
+        }, '已移出我们喜欢的地址')
+      })()
+      return
+    }
+    void this.run(async () => {
+      await this.vm.repository.favoriteOutingPlace(item.placeId)
+      this.favoriteIds = [...this.favoriteIds, item.placeId]
+    }, '已收进我们喜欢的地址')
+  }
+
   /** 已约定卡「完成」：二次确认后标记完成，从待完成收起；对齐安卓 completeTarget 对话框。 */
   private confirmCompletePlan(item: PendingOutingMemory): void {
     void (async () => {
@@ -2542,6 +2564,335 @@ struct OutingPage {
   }
 }
 
+/**
+ * 「去哪玩」邀约卡（对齐安卓 OutingInviteCard）：
+ * recipient+pending 完整卡（可快速接受/拒绝）；initiator+pending 等待变体（可取消）；
+ * accepted 成功条（首页短暂停留后收起）。地点图做背景 + 暖暗遮罩，无图回退 blush→peach 渐变软卡。
+ */
+@Component
+export struct OutingInviteCard {
+  @Prop mood: MoodPalette = CoupleMood
+  @Prop invite: OutingInvite = new OutingInvite()
+  @Prop inviterNickname: string = 'TA'
+  @Prop inviterAvatarUrl: string = ''
+  @Prop busy: boolean = false
+  onAccept: () => void = () => {}
+  onDecline: () => void = () => {}
+  onCancel: () => void = () => {}
+  onOpen: () => void = () => {}
+  @State private breath: number = 1
+
+  aboutToAppear(): void {
+    // recipient 接受按钮呼吸动画（对齐安卓 breath 1→1.03 / 1.4s）
+    if (this.invite.role === 'recipient' && this.invite.status !== 'accepted') {
+      animateTo({ duration: 1400, curve: Curve.EaseInOut, iterations: -1, playMode: PlayMode.Alternate }, () => {
+        this.breath = 1.03
+      })
+    }
+  }
+
+  private withAlpha(hex: string, alpha: number): string {
+    if (hex.length === 7 && hex.startsWith('#')) {
+      const r = Number.parseInt(hex.substring(1, 3), 16)
+      const g = Number.parseInt(hex.substring(3, 5), 16)
+      const b = Number.parseInt(hex.substring(5, 7), 16)
+      return `rgba(${r},${g},${b},${alpha})`
+    }
+    return hex
+  }
+
+  private nickname(): string {
+    const trimmed = this.inviterNickname.trim()
+    return trimmed.length > 0 ? trimmed : 'TA'
+  }
+
+  private recipient(): boolean {
+    return this.invite.role === 'recipient'
+  }
+
+  // divergence: 鸿蒙无 photoLoaded 回调，有图即按白字遮罩渲染 — 原因: Image 不暴露加载结果 — 替代方案: 与 AgreedPlanCard 同策略
+  private onPhoto(): boolean {
+    return this.invite.place.imageUrl.length > 0
+  }
+
+  private nameColor(): string {
+    return this.onPhoto() ? '#FFFFFF' : this.mood.accent
+  }
+
+  private nickColor(): string {
+    return this.onPhoto() ? 'rgba(255,255,255,0.92)' : this.mood.accent
+  }
+
+  private labelColor(): string {
+    return this.onPhoto() ? 'rgba(255,255,255,0.7)' : this.mood.stone
+  }
+
+  private leadColor(): string {
+    return this.onPhoto() ? 'rgba(255,255,255,0.78)' : this.mood.stone
+  }
+
+  private metaColor(): string {
+    return this.onPhoto() ? 'rgba(255,255,255,0.78)' : this.mood.stone
+  }
+
+  private quietColor(): string {
+    return this.onPhoto() ? 'rgba(255,255,255,0.85)' : this.mood.stone
+  }
+
+  private meetLabel(): string {
+    const iso = this.invite.meetAt
+    if (iso.length === 0) {
+      return ''
+    }
+    const time = Date.parse(iso)
+    if (Number.isNaN(time)) {
+      return ''
+    }
+    const shanghai = new Date(time + 8 * 60 * 60 * 1000)
+    const month = shanghai.getUTCMonth() + 1
+    const day = shanghai.getUTCDate()
+    const hour = shanghai.getUTCHours()
+    const minute = shanghai.getUTCMinutes()
+    const hh = hour < 10 ? `0${hour}` : `${hour}`
+    const mm = minute < 10 ? `0${minute}` : `${minute}`
+    return `${month}月${day}日 ${hh}:${mm}`
+  }
+
+  private metaText(): string {
+    const parts: string[] = []
+    if (this.invite.place.area.length > 0) {
+      parts.push(this.invite.place.area)
+    }
+    const meet = this.meetLabel()
+    if (meet.length > 0) {
+      parts.push(meet)
+    }
+    if (!this.recipient()) {
+      parts.push('等 TA 回应')
+    }
+    return parts.join(' · ')
+  }
+
+  private acceptedText(): string {
+    const parts: string[] = []
+    const meet = this.meetLabel()
+    if (meet.length > 0) {
+      parts.push(meet)
+    }
+    if (this.invite.place.name.length > 0) {
+      parts.push(this.invite.place.name)
+    }
+    return `已约定 · ${parts.join(' ')}`
+  }
+
+  build() {
+    if (this.invite.status === 'accepted') {
+      Row() {
+        Text('✓')
+          .fontSize(FontSizes.titleMedium)
+          .fontColor(this.mood.soft)
+        Text(this.acceptedText())
+          .fontSize(FontSizes.bodyMedium)
+          .fontColor(this.mood.accent)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+          .margin({ left: 10 })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+      .padding({ left: 18, right: 18, top: 14, bottom: 14 })
+      .backgroundColor(this.mood.softSurface)
+      .borderRadius(28)
+      .border({ width: 1, color: this.mood.softOutline })
+      .onClick(() => { this.onOpen() })
+    } else {
+      Stack({ alignContent: Alignment.TopStart }) {
+        Column()
+          .width('100%')
+          .height('100%')
+          .linearGradient({
+            angle: 135,
+            colors: [[this.mood.blush, 0], [this.withAlpha(this.mood.peach, 0.55), 1]],
+          })
+        if (this.onPhoto()) {
+          Image(this.invite.place.imageUrl)
+            .width('100%')
+            .height('100%')
+            .objectFit(ImageFit.Cover)
+          Column()
+            .width('100%')
+            .height('100%')
+            .linearGradient({
+              angle: 180,
+              colors: [['#38000000', 0], ['#8C4A2A32', 1]],
+            })
+        } else {
+          Image($r('app.media.lover_logo_full'))
+            .width(64)
+            .height(64)
+            .objectFit(ImageFit.Contain)
+            .opacity(0.14)
+            .rotate({ angle: 12, centerX: '50%', centerY: '50%' })
+            .position({ x: '100%', y: 0 })
+            .markAnchor({ x: '100%', y: 0 })
+            .offset({ x: -10, y: 10 })
+        }
+        Column() {
+          Row() {
+            InviteAvatar({ mood: this.mood, nickname: this.nickname(), avatarUrl: this.inviterAvatarUrl })
+            Column() {
+              Text(this.nickname())
+                .fontSize(FontSizes.bodyMedium)
+                .fontColor(this.nickColor())
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text(this.recipient() ? 'OUTING INVITE · 去哪玩邀约' : 'OUTING INVITE · 已邀请')
+                .fontSize(FontSizes.labelSmall)
+                .fontColor(this.labelColor())
+                .letterSpacing(1.2)
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            .margin({ left: 10 })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          Text(this.recipient() ? '我们一起去' : '已邀请 TA 去')
+            .fontSize(FontSizes.bodyMedium)
+            .fontColor(this.leadColor())
+            .margin({ top: 10 })
+          Text(this.recipient() ? `${this.invite.place.name} 玩呀` : this.invite.place.name)
+            .fontSize(FontSizes.titleLarge)
+            .fontColor(this.nameColor())
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Row() {
+            SymbolGlyph($r('sys.symbol.location_fill'))
+              .fontSize(12)
+              .fontColor([this.metaColor()])
+            Text(this.metaText())
+              .fontSize(FontSizes.bodySmall)
+              .fontColor(this.metaColor())
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+              .margin({ left: 4 })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          .margin({ top: 4 })
+          if (this.invite.place.address.length > 0) {
+            Text(this.invite.place.address)
+              .fontSize(FontSizes.labelSmall)
+              .fontColor(this.metaColor())
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .margin({ top: 4 })
+          }
+          if (this.recipient()) {
+            Row({ space: 12 }) {
+              Button() {
+                Text('好呀，一起去')
+                  .fontColor(Color.White)
+                  .fontSize(FontSizes.bodyMedium)
+                  .maxLines(1)
+              }
+              .layoutWeight(1)
+              .height(40)
+              .backgroundColor(this.mood.soft)
+              .borderRadius(20)
+              .enabled(!this.busy)
+              .scale({ x: this.breath, y: this.breath })
+              .onClick(() => { this.onAccept() })
+              Text('下次再说')
+                .fontSize(FontSizes.bodyMedium)
+                .fontColor(this.quietColor())
+                .opacity(this.busy ? 0.5 : 1)
+                .onClick(() => {
+                  if (!this.busy) {
+                    this.onDecline()
+                  }
+                })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+            .margin({ top: 14 })
+          } else {
+            Text('取消邀请')
+              .fontSize(FontSizes.bodyMedium)
+              .fontColor(this.quietColor())
+              .width('100%')
+              .textAlign(TextAlign.Center)
+              .opacity(this.busy ? 0.5 : 1)
+              .margin({ top: 14 })
+              .onClick(() => {
+                if (!this.busy) {
+                  this.onCancel()
+                }
+              })
+          }
+        }
+        .alignItems(HorizontalAlign.Start)
+        .width('100%')
+        .padding({ left: 18, right: 18, top: 16, bottom: 16 })
+      }
+      .width('100%')
+      .borderRadius(28)
+      .clip(true)
+      .onClick(() => { this.onOpen() })
+    }
+  }
+}
+
+/** 邀约卡头像：白环 + 圆形头像/首字占位（对齐安卓 InviteAvatar 32dp）。 */
+@Component
+struct InviteAvatar {
+  @Prop mood: MoodPalette = CoupleMood
+  @Prop nickname: string = 'TA'
+  @Prop avatarUrl: string = ''
+
+  private withAlpha(hex: string, alpha: number): string {
+    if (hex.length === 7 && hex.startsWith('#')) {
+      const r = Number.parseInt(hex.substring(1, 3), 16)
+      const g = Number.parseInt(hex.substring(3, 5), 16)
+      const b = Number.parseInt(hex.substring(5, 7), 16)
+      return `rgba(${r},${g},${b},${alpha})`
+    }
+    return hex
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width(32)
+        .height(32)
+        .borderRadius(16)
+        .backgroundColor(Colors.white)
+      Stack({ alignContent: Alignment.Center }) {
+        if (this.avatarUrl.length > 0) {
+          Image(this.avatarUrl)
+            .width('100%')
+            .height('100%')
+            .objectFit(ImageFit.Cover)
+            .borderRadius(14)
+        } else {
+          Text(this.nickname.length > 0 ? this.nickname.substring(0, 1) : 'T')
+            .fontSize(FontSizes.bodyMedium)
+            .fontColor(Color.White)
+        }
+      }
+      .width(28)
+      .height(28)
+      .borderRadius(14)
+      .backgroundColor(this.withAlpha(this.mood.soft, 0.9))
+      .clip(true)
+    }
+    .width(32)
+    .height(32)
+  }
+}
+
 @Component
 struct AgreedPlanCard {
   @Prop mood: MoodPalette = CoupleMood
@@ -2551,6 +2902,10 @@ struct AgreedPlanCard {
   @Prop address: string = ''
   @Prop imageUrl: string = ''
   @Prop note: string = ''
+  @Prop meNickname: string = ''
+  @Prop meAvatarUrl: string = ''
+  @Prop partnerNickname: string = ''
+  @Prop partnerAvatarUrl: string = ''
   @Prop canComplete: boolean = false
   @Prop busy: boolean = false
   onComplete: () => void = () => {}
@@ -2576,9 +2931,21 @@ struct AgreedPlanCard {
           colors: [['#00000000', 0.12], ['#4A2A32B8', 1]],
         })
       Column() {
-        Text('约定好了')
-          .fontSize(FontSizes.labelSmall)
-          .fontColor('rgba(255,255,255,0.82)')
+        Row() {
+          // 双人叠放小头像（白环保证照片上的对比度），与「我们」页双圆像同族（对齐安卓）
+          Stack({ alignContent: Alignment.Start }) {
+            InviteAvatar({ mood: this.mood, nickname: this.meNickname, avatarUrl: this.meAvatarUrl })
+            InviteAvatar({ mood: this.mood, nickname: this.partnerNickname, avatarUrl: this.partnerAvatarUrl })
+              .offset({ x: 24 })
+          }
+          .width(56)
+          .height(32)
+          Text('约定好了')
+            .fontSize(FontSizes.labelSmall)
+            .fontColor('rgba(255,255,255,0.82)')
+            .margin({ left: 8 })
+        }
+        .alignItems(VerticalAlign.Center)
         Text(this.name)
           .fontSize(FontSizes.headlineMedium)
           .fontColor(Color.White)
@@ -2653,9 +3020,130 @@ struct AgreedPlanCard {
 }
 
 /**
+ * 喜欢页照片卡——对齐安卓 FavoritePlaceCard：照片背景 + 暖暗渐变遮罩 + 白字，
+ * 名称跑马灯、“喜欢”胶囊、area/address/city 元信息、取消喜欢 / 再去一次。
+ */
+@Component
+struct FavoritePlaceCard {
+  @Prop mood: MoodPalette = CoupleMood
+  @Prop place: OutingPlace = new OutingPlace()
+  @Prop busy: boolean = false
+  onDrop: () => void = () => {}
+  onAgain: () => void = () => {}
+  @State photoLoaded: boolean = false
+
+  build() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      if (this.place.imageUrl.length > 0) {
+        Image(this.place.imageUrl)
+          .width('100%')
+          .height('100%')
+          .objectFit(ImageFit.Cover)
+          .onComplete(() => {
+            this.photoLoaded = true
+          })
+          .onError(() => {
+            this.photoLoaded = false
+          })
+        if (this.onPhoto()) {
+          Column()
+            .width('100%')
+            .height('100%')
+            .linearGradient({
+              angle: 180,
+              colors: [['rgba(0,0,0,0.22)', 0], ['rgba(74,42,50,0.55)', 1]],
+            })
+        }
+      }
+      Column() {
+        Row({ space: 8 }) {
+          Text(this.place.name)
+            .fontSize(FontSizes.titleLarge)
+            .fontColor(this.nameColor())
+            .layoutWeight(1)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.MARQUEE })
+          Text('喜欢')
+            .fontSize(FontSizes.labelMedium)
+            .fontColor(Colors.white)
+            .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+            .backgroundColor(this.onPhoto() ? 'rgba(255,255,255,0.22)' : this.mood.soft)
+            .borderRadius(12)
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+        if (this.place.area.length > 0) {
+          Text(this.place.area)
+            .fontSize(FontSizes.bodySmall)
+            .fontColor(this.metaColor())
+            .margin({ top: 4 })
+        }
+        if (this.place.address.length > 0) {
+          Text(this.place.address)
+            .fontSize(FontSizes.labelSmall)
+            .fontColor(this.metaColor())
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .margin({ top: 2 })
+        }
+        Row() {
+          Text(this.place.city)
+            .fontSize(FontSizes.labelSmall)
+            .fontColor(this.metaColor())
+            .layoutWeight(1)
+          Text('取消喜欢')
+            .fontSize(FontSizes.bodyMedium)
+            .fontColor(this.actionColor())
+            .padding({ left: 8, right: 8 })
+            .onClick(() => {
+              if (!this.busy) {
+                this.onDrop()
+              }
+            })
+          Text('再去一次')
+            .fontSize(FontSizes.bodyMedium)
+            .fontColor(this.onPhoto() ? Colors.white : this.mood.accent)
+            .padding({ left: 8, right: 8 })
+            .onClick(() => {
+              if (!this.busy) {
+                this.onAgain()
+              }
+            })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+        .margin({ top: 4 })
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+      .padding({ left: 18, right: 18, top: 16, bottom: 16 })
+    }
+    .width('100%')
+    .backgroundColor(Colors.white)
+    .borderRadius(28)
+    .clip(true)
+  }
+
+  private onPhoto(): boolean {
+    return this.place.imageUrl.length > 0 && this.photoLoaded
+  }
+
+  private nameColor(): string {
+    return this.onPhoto() ? Colors.white : this.mood.accent
+  }
+
+  private actionColor(): string {
+    return this.onPhoto() ? 'rgba(255,255,255,0.78)' : this.mood.stone
+  }
+
+  private metaColor(): string {
+    return this.onPhoto() ? 'rgba(255,255,255,0.7)' : this.mood.stone
+  }
+}
+
+/**
  * 邀请记录卡——对齐安卓 OutingHistoryCard：
- * 照片背景 + 暖暗渐变遮罩 + 白字，状态胶囊、尾行操作（取消邀约/补遗憾/查看或补记时光）、整卡可点击。
- * 鸿蒙客户端暂无 unfavorite 接口，故本卡不做收藏心形 toggle（见跨端差异记录）。
+ * 照片背景 + 暖暗渐变遮罩 + 白字，状态胶囊、尾行操作（取消邀约/补遗憾/查看或补记时光/收藏心形）、整卡可点击。
  */
 @Component
 struct HistoryCard {
@@ -2665,6 +3153,8 @@ struct HistoryCard {
   onCancel: () => void = () => {}
   onMakeUp: () => void = () => {}
   onOpen: () => void = () => {}
+  @Prop favorited: boolean = false
+  onToggleFavorite: () => void = () => {}
   @State photoLoaded: boolean = false
 
   build() {
@@ -2697,7 +3187,7 @@ struct HistoryCard {
             .fontColor(this.nameColor())
             .layoutWeight(1)
             .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .textOverflow({ overflow: TextOverflow.MARQUEE })
           Text(this.statusLine())
             .fontSize(FontSizes.labelMedium)
             .fontColor(this.chipFg())
@@ -2759,6 +3249,19 @@ struct HistoryCard {
               .fontSize(FontSizes.labelSmall)
               .fontColor(this.actionColor())
               .padding({ right: 4 })
+          }
+          if (this.isCompleted() && this.item.placeId.length > 0) {
+            Text(this.favorited ? '♥' : '♡')
+              .fontSize(20)
+              .fontColor(this.favorited ? (this.onPhoto() ? Colors.white : this.mood.soft) : this.actionColor())
+              .width(32)
+              .height(32)
+              .textAlign(TextAlign.Center)
+              .onClick(() => {
+                if (!this.busy) {
+                  this.onToggleFavorite()
+                }
+              })
           }
         }
         .width('100%')

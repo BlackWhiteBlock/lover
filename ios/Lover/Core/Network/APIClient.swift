@@ -148,6 +148,10 @@ final class APIClient {
         try await send(CurrentOutingPage.self, method: "GET", path: "api/outings/current")
     }
 
+    func pendingOutings() async throws -> OutingPendingList {
+        try await send(OutingPendingList.self, method: "GET", path: "api/outings/pending")
+    }
+
     func unreadPartnerActivity() async throws -> PartnerActivityPage {
         try await send(PartnerActivityPage.self, method: "GET", path: "api/activity?unreadOnly=true&limit=20")
     }

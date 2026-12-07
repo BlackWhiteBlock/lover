@@ -57,6 +57,11 @@ struct CurrentOutingPage: Decodable {
     var invite: OutingInviteDTO?
 }
 
+/// 全部待回应邀约（含 role），供首页轮播与去哪玩页顶部待回应卡列表（对齐安卓 OutingPendingList）。
+struct OutingPendingList: Decodable {
+    var items: [OutingInviteDTO]?
+}
+
 struct PartnerActivityItem: Decodable {
     var id: String = ""
     var type: String = ""
@@ -192,7 +197,6 @@ struct OutingPlayView: View {
     @State private var visited: Set<String> = []
     @State private var favoriteIds: Set<String> = []
     @State private var fromFavorites = false
-    @State private var invite: OutingInviteDTO?
     @State private var category = ""
     @State private var city = "南京"
     @State private var cityQuery = ""
@@ -227,10 +231,8 @@ struct OutingPlayView: View {
             VStack(alignment: .leading, spacing: 12) {
                 header
                 cityRow
-                if invite == nil && !upcomingPlans.isEmpty {
-                    ForEach(upcomingPlans) { item in
-                        agreedPlanCard(item)
-                    }
+                // 对齐安卓：新建/收起按钮置顶，有任一待回应或已约定卡时可见
+                if !theirPending.isEmpty || !myPending.isEmpty || !upcomingPlans.isEmpty {
                     Button(composing ? "收起" : "新建要约") {
                         composing.toggle()
                     }
@@ -273,17 +275,43 @@ struct OutingPlayView: View {
                             .font(.system(size: 13))
                             .foregroundStyle(mood.stone)
                     }
-                }
-                if invite != nil || showDraw {
-                    placeCard(drawn ?? invite?.place, idle: invite == nil && drawn == nil ? "今天去哪儿" : "")
-                        .padding(.top, invite == nil ? 8 : 0)
-                    if let whenText = OutingClock.label(invite?.meetAt) {
-                        Text(whenText)
-                            .font(.system(size: 22, weight: .medium, design: .serif))
-                            .foregroundStyle(mood.accent)
-                            .frame(maxWidth: .infinity)
-                    }
+                    placeCard(drawn, idle: drawn == nil ? "今天去哪儿" : "")
+                        .padding(.top, 8)
                     actions(drawn: drawn, enabled: !pool.isEmpty && !busy)
+                }
+                // 卡片顺序对齐安卓：对方发来的 → 我发出的 → 已约定
+                if !theirPending.isEmpty || !myPending.isEmpty || !upcomingPlans.isEmpty {
+                    VStack(spacing: 12) {
+                        ForEach(theirPending, id: \.id) { pending in
+                            OutingInviteCard(
+                                invite: pending,
+                                inviterNickname: outingPartner?.nickname ?? "TA",
+                                inviterAvatarUrl: outingPartner?.avatarUrl,
+                                busy: busy,
+                                onAccept: {
+                                    Task { await run("要约成功") { try await repository.acceptOuting(id: pending.id) } }
+                                },
+                                onDecline: {
+                                    Task { await run("已告诉对方，这次先不去") { try await repository.declineOuting(id: pending.id) } }
+                                }
+                            )
+                        }
+                        ForEach(myPending, id: \.id) { pending in
+                            OutingInviteCard(
+                                invite: pending,
+                                inviterNickname: outingMe?.nickname ?? "TA",
+                                inviterAvatarUrl: outingMe?.avatarUrl,
+                                busy: busy,
+                                onCancel: {
+                                    Task { await run("已取消邀请") { try await repository.cancelOuting(id: pending.id) } }
+                                }
+                            )
+                        }
+                        ForEach(upcomingPlans) { item in
+                            agreedPlanCard(item)
+                        }
+                    }
+                    .padding(.top, 4)
                 }
             }
             .padding(.horizontal, 22)
@@ -320,7 +348,12 @@ struct OutingPlayView: View {
                 .presentationBackground(mood.background)
         }
         .sheet(isPresented: $showFavorites) {
-            FavoritePlacesView()
+            FavoritePlacesView(onAgain: { placeId in
+                // 再去一次：关喜欢页、展开新建面板并预选该地址（对齐安卓 onAgain）
+                showFavorites = false
+                composing = true
+                drawnId = placeId
+            })
                 .presentationBackground(mood.background)
         }
         .alert("完成这次约定", isPresented: $showComplete, presenting: completeTarget) { target in
@@ -595,8 +628,24 @@ struct OutingPlayView: View {
         }
     }
 
+    /// 按角色拆分的待回应邀约（对齐安卓 myPending/theirPending），列表来自 /api/outings/pending。
+    private var myPending: [OutingInviteDTO] {
+        repository.session.pendingOutings.filter { $0.role == "initiator" }
+    }
+
+    private var theirPending: [OutingInviteDTO] {
+        repository.session.pendingOutings.filter { $0.role == "recipient" }
+    }
+
+    private var outingMe: User? { repository.session.user }
+
+    private var outingPartner: CoupleMember? {
+        repository.session.members.first { $0.id != repository.session.user?.id }
+    }
+
     private var showDraw: Bool {
-        invite == nil && (upcomingPlans.isEmpty || composing)
+        // 待回应邀约不再阻塞抽签：无卡或展开新建面板时都可抽（对齐安卓）
+        (upcomingPlans.isEmpty && myPending.isEmpty && theirPending.isEmpty) || composing
     }
 
     private func planPlace(_ item: PendingOutingMemory) -> OutingPlaceDTO {
@@ -640,9 +689,18 @@ struct OutingPlayView: View {
                 endPoint: .bottom
             )
             VStack(alignment: .leading, spacing: 6) {
-                Text("约定好了")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.82))
+                HStack(spacing: 8) {
+                    // 双人叠放小头像（白环保证照片上的对比度），与「我们」页双圆像同族（对齐安卓）
+                    ZStack(alignment: .leading) {
+                        InviteAvatar(nickname: outingMe?.nickname ?? "", avatarUrl: outingMe?.avatarUrl)
+                        InviteAvatar(nickname: outingPartner?.nickname ?? "", avatarUrl: outingPartner?.avatarUrl)
+                            .offset(x: 24)
+                    }
+                    .frame(width: 56, height: 32, alignment: .leading)
+                    Text("约定好了")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.82))
+                }
                 Text(place.name)
                     .font(.system(size: 28, weight: .semibold, design: .serif))
                     .foregroundStyle(.white)
@@ -707,72 +765,47 @@ struct OutingPlayView: View {
 
     @ViewBuilder
     private func actions(drawn: OutingPlaceDTO?, enabled: Bool) -> some View {
-        if showDraw {
-            if drawn == nil {
+        if drawn == nil {
             roseButton("去哪玩", enabled: enabled) { pickNext() }
-            } else {
-                HStack(spacing: 10) {
-                    Button { clockSheet = .date } label: {
-                        clockField("日期", OutingClock.dayLabel(meetDate))
-                    }
-                    .buttonStyle(.plain)
-                    Button { clockSheet = .time } label: {
-                        clockField("时间", OutingClock.timeLabel(meetDate))
-                    }
-                    .buttonStyle(.plain)
-                }
-                Button {
-                    recordMemory.toggle()
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: recordMemory ? "checkmark.square.fill" : "square")
-                            .foregroundStyle(recordMemory ? mood.soft : mood.stone.opacity(0.45))
-                        Text("对方同意后，记一条待完成的时光")
-                            .font(.system(size: 13))
-                            .foregroundStyle(mood.stone)
-                            .multilineTextAlignment(.leading)
-                        Spacer(minLength: 0)
-                    }
+        } else {
+            HStack(spacing: 10) {
+                Button { clockSheet = .date } label: {
+                    clockField("日期", OutingClock.dayLabel(meetDate))
                 }
                 .buttonStyle(.plain)
-                roseButton("邀请 TA", enabled: !busy) {
-                    guard let id = drawn?.id else { return }
-                    Task { await run("已邀请，等 TA 回应") { try await repository.createOuting(placeId: id, recordMemory: recordMemory, meetAt: OutingClock.iso(meetDate)) } }
+                Button { clockSheet = .time } label: {
+                    clockField("时间", OutingClock.timeLabel(meetDate))
                 }
-                Button("换一个") { pickNext() }
-                    .font(.system(size: 15))
-                    .foregroundStyle(mood.stone)
-                    .frame(maxWidth: .infinity)
+                .buttonStyle(.plain)
             }
-        } else if invite?.role == "recipient" {
-            Text("你的另一半随机了一个地方，我们一起去 \(invite?.place.name ?? "") 玩呀")
-                .font(.system(size: 17))
-                .foregroundStyle(mood.accent)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity)
-            roseButton("没问题", enabled: !busy) {
-                guard let id = invite?.id else { return }
-                Task { await run("要约成功") { try await repository.acceptOuting(id: id) } }
+            Button {
+                recordMemory.toggle()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: recordMemory ? "checkmark.square.fill" : "square")
+                        .foregroundStyle(recordMemory ? mood.soft : mood.stone.opacity(0.45))
+                    Text("对方同意后，记一条待完成的时光")
+                        .font(.system(size: 13))
+                        .foregroundStyle(mood.stone)
+                        .multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                }
             }
-            Button("下次再说") {
-                guard let id = invite?.id else { return }
-                Task { await run("已告诉对方，这次先不去") { try await repository.declineOuting(id: id) } }
+            .buttonStyle(.plain)
+            roseButton("邀请 TA", enabled: !busy) {
+                guard let id = drawn?.id else { return }
+                Task {
+                    // 邀约发出后收起新建面板，回到列表看新发出的卡（对齐安卓 onInvite）
+                    await run("已邀请，等 TA 回应", onDone: {
+                        composing = false
+                        drawnId = nil
+                    }) { try await repository.createOuting(placeId: id, recordMemory: recordMemory, meetAt: OutingClock.iso(meetDate)) }
+                }
             }
-            .font(.system(size: 15))
-            .foregroundStyle(mood.stone)
-            .frame(maxWidth: .infinity)
-        } else {
-            Text("已邀请，等 TA 回应")
+            Button("换一个") { pickNext() }
                 .font(.system(size: 15))
                 .foregroundStyle(mood.stone)
                 .frame(maxWidth: .infinity)
-            Button("取消邀请") {
-                guard let id = invite?.id else { return }
-                Task { await run("已取消邀请") { try await repository.cancelOuting(id: id) } }
-            }
-            .font(.system(size: 15))
-            .foregroundStyle(mood.stone)
-            .frame(maxWidth: .infinity)
         }
         if !notice.isEmpty {
             Text(notice)
@@ -847,7 +880,7 @@ struct OutingPlayView: View {
                 startPoint: .top,
                 endPoint: .bottom
             )
-            if let place, !idle.isEmpty || invite != nil || drawnId != nil {
+            if let place, !idle.isEmpty || drawnId != nil {
                 VStack(spacing: 8) {
                     if !place.category.isEmpty {
                         Text(place.category)
@@ -936,7 +969,7 @@ struct OutingPlayView: View {
     }
 
     private func filterNote(pool: [OutingPlaceDTO]) -> String {
-        guard invite == nil else { return "" }
+        guard showDraw else { return "" }
         let inCity = places.filter { $0.city == city }
         let cityFavorites = inCity.filter { favoriteIds.contains($0.id) }
         if pickingFavorites && cityFavorites.isEmpty { return "这座城市还没有我们喜欢的地址" }
@@ -998,8 +1031,7 @@ struct OutingPlayView: View {
                 favoriteIds = Set(liked.map(\.id))
             }
             if !canPickFavorites { fromFavorites = false }
-            let current = try await repository.currentOuting()
-            invite = current?.status == "pending" || current?.status == "accepted" ? current : nil
+            await repository.refreshOutingState()
         } catch {
             notice = (error as? LocalizedError)?.errorDescription ?? "加载失败"
         }
@@ -1117,7 +1149,7 @@ struct OutingPlayView: View {
         return cityChoices.first { $0 == raw || $0 == bare || raw.hasPrefix($0) || bare.hasPrefix($0) }
     }
 
-    private func run(_ success: String, _ work: () async throws -> Void) async {
+    private func run(_ success: String, onDone: (() -> Void)? = nil, _ work: () async throws -> Void) async {
         if busy { return }
         busy = true
         notice = ""
@@ -1125,11 +1157,208 @@ struct OutingPlayView: View {
         do {
             try await work()
             notice = success
-            let current = try await repository.currentOuting()
-            invite = current?.status == "pending" || current?.status == "accepted" ? current : nil
+            // 邀约操作内部已刷新待回应列表与已约定卡（refreshOutingState）
+            onDone?()
         } catch {
             notice = (error as? LocalizedError)?.errorDescription ?? "操作失败"
         }
+    }
+}
+
+/// 「去哪玩」邀约卡（对齐安卓 OutingInviteCard）：
+/// recipient+pending 完整卡（可快速接受/拒绝）；initiator+pending 等待变体（可取消）；
+/// accepted 成功条（首页短暂停留后收起）。地点图做背景 + 暖暗遮罩，无图回退 blush→peach 渐变软卡。
+struct OutingInviteCard: View {
+    @Environment(\.mood) private var mood
+    var invite: OutingInviteDTO
+    var inviterNickname: String
+    var inviterAvatarUrl: String?
+    var busy = false
+    var onAccept: () -> Void = {}
+    var onDecline: () -> Void = {}
+    var onCancel: () -> Void = {}
+    var onOpen: () -> Void = {}
+    @State private var breath = false
+
+    var body: some View {
+        if invite.status == "accepted" {
+            acceptedRow
+        } else {
+            pendingCard
+        }
+    }
+
+    private var acceptedRow: some View {
+        let detail = [OutingClock.label(invite.meetAt) ?? "", invite.place.name]
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        return Button(action: onOpen) {
+            HStack(spacing: 10) {
+                Text("✓")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(mood.soft)
+                Text("已约定 · " + detail)
+                    .font(.system(size: 15))
+                    .foregroundStyle(mood.accent)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+            .background(mood.softSurface, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .stroke(mood.softOutline, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var pendingCard: some View {
+        let recipient = invite.role == "recipient"
+        let trimmed = inviterNickname.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nickname = trimmed.isEmpty ? "TA" : trimmed
+        // divergence: iOS 无 photoLoaded 回调，有图即按白字遮罩渲染 — 原因: RemoteImage 不暴露加载结果 — 替代方案: 与 agreedPlanCard 同策略
+        let onPhoto = (invite.place.imageUrl?.isEmpty == false)
+        let nameColor: Color = onPhoto ? .white : mood.accent
+        let nickColor: Color = onPhoto ? Color.white.opacity(0.92) : mood.accent
+        let labelColor: Color = onPhoto ? Color.white.opacity(0.7) : mood.stone
+        let leadColor: Color = onPhoto ? Color.white.opacity(0.78) : mood.stone
+        let metaColor: Color = onPhoto ? Color.white.opacity(0.78) : mood.stone
+        let quietColor: Color = onPhoto ? Color.white.opacity(0.85) : mood.stone
+        let meta = [invite.place.area, OutingClock.label(invite.meetAt) ?? "", recipient ? "" : "等 TA 回应"]
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+        return Button(action: onOpen) {
+            ZStack(alignment: .topLeading) {
+                LinearGradient(
+                    colors: [mood.blush, mood.peach.opacity(0.55)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                if onPhoto {
+                    RemoteImage(urlString: invite.place.imageUrl)
+                    LinearGradient(
+                        colors: [Color.black.opacity(0.22), Color(hex: 0x4A2A32).opacity(0.55)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                } else {
+                    Image("LoverLogo")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 64, height: 64)
+                        .rotationEffect(.degrees(12))
+                        .opacity(0.14)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                        .padding(10)
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 10) {
+                        InviteAvatar(nickname: nickname, avatarUrl: inviterAvatarUrl)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(nickname)
+                                .font(.system(size: 15))
+                                .foregroundStyle(nickColor)
+                                .lineLimit(1)
+                            Text(recipient ? "OUTING INVITE · 去哪玩邀约" : "OUTING INVITE · 已邀请")
+                                .font(.system(size: 10, weight: .medium))
+                                .tracking(1.2)
+                                .foregroundStyle(labelColor)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    Spacer().frame(height: 10)
+                    Text(recipient ? "我们一起去" : "已邀请 TA 去")
+                        .font(.system(size: 15))
+                        .foregroundStyle(leadColor)
+                    Text(recipient ? "\(invite.place.name) 玩呀" : invite.place.name)
+                        .font(.system(size: 22, weight: .medium, design: .serif))
+                        .foregroundStyle(nameColor)
+                        .lineLimit(2)
+                    Spacer().frame(height: 4)
+                    HStack(spacing: 4) {
+                        Image(systemName: "mappin")
+                            .font(.system(size: 10))
+                            .foregroundStyle(metaColor)
+                        Text(meta)
+                            .font(.system(size: 13))
+                            .foregroundStyle(metaColor)
+                            .lineLimit(1)
+                    }
+                    if !invite.place.address.isEmpty {
+                        Spacer().frame(height: 4)
+                        Text(invite.place.address)
+                            .font(.system(size: 10))
+                            .foregroundStyle(metaColor)
+                            .lineLimit(2)
+                    }
+                    Spacer().frame(height: 14)
+                    if recipient {
+                        HStack(spacing: 12) {
+                            Button(action: onAccept) {
+                                Text("好呀，一起去")
+                                    .font(.system(size: 15))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 40)
+                                    .background(mood.soft, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(busy)
+                            .scaleEffect(!busy && breath ? 1.03 : 1)
+                            Button("下次再说", action: onDecline)
+                                .font(.system(size: 15))
+                                .foregroundStyle(quietColor)
+                                .buttonStyle(.plain)
+                                .disabled(busy)
+                        }
+                    } else {
+                        Button("取消邀请", action: onCancel)
+                            .font(.system(size: 15))
+                            .foregroundStyle(quietColor)
+                            .frame(maxWidth: .infinity)
+                            .buttonStyle(.plain)
+                            .disabled(busy)
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 16)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onAppear {
+            // recipient 接受按钮呼吸动画（对齐安卓 breath 1→1.03 / 1.4s）
+            withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) {
+                breath = true
+            }
+        }
+    }
+}
+
+/// 邀约卡头像：白环 + 圆形头像/首字占位（对齐安卓 InviteAvatar 32dp）。
+private struct InviteAvatar: View {
+    @Environment(\.mood) private var mood
+    var nickname: String
+    var avatarUrl: String?
+
+    var body: some View {
+        ZStack {
+            Circle().fill(mood.soft.opacity(0.9))
+            if let avatarUrl, !avatarUrl.isEmpty {
+                RemoteImage(urlString: avatarUrl).scaledToFill()
+            } else {
+                Text(nickname.prefix(1).description)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(.white)
+            }
+        }
+        .frame(width: 28, height: 28)
+        .clipShape(Circle())
+        .padding(2)
+        .background(.white, in: Circle())
     }
 }
 
@@ -1143,6 +1372,8 @@ private extension CurrentOutingPage {
 private struct MarqueeText: View {
     let text: String
     let color: Color
+    var fontSize: CGFloat = 10
+    var weight: Font.Weight = .regular
     @State private var shift: CGFloat = 0
 
     var body: some View {
@@ -1150,7 +1381,7 @@ private struct MarqueeText: View {
             let textWidth = measuredWidth()
             let travel = max(0, textWidth - geo.size.width)
             Text(text)
-                .font(.system(size: 10))
+                .font(.system(size: fontSize, weight: weight))
                 .foregroundStyle(color)
                 .lineLimit(1)
                 .fixedSize()
@@ -1161,12 +1392,13 @@ private struct MarqueeText: View {
                     run(travel: travel)
                 }
         }
-        .frame(height: 14)
+        .frame(height: fontSize + 4)
         .clipped()
     }
 
     private func measuredWidth() -> CGFloat {
-        let font = UIFont.systemFont(ofSize: 10)
+        let uiWeight: UIFont.Weight = weight == .semibold ? .semibold : (weight == .medium ? .medium : .regular)
+        let font = UIFont.systemFont(ofSize: fontSize, weight: uiWeight)
         return ceil((text as NSString).size(withAttributes: [.font: font]).width)
     }
 
@@ -1303,12 +1535,17 @@ private struct FavoritePlacesView: View {
     @Environment(\.mood) private var mood
     @Environment(\.dismiss) private var dismiss
     @Environment(AppRepository.self) private var repository
+    /// 再去一次回调：关喜欢页、回主页面展开新建面板并预选该地址（对齐安卓 onAgain）。
+    var onAgain: (String) -> Void = { _ in }
     @State private var items: [OutingPlaceDTO] = []
     @State private var ready = false
     @State private var failed = false
+    @State private var busy = false
+    @State private var notice = ""
+    @State private var dropTarget: OutingPlaceDTO?
+    @State private var showDrop = false
 
     var body: some View {
-        let cities = Array(Set(items.map(\.city))).sorted()
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Button { dismiss() } label: {
@@ -1340,36 +1577,31 @@ private struct FavoritePlacesView: View {
                     .padding(.top, 48)
                 Spacer()
             } else if items.isEmpty {
-                Text("还没有我们喜欢的地址")
-                    .font(.system(size: 15))
-                    .foregroundStyle(mood.stone)
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 48)
+                VStack(spacing: 12) {
+                    Image("LoverLogo")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 64, height: 64)
+                        .rotationEffect(.degrees(12))
+                        .opacity(0.14)
+                    Text("还没有我们喜欢的地址")
+                        .font(.system(size: 15))
+                        .foregroundStyle(mood.stone)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 48)
                 Spacer()
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        ForEach(cities, id: \.self) { city in
-                            Text(city)
-                                .font(.system(size: 17, weight: .medium))
-                                .foregroundStyle(mood.accent)
-                                .padding(.top, 8)
-                            ForEach(items.filter { $0.city == city }) { place in
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(place.name)
-                                        .font(.system(size: 17))
-                                        .foregroundStyle(mood.accent)
-                                    let line = [place.area, place.address].filter { !$0.isEmpty }.joined(separator: " · ")
-                                    if !line.isEmpty {
-                                        Text(line)
-                                            .font(.system(size: 13))
-                                            .foregroundStyle(mood.stone)
-                                    }
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(16)
-                                .background(Color.white, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                            }
+                    VStack(spacing: 12) {
+                        ForEach(items) { place in
+                            FavoritePlaceCardView(
+                                place: place,
+                                busy: busy,
+                                onDrop: { dropTarget = place; showDrop = true },
+                                onAgain: { onAgain(place.id) }
+                            )
                         }
                     }
                     .padding(.horizontal, 22)
@@ -1380,13 +1612,140 @@ private struct FavoritePlacesView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(mood.background.ignoresSafeArea())
-        .task {
-            do {
-                items = try await repository.favoriteOutingPlaces()
-            } catch {
-                failed = true
+        .safeAreaInset(edge: .bottom) {
+            if !notice.isEmpty {
+                Text(notice)
+                    .font(.system(size: 13))
+                    .foregroundStyle(mood.stone)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(mood.softSurface)
             }
-            ready = true
+        }
+        .task { await reload() }
+        .alert("取消喜欢这个地址？", isPresented: $showDrop, presenting: dropTarget) { target in
+            Button("先留着", role: .cancel) {}
+            Button("取消喜欢") {
+                Task { await drop(target) }
+            }
+        } message: { _ in
+            Text("取消后它会从我们喜欢的地址里移除，不影响已有的邀约记录。")
+        }
+    }
+
+    private func reload() async {
+        do {
+            items = try await repository.favoriteOutingPlaces()
+            failed = false
+        } catch {
+            failed = true
+        }
+        ready = true
+    }
+
+    private func drop(_ place: OutingPlaceDTO) async {
+        guard !busy else { return }
+        busy = true
+        notice = ""
+        defer { busy = false }
+        do {
+            try await repository.unfavoriteOutingPlace(placeId: place.id)
+            notice = "已移出我们喜欢的地址"
+            await reload()
+        } catch {
+            notice = (error as? LocalizedError)?.errorDescription ?? "操作失败"
+        }
+    }
+}
+
+/// 喜欢页照片卡——对齐安卓 FavoritePlaceCard：照片背景 + 暖暗渐变遮罩 + 白字，
+/// 名称跑马灯、“喜欢”胶囊、area/address/city 元信息、取消喜欢 / 再去一次。
+private struct FavoritePlaceCardView: View {
+    @Environment(\.mood) private var mood
+    let place: OutingPlaceDTO
+    let busy: Bool
+    var onDrop: () -> Void
+    var onAgain: () -> Void
+    @State private var photo: UIImage?
+
+    private var hasPhoto: Bool {
+        !(place.imageUrl?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "").isEmpty
+    }
+    private var onPhoto: Bool { hasPhoto && photo != nil }
+
+    var body: some View {
+        let nameColor = onPhoto ? Color.white : mood.accent
+        let actionColor = onPhoto ? Color.white.opacity(0.78) : mood.stone
+        let metaColor = onPhoto ? Color.white.opacity(0.7) : mood.stone
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                MarqueeText(text: place.name, color: nameColor, fontSize: 20)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text("喜欢")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(
+                        onPhoto ? Color.white.opacity(0.22) : mood.soft,
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
+            }
+            if !place.area.isEmpty {
+                Text(place.area)
+                    .font(.system(size: 13))
+                    .foregroundStyle(metaColor)
+                    .padding(.top, 4)
+            }
+            if !place.address.isEmpty {
+                Text(place.address)
+                    .font(.system(size: 11))
+                    .foregroundStyle(metaColor)
+                    .lineLimit(2)
+                    .padding(.top, 2)
+            }
+            HStack(spacing: 0) {
+                Text(place.city)
+                    .font(.system(size: 11))
+                    .foregroundStyle(metaColor)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button("取消喜欢", action: onDrop)
+                    .font(.system(size: 14))
+                    .foregroundStyle(actionColor)
+                    .disabled(busy)
+                    .padding(.horizontal, 8)
+                Button("再去一次", action: onAgain)
+                    .font(.system(size: 14))
+                    .foregroundStyle(onPhoto ? Color.white : mood.accent)
+                    .disabled(busy)
+                    .padding(.horizontal, 8)
+            }
+            .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 16)
+        .background {
+            ZStack {
+                Color.white
+                if hasPhoto, let photo {
+                    Image(uiImage: photo)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                }
+                if onPhoto {
+                    LinearGradient(
+                        colors: [Color.black.opacity(0.22), Color(hex: 0x4A2A32).opacity(0.55)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .task(id: place.imageUrl) {
+            guard hasPhoto else { photo = nil; return }
+            photo = await SignedImageCache.shared.load(urlString: place.imageUrl, cacheKey: "outing-favorite-\(place.id)")
         }
     }
 }
@@ -1680,10 +2039,8 @@ private struct OutingHistoryCardView: View {
         let chip = chipColors()
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Text(item.placeName)
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(nameColor)
-                    .lineLimit(1)
+                // 地点名过长时跑马灯循环滚动（对齐安卓 basicMarquee）
+                MarqueeText(text: item.placeName, color: nameColor, fontSize: 20, weight: .medium)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text(outingStatusLine(role: item.role, status: item.status, completedAt: item.completedAt))
                     .font(.system(size: 12, weight: .medium))
