@@ -3,6 +3,9 @@ import UIKit
 
 /// 对齐 `OutingEntryBall`：只有圆球接收触摸，松手后吸到左右边缘。
 struct OutingEntryBall: UIViewRepresentable {
+    @Environment(\.mood) private var mood
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     var color: Color
     var glowing: Bool
     var onOpen: () -> Void
@@ -13,13 +16,20 @@ struct OutingEntryBall: UIViewRepresentable {
         let canvas = BallCanvas()
         canvas.backgroundColor = .clear
         canvas.ball.backgroundColor = UIColor(color)
+        canvas.glowColor = UIColor(mood.accent)
+        canvas.reduceMotion = reduceMotion
+        canvas.isActive = scenePhase == .active
         canvas.onOpen = { context.coordinator.onOpen() }
         canvas.glowing = glowing
         return canvas
     }
 
     func updateUIView(_ canvas: BallCanvas, context: Context) {
+        context.coordinator.onOpen = onOpen
         canvas.ball.backgroundColor = UIColor(color)
+        canvas.glowColor = UIColor(mood.accent)
+        canvas.reduceMotion = reduceMotion
+        canvas.isActive = scenePhase == .active
         canvas.glowing = glowing
         canvas.onOpen = { context.coordinator.onOpen() }
     }
@@ -36,6 +46,9 @@ final class BallCanvas: UIView {
     private let glow = UIView()
     var onOpen: () -> Void = {}
     var glowing = false { didSet { refreshGlow() } }
+    var glowColor: UIColor = .clear { didSet { glow.backgroundColor = glowColor } }
+    var reduceMotion = false { didSet { refreshGlow() } }
+    var isActive = true { didSet { refreshGlow() } }
     private var dragging = false
     private var anchorRight = UserDefaults.standard.object(forKey: "lover.outing.anchorRight") as? Bool ?? true
     private var yFraction = CGFloat(UserDefaults.standard.object(forKey: "lover.outing.yFraction") as? Double ?? 1)
@@ -48,6 +61,10 @@ final class BallCanvas: UIView {
         ball.layer.shadowOpacity = 0.16
         ball.layer.shadowRadius = 6
         ball.layer.shadowOffset = CGSize(width: 0, height: 4)
+        ball.layer.shadowPath = UIBezierPath(ovalIn: ball.bounds).cgPath
+        ball.isAccessibilityElement = true
+        ball.accessibilityLabel = "去哪玩"
+        ball.accessibilityTraits = .button
         mark.text = "玩"
         mark.textColor = .white
         mark.font = .systemFont(ofSize: 22, weight: .medium)
@@ -56,7 +73,7 @@ final class BallCanvas: UIView {
         ball.addSubview(mark)
         glow.bounds = CGRect(x: 0, y: 0, width: 56, height: 56)
         glow.layer.cornerRadius = 28
-        glow.backgroundColor = UIColor(red: 0xE8 / 255, green: 0x89 / 255, blue: 0x98 / 255, alpha: 0.55)
+        glow.backgroundColor = glowColor
         glow.isUserInteractionEnabled = false
         glow.isHidden = true
         addSubview(glow)
@@ -69,6 +86,11 @@ final class BallCanvas: UIView {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        refreshGlow()
+    }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         let local = ball.convert(point, from: self)
@@ -97,7 +119,12 @@ final class BallCanvas: UIView {
             refreshGlow()
             // transform 非 identity 时 frame 是未定义的外接矩形，定位一律用 center（对齐安卓 offset 与 graphicsLayer 分离）。
             dragOrigin = ball.center
-            UIView.animate(withDuration: 0.15) { self.ball.transform = CGAffineTransform(scaleX: 1.12, y: 1.12) }
+            ball.layer.shadowRadius = 16
+            ball.layer.shadowOpacity = 0.24
+            ball.layer.shadowOffset = CGSize(width: 0, height: 8)
+            UIView.animate(withDuration: reduceMotion ? 0 : 0.15) {
+                self.ball.transform = self.reduceMotion ? .identity : CGAffineTransform(scaleX: 1.12, y: 1.12)
+            }
         case .changed:
             let translation = gesture.translation(in: self)
             let limits = limits()
@@ -106,8 +133,8 @@ final class BallCanvas: UIView {
             ball.center = CGPoint(x: x + 28, y: y + 28)
             syncGlowFrame()
             let angle = min(8, max(-8, translation.x / 28)) * .pi / 180
-            ball.transform = CGAffineTransform(scaleX: 1.12, y: 1.12).rotated(by: angle)
-        case .ended, .cancelled:
+            ball.transform = reduceMotion ? .identity : CGAffineTransform(scaleX: 1.12, y: 1.12).rotated(by: angle)
+        case .ended, .cancelled, .failed:
             let limits = limits()
             anchorRight = ball.center.x - 28 >= (limits.minX + limits.maxX) / 2
             let span = max(1, limits.maxY - limits.minY)
@@ -116,7 +143,10 @@ final class BallCanvas: UIView {
             UserDefaults.standard.set(Double(yFraction), forKey: "lover.outing.yFraction")
             dragging = false
             refreshGlow()
-            UIView.animate(withDuration: 0.42, delay: 0, usingSpringWithDamping: 0.72, initialSpringVelocity: 0.4) {
+            ball.layer.shadowRadius = 6
+            ball.layer.shadowOpacity = 0.16
+            ball.layer.shadowOffset = CGSize(width: 0, height: 4)
+            UIView.animate(withDuration: reduceMotion ? 0 : 0.42, delay: 0, usingSpringWithDamping: 0.72, initialSpringVelocity: 0.4) {
                 self.ball.transform = .identity
                 self.place(animated: false)
             }
@@ -153,16 +183,22 @@ final class BallCanvas: UIView {
     }
 
     private func refreshGlow() {
-        let active = glowing && !dragging
+        let active = glowing && !dragging && isActive && window != nil
         glow.isHidden = !active
-        if active {
+        if active && reduceMotion {
+            glow.layer.removeAnimation(forKey: "invite")
+            glow.transform = CGAffineTransform(scaleX: 1.16, y: 1.16)
+            glow.alpha = 0.28
+        } else if active {
+            glow.transform = .identity
+            glow.alpha = 1
             guard glow.layer.animation(forKey: "invite") == nil else { return }
             let scale = CABasicAnimation(keyPath: "transform.scale")
-            scale.fromValue = 1.05
-            scale.toValue = 1.48
+            scale.fromValue = 1.08
+            scale.toValue = 1.54
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = 0.62
-            fade.toValue = 0.12
+            fade.toValue = 0.16
             let group = CAAnimationGroup()
             group.animations = [scale, fade]
             group.duration = 1.4

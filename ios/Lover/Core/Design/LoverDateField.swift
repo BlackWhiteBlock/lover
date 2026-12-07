@@ -1,5 +1,24 @@
 import SwiftUI
 
+/// 滚轮只修改草稿；确认才提交，取消及下拉关闭均使旧草稿失效。
+struct DateSelectionDraft {
+    var value = Date()
+    private(set) var isActive = false
+
+    mutating func begin(_ selection: Date, minDate: Date? = nil, maxDate: Date? = nil) {
+        value = LoverDateSheet.clamped(selection, minDate: minDate, maxDate: maxDate)
+        isActive = true
+    }
+
+    mutating func confirm(into selection: inout Date, minDate: Date? = nil, maxDate: Date? = nil) {
+        guard isActive else { return }
+        selection = LoverDateSheet.clamped(value, minDate: minDate, maxDate: maxDate)
+        isActive = false
+    }
+
+    mutating func cancel() { isActive = false }
+}
+
 /// 对齐安卓 `LoverDateField` + `LoverDatePickerSheet`：只读字段 + 日历图标，
 /// 点按从底部弹出滚轮弹层，点「确认」才写回；下拉关闭不改动原值。
 struct LoverDateField: View {
@@ -12,20 +31,20 @@ struct LoverDateField: View {
     var supportingText: String? = nil
 
     @State private var showSheet = false
-    @State private var draft = Date()
+    @State private var draft = DateSelectionDraft()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(label)
-                .font(.system(size: 13))
+                .font(.footnote)
                 .foregroundStyle(mood.stone)
             Button {
-                draft = LoverDateSheet.clamped(selection, minDate: minDate, maxDate: maxDate)
+                draft.begin(selection, minDate: minDate, maxDate: maxDate)
                 showSheet = true
             } label: {
                 HStack {
                     Text(Self.display(selection))
-                        .font(.system(size: 16))
+                        .font(.body)
                         .foregroundStyle(mood.ink)
                     Spacer()
                     Image(systemName: "calendar")
@@ -33,14 +52,14 @@ struct LoverDateField: View {
                         .foregroundStyle(mood.soft)
                 }
                 .padding(.horizontal, 16)
-                .frame(height: 56)
+                .frame(minHeight: 56)
                 .background(mood.softSurface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 22, style: .continuous)
                         .stroke(mood.softOutline, lineWidth: 1)
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(LoverPressStyle())
             if let supportingText {
                 Text(supportingText)
                     .font(.system(size: 11))
@@ -49,12 +68,12 @@ struct LoverDateField: View {
                     .padding(.top, 4)
             }
         }
-        .sheet(isPresented: $showSheet) {
-            LoverDateSheet(title: label, selection: $draft, minDate: minDate, maxDate: maxDate) {
-                selection = draft
+        .sheet(isPresented: $showSheet, onDismiss: { draft.cancel() }) {
+            LoverDateSheet(title: label, selection: $draft.value, minDate: minDate, maxDate: maxDate) {
+                draft.confirm(into: &selection, minDate: minDate, maxDate: maxDate)
                 showSheet = false
             }
-            .presentationDetents([.medium])
+            .loverAdaptiveSheet()
             .presentationDragIndicator(.visible)
             .presentationBackground(mood.background)
         }
@@ -72,6 +91,7 @@ struct LoverDateField: View {
 /// 对齐安卓 `LoverDatePickerSheet`：主题背景 + 标题 + 带星期的当前值预览 + 年月日滚轮 + 确认。
 struct LoverDateSheet: View {
     @Environment(\.mood) private var mood
+    @Environment(\.dismiss) private var dismiss
     var title: String
     @Binding var selection: Date
     var minDate: Date? = nil
@@ -79,30 +99,40 @@ struct LoverDateSheet: View {
     var onConfirm: () -> Void
 
     var body: some View {
-        VStack(spacing: 8) {
-            Text(title)
-                .font(.system(size: 22, weight: .medium, design: .serif))
-                .foregroundStyle(mood.accent)
-            Text(Self.preview(selection))
-                .font(.system(size: 28, weight: .medium, design: .serif))
-                .foregroundStyle(mood.accent)
-                .padding(.bottom, 4)
-            DatePicker("日期", selection: $selection, in: range, displayedComponents: .date)
-                .datePickerStyle(.wheel)
-                .labelsHidden()
-            Button(action: onConfirm) {
-                Text("确认")
-                    .font(.system(size: 16))
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 48)
-                    .background(mood.soft, in: Capsule())
+        ScrollView {
+            VStack(spacing: 8) {
+                Text(title)
+                    .font(.system(size: 22, weight: .medium, design: .serif))
+                    .foregroundStyle(mood.accent)
+                Text(Self.preview(selection))
+                    .font(.system(size: 28, weight: .medium, design: .serif))
+                    .foregroundStyle(mood.accent)
+                    .padding(.bottom, 4)
+                DatePicker("日期", selection: $selection, in: range, displayedComponents: .date)
+                    .datePickerStyle(.wheel)
+                    .labelsHidden()
+                HStack(spacing: 12) {
+                    Button { dismiss() } label: {
+                        Text("取消").frame(minWidth: 64, minHeight: 48).contentShape(Rectangle())
+                    }
+                    .foregroundStyle(mood.stone)
+                    Button(action: onConfirm) {
+                        Text("确认")
+                            .font(.body)
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 48)
+                            .background(mood.soft, in: Capsule())
+                    }
+                }
+                .buttonStyle(LoverPressStyle())
+                .padding(.top, 8)
             }
-            .buttonStyle(.plain)
-            .padding(.top, 8)
+            .padding(.horizontal, 22)
+            .padding(.bottom, 24)
+            .padding(.top, 16)
+            .loverSheetContentHeight()
         }
-        .padding(.horizontal, 22)
-        .padding(.bottom, 24)
         .environment(\.locale, Locale(identifier: "zh_CN"))
     }
 

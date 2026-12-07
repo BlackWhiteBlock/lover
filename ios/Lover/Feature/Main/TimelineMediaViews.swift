@@ -341,6 +341,7 @@ struct MemoryDetailView: View {
     @State private var full: MediaItem?
     @State private var lightboxIndex: Int?
     @State private var editing = false
+    @State private var deleted = false
     @State private var loadFailed = false
 
     private var shown: MediaItem { full ?? item }
@@ -371,14 +372,20 @@ struct MemoryDetailView: View {
                     hero
                     content
                 }
+                .frame(maxWidth: 600)
+                .frame(maxWidth: .infinity)
             }
             .ignoresSafeArea(edges: .top)
         }
         .task { await loadDetail(markRead: true) }
-        .fullScreenCover(isPresented: $editing, onDismiss: {
-            Task { await loadDetail(markRead: false) }
-        }) {
-            MediaComposeSheet(existing: shown, onDeleted: { dismiss() })
+        .navigationDestination(isPresented: $editing) {
+            MediaComposeSheet(existing: shown, onDeleted: { deleted = true })
+                .toolbar(.hidden, for: .navigationBar)
+        }
+        .onChange(of: editing) { _, active in
+            guard !active else { return }
+            if deleted { dismiss() }
+            else { Task { await loadDetail(markRead: false) } }
         }
         .fullScreenCover(isPresented: Binding(
             get: { lightboxIndex != nil },
@@ -512,6 +519,8 @@ struct MemoryDetailView: View {
                 .frame(width: 40, height: 40)
                 .background(.white.opacity(0.2), in: Circle())
                 .overlay(Circle().stroke(.white.opacity(0.3)))
+                .frame(width: 48, height: 48)
+                .contentShape(Rectangle())
         }
     }
 
@@ -569,6 +578,7 @@ private struct MediaLightbox: View {
                     .padding(16)
             } else {
                 RemoteMediaImage(urlString: asset.url.isEmpty ? asset.previewURL : asset.url, fit: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
                     .padding(16)
                     .onTapGesture { dismiss() }
             }
@@ -577,7 +587,11 @@ private struct MediaLightbox: View {
                     .foregroundStyle(.white)
                     .frame(width: 40, height: 40)
                     .background(.white.opacity(0.2), in: Circle())
+                    .frame(width: 48, height: 48)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(LoverPressStyle())
+            .accessibilityLabel("关闭预览")
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .padding(.top, 16)
             .padding(.leading, 20)

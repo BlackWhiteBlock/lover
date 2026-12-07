@@ -2,9 +2,8 @@ import CoreLocation
 import SwiftUI
 import UIKit
 
-// divergence: iOS 时光页仍是占位，这里不做「完成这次时光」的选图。
 // 邀请勾选仍走同一接口：对方同意后由服务端决定是否创建待完成时光。
-// 浮球固定在空间页右下角，安卓可以拖动 — 原因: 空间页还没有安卓那块可拖拽画布。
+// divergence：喜欢、记录采用原生导航层级；补记使用独立创作页，浮球保留 UIKit 拖动和吸边。
 
 struct OutingPlaceDTO: Decodable, Identifiable, Equatable {
     var id: String
@@ -189,6 +188,7 @@ private enum FilterKind: String, Identifiable {
 
 struct OutingPlayView: View {
     @Environment(\.mood) private var mood
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) private var dismiss
     @Environment(AppRepository.self) private var repository
 
@@ -210,6 +210,7 @@ struct OutingPlayView: View {
     @State private var seenIds: Set<String> = []
     @State private var recordMemory = true
     @State private var meetDate = OutingClock.nextHour()
+    @State private var clockDraft = DateSelectionDraft()
     @State private var clockSheet: ClockSheet?
     @State private var openSheet: FilterKind?
     @State private var busy = false
@@ -224,6 +225,14 @@ struct OutingPlayView: View {
     private let locator = OnceLocation()
 
     var body: some View {
+        NavigationStack {
+            outingContent
+                .toolbar(.hidden, for: .navigationBar)
+        }
+    }
+
+    @ViewBuilder
+    private var outingContent: some View {
         let pool = drawPool
         let note = filterNote(pool: pool)
         let drawn = pool.first { $0.id == drawnId } ?? places.first { $0.id == drawnId }
@@ -275,8 +284,15 @@ struct OutingPlayView: View {
                             .font(.system(size: 13))
                             .foregroundStyle(mood.stone)
                     }
-                    placeCard(drawn, idle: drawn == nil ? "今天去哪儿" : "")
-                        .padding(.top, 8)
+                    ZStack {
+                        placeCard(drawn, idle: drawn == nil ? "今天去哪儿" : "")
+                            .id(drawn?.id)
+                            .transition(reduceMotion ? .identity : .asymmetric(
+                                insertion: .opacity.combined(with: .scale(scale: 0.96)),
+                                removal: .opacity))
+                    }
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.7), value: drawn?.id)
+                    .padding(.top, 8)
                     actions(drawn: drawn, enabled: !pool.isEmpty && !busy)
                 }
                 // 卡片顺序对齐安卓：对方发来的 → 我发出的 → 已约定
@@ -316,20 +332,21 @@ struct OutingPlayView: View {
             }
             .padding(.horizontal, 22)
             .padding(.bottom, 28)
+            .loverReadableWidth()
         }
         .background(mood.background.ignoresSafeArea())
         .sheet(item: $openSheet) { kind in
             choiceSheet(kind)
-                .presentationDetents(kind == .city ? [.fraction(0.62)] : kind == .distance ? [.medium] : [.medium, .large])
+                .loverAdaptiveSheet()
                 .presentationDragIndicator(.visible)
                 .presentationBackground(mood.background)
         }
         .onChange(of: openSheet) { _, kind in
             if kind == nil { cityQuery = "" }
         }
-        .sheet(item: $clockSheet) { kind in
+        .sheet(item: $clockSheet, onDismiss: { clockDraft.cancel() }) { kind in
             clockPicker(kind)
-                .presentationDetents([.medium])
+                .loverAdaptiveSheet()
                 .presentationDragIndicator(.visible)
                 .presentationBackground(mood.background)
         }
@@ -338,23 +355,23 @@ struct OutingPlayView: View {
         } message: {
             Text("选中后，会排除已接收过邀请的地方")
         }
-        .sheet(isPresented: $showHistory) {
+        .navigationDestination(isPresented: $showHistory) {
             OutingHistoryView(onMakeUp: { placeId in
                 // 补遗憾：关记录页、展开新建面板并预选该地址，可直接邀请 TA（对齐安卓 onMakeUp）
                 showHistory = false
                 composing = true
                 drawnId = placeId
             })
-                .presentationBackground(mood.background)
+            .toolbar(.hidden, for: .navigationBar)
         }
-        .sheet(isPresented: $showFavorites) {
+        .navigationDestination(isPresented: $showFavorites) {
             FavoritePlacesView(onAgain: { placeId in
                 // 再去一次：关喜欢页、展开新建面板并预选该地址（对齐安卓 onAgain）
                 showFavorites = false
                 composing = true
                 drawnId = placeId
             })
-                .presentationBackground(mood.background)
+            .toolbar(.hidden, for: .navigationBar)
         }
         .alert("完成这次约定", isPresented: $showComplete, presenting: completeTarget) { target in
             Button("再想想", role: .cancel) {}
@@ -363,6 +380,21 @@ struct OutingPlayView: View {
             }
         } message: { target in
             Text("「\(target.placeName)」标记完成后会从待完成里收起，双方都不再看到这条待办。")
+        }
+        .alert("注意事项", isPresented: $showNote) {
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text(noteText)
+        }
+        .safeAreaInset(edge: .bottom) {
+            if !notice.isEmpty {
+                Text(notice)
+                    .font(.system(size: 13))
+                    .foregroundStyle(mood.stone)
+                    .frame(maxWidth: .infinity)
+                    .padding(12)
+                    .background(mood.softSurface)
+            }
         }
         .task { await reload() }
         .onChange(of: pool.map(\.id)) { _, ids in
@@ -376,7 +408,7 @@ struct OutingPlayView: View {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(mood.accent)
-                    .frame(width: 36, height: 36)
+                    .frame(width: 48, height: 48)
             }
             .buttonStyle(.plain)
             VStack(alignment: .leading, spacing: 2) {
@@ -408,7 +440,7 @@ struct OutingPlayView: View {
                             .font(.system(size: 22, weight: .regular, design: .serif))
                             .foregroundStyle(mood.accent)
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 20, weight: .semibold))
                             .foregroundStyle(mood.soft)
                             .padding(.bottom, 3)
                     }
@@ -430,56 +462,67 @@ struct OutingPlayView: View {
     }
 
     private func clockField(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label)
-                .font(.system(size: 11))
-                .foregroundStyle(mood.stone)
-            Text(value)
-                .font(.system(size: 16))
-                .foregroundStyle(mood.accent)
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label).font(.footnote).foregroundStyle(mood.stone)
+            HStack(spacing: 8) {
+                Text(value).font(.body).foregroundStyle(mood.ink)
+                Spacer(minLength: 0)
+                Image(systemName: label == "日期" ? "calendar" : "clock")
+                    .foregroundStyle(mood.soft)
+            }
+            .padding(.horizontal, 16)
+            .frame(minHeight: 56)
+            .background(mood.softSurface, in: RoundedRectangle(cornerRadius: 22))
+            .overlay(RoundedRectangle(cornerRadius: 22).stroke(mood.softOutline))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(mood.softOutline, lineWidth: 1)
-        )
     }
 
     private func clockPicker(_ kind: ClockSheet) -> some View {
         let start = Calendar.current.startOfDay(for: Date())
         let end = Calendar.current.date(byAdding: .year, value: 2, to: start) ?? start
-        return VStack(spacing: 8) {
-            Text(kind == .date ? "日期" : "时间")
-                .font(.system(size: 22, weight: .medium, design: .serif))
-                .foregroundStyle(mood.accent)
-            Text(kind == .date ? OutingClock.fullLabel(meetDate) : OutingClock.timeLabel(meetDate))
-                .font(.system(size: 28, weight: .medium, design: .serif))
-                .foregroundStyle(mood.accent)
-            if kind == .date {
-                DatePicker("日期", selection: $meetDate, in: start...end, displayedComponents: .date)
-                    .datePickerStyle(.wheel)
-                    .labelsHidden()
-            } else {
-                DatePicker("时间", selection: $meetDate, displayedComponents: .hourAndMinute)
-                    .datePickerStyle(.wheel)
-                    .labelsHidden()
+        return ScrollView {
+            VStack(spacing: 8) {
+                Text(kind == .date ? "日期" : "时间")
+                    .font(.system(size: 22, weight: .medium, design: .serif))
+                    .foregroundStyle(mood.accent)
+                Text(kind == .date ? OutingClock.fullLabel(clockDraft.value) : OutingClock.timeLabel(clockDraft.value))
+                    .font(.system(size: 28, weight: .medium, design: .serif))
+                    .foregroundStyle(mood.accent)
+                if kind == .date {
+                    DatePicker("日期", selection: $clockDraft.value, in: start...end, displayedComponents: .date)
+                        .datePickerStyle(.wheel)
+                        .labelsHidden()
+                } else {
+                    DatePicker("时间", selection: $clockDraft.value, displayedComponents: .hourAndMinute)
+                        .datePickerStyle(.wheel)
+                        .labelsHidden()
+                }
+                HStack(spacing: 12) {
+                    Button { clockSheet = nil } label: {
+                        Text("取消").frame(minWidth: 64, minHeight: 48).contentShape(Rectangle())
+                    }
+                    .foregroundStyle(mood.stone)
+                    Button {
+                        clockDraft.confirm(into: &meetDate, minDate: start, maxDate: end)
+                        clockSheet = nil
+                    } label: {
+                        Text("确认")
+                            .font(.system(size: 16))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 48)
+                            .background(mood.soft, in: Capsule())
+                    }
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 8)
             }
-            Button { clockSheet = nil } label: {
-                Text("确认")
-                    .font(.system(size: 16))
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 48)
-                    .background(mood.soft, in: Capsule())
-            }
-            .buttonStyle(.plain)
-            .padding(.top, 8)
+            .padding(.horizontal, 22)
+            .padding(.bottom, 24)
+            .padding(.top, 16)
+            .loverSheetContentHeight()
         }
-        .padding(.horizontal, 22)
-        .padding(.bottom, 24)
         .environment(\.locale, Locale(identifier: "zh_CN"))
     }
 
@@ -546,14 +589,14 @@ struct OutingPlayView: View {
                         }
                     }
                 }
+                .frame(height: min(420, CGFloat(filteredCities.count) * 52))
                 .padding(.top, 8)
             }
-            Spacer(minLength: 0)
         }
         .padding(.horizontal, 22)
-        .padding(.top, 8)
+        .padding(.top, 16)
         .padding(.bottom, 28)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .loverSheetContentHeight()
     }
 
     private func otherChoiceSheet(_ kind: FilterKind) -> some View {
@@ -586,8 +629,9 @@ struct OutingPlayView: View {
                 }
             }
             .padding(.horizontal, 22)
-            .padding(.top, 8)
+            .padding(.top, 16)
             .padding(.bottom, 28)
+            .loverSheetContentHeight()
         }
     }
 
@@ -679,7 +723,7 @@ struct OutingPlayView: View {
         let detail = [whenText, place.area].filter { !$0.isEmpty }.joined(separator: " · ")
         let canComplete = item.mediaItemId.isEmpty
         return ZStack(alignment: .bottomLeading) {
-            Color(hex: 0x4A2A32)
+            Image("OutingIdle").resizable().scaledToFill()
             if let url = place.imageUrl, !url.isEmpty {
                 RemoteImage(urlString: url)
             }
@@ -708,9 +752,9 @@ struct OutingPlayView: View {
                 if !detail.isEmpty || canComplete {
                     HStack(spacing: 10) {
                         Text(detail)
-                            .font(.system(size: 16))
+                            .font(.system(size: 14))
                             .foregroundStyle(.white.opacity(0.9))
-                            .lineLimit(1)
+                            .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         if canComplete {
                             Button {
@@ -769,11 +813,17 @@ struct OutingPlayView: View {
             roseButton("去哪玩", enabled: enabled) { pickNext() }
         } else {
             HStack(spacing: 10) {
-                Button { clockSheet = .date } label: {
-                    clockField("日期", OutingClock.dayLabel(meetDate))
+                Button {
+                    clockDraft.begin(meetDate)
+                    clockSheet = .date
+                } label: {
+                    clockField("日期", LoverDateField.display(meetDate))
                 }
                 .buttonStyle(.plain)
-                Button { clockSheet = .time } label: {
+                Button {
+                    clockDraft.begin(meetDate)
+                    clockSheet = .time
+                } label: {
                     clockField("时间", OutingClock.timeLabel(meetDate))
                 }
                 .buttonStyle(.plain)
@@ -805,13 +855,8 @@ struct OutingPlayView: View {
             Button("换一个") { pickNext() }
                 .font(.system(size: 15))
                 .foregroundStyle(mood.stone)
-                .frame(maxWidth: .infinity)
-        }
-        if !notice.isEmpty {
-            Text(notice)
-                .font(.system(size: 13))
-                .foregroundStyle(mood.stone)
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .disabled(busy)
         }
     }
 
@@ -950,11 +995,6 @@ struct OutingPlayView: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
-        .alert("注意事项", isPresented: $showNote) {
-            Button("知道了", role: .cancel) {}
-        } message: {
-            Text(noteText)
-        }
     }
 
     private var canPickFavorites: Bool {
@@ -1003,6 +1043,7 @@ struct OutingPlayView: View {
     }
 
     private func pickNext() {
+        guard !busy else { return }
         let pool = drawPool
         guard !pool.isEmpty else { return }
         let fresh = pool.filter { !seenIds.contains($0.id) }
@@ -1188,6 +1229,7 @@ struct OutingInviteCard: View {
     var onCancel: () -> Void = {}
     var onOpen: () -> Void = {}
     @State private var breath = false
+    @State private var loadedPhotoURL: String?
 
     var body: some View {
         if invite.status == "accepted" {
@@ -1227,8 +1269,7 @@ struct OutingInviteCard: View {
         let recipient = invite.role == "recipient"
         let trimmed = inviterNickname.trimmingCharacters(in: .whitespacesAndNewlines)
         let nickname = trimmed.isEmpty ? "TA" : trimmed
-        // divergence: iOS 无 photoLoaded 回调，有图即按白字遮罩渲染 — 原因: RemoteImage 不暴露加载结果 — 替代方案: 与 agreedPlanCard 同策略
-        let onPhoto = (invite.place.imageUrl?.isEmpty == false)
+        let onPhoto = invite.place.imageUrl?.isEmpty == false && loadedPhotoURL == invite.place.imageUrl
         let nameColor: Color = onPhoto ? .white : mood.accent
         let nickColor: Color = onPhoto ? Color.white.opacity(0.92) : mood.accent
         let labelColor: Color = onPhoto ? Color.white.opacity(0.7) : mood.stone
@@ -1245,8 +1286,10 @@ struct OutingInviteCard: View {
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
+                RemoteImage(urlString: invite.place.imageUrl, onLoad: { loaded in
+                    loadedPhotoURL = loaded ? invite.place.imageUrl : nil
+                })
                 if onPhoto {
-                    RemoteImage(urlString: invite.place.imageUrl)
                     LinearGradient(
                         colors: [Color.black.opacity(0.22), Color(hex: 0x4A2A32).opacity(0.55)],
                         startPoint: .top,
@@ -1561,7 +1604,7 @@ private struct FavoritePlacesView: View {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(mood.accent)
-                        .frame(width: 36, height: 36)
+                        .frame(width: 48, height: 48)
                 }
                 .buttonStyle(.plain)
                 VStack(alignment: .leading, spacing: 2) {
@@ -1620,6 +1663,7 @@ private struct FavoritePlacesView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .loverReadableWidth()
         .background(mood.background.ignoresSafeArea())
         .safeAreaInset(edge: .bottom) {
             if !notice.isEmpty {
@@ -1718,16 +1762,20 @@ private struct FavoritePlaceCardView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(metaColor)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Button("取消喜欢", action: onDrop)
-                    .font(.system(size: 14))
-                    .foregroundStyle(actionColor)
-                    .disabled(busy)
-                    .padding(.horizontal, 8)
-                Button("再去一次", action: onAgain)
-                    .font(.system(size: 14))
-                    .foregroundStyle(onPhoto ? Color.white : mood.accent)
-                    .disabled(busy)
-                    .padding(.horizontal, 8)
+                Button(action: onDrop) {
+                    Text("取消喜欢").frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .font(.system(size: 14))
+                .foregroundStyle(actionColor)
+                .disabled(busy)
+                .padding(.horizontal, 8)
+                Button(action: onAgain) {
+                    Text("再去一次").frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .font(.system(size: 14))
+                .foregroundStyle(onPhoto ? Color.white : mood.accent)
+                .disabled(busy)
+                .padding(.horizontal, 8)
             }
             .padding(.top, 4)
         }
@@ -1802,7 +1850,7 @@ private struct OutingHistoryView: View {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(mood.accent)
-                        .frame(width: 36, height: 36)
+                        .frame(width: 48, height: 48)
                 }
                 .buttonStyle(.plain)
                 VStack(alignment: .leading, spacing: 2) {
@@ -1826,15 +1874,17 @@ private struct OutingHistoryView: View {
                 }
                 .padding(.horizontal, 16)
             }
-            .frame(height: 40)
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.top, 12)
             if !ready {
                 Spacer()
             } else if failed {
                 Text("记录暂时没加载出来")
-                    .font(.system(size: 15))
+                    .font(.subheadline)
                     .foregroundStyle(mood.stone)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 48)
+                Spacer()
             } else if shown.isEmpty {
                 VStack(spacing: 12) {
                     Image("LoverLogo")
@@ -1844,11 +1894,13 @@ private struct OutingHistoryView: View {
                         .rotationEffect(.degrees(12))
                         .opacity(0.14)
                     Text(kept.isEmpty ? "还没有邀约记录" : "这个筛选下还没有记录")
-                        .font(.system(size: 15))
+                        .font(.subheadline)
                         .foregroundStyle(mood.stone)
                         .multilineTextAlignment(.center)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 48)
+                Spacer()
             } else {
                 ScrollView {
                     VStack(spacing: 12) {
@@ -1871,6 +1923,7 @@ private struct OutingHistoryView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .loverReadableWidth()
         .background(mood.background.ignoresSafeArea())
         .safeAreaInset(edge: .bottom) {
             if !notice.isEmpty {
@@ -1901,8 +1954,11 @@ private struct OutingHistoryView: View {
         } message: { _ in
             Text("取消后它会从我们喜欢的地址里移除，不影响已有的邀约记录。")
         }
-        .fullScreenCover(item: $detailItem, onDismiss: { Task { await loadHistory() } }) { item in
-            MediaDetailSheet(item: item)
+        .navigationDestination(isPresented: Binding(get: { detailItem != nil }, set: { if !$0 { detailItem = nil } })) {
+            if let detailItem { MediaDetailSheet(item: detailItem).toolbar(.hidden, for: .navigationBar) }
+        }
+        .onChange(of: detailItem == nil) { _, closed in
+            if closed { Task { await loadHistory() } }
         }
         .fullScreenCover(item: $makeup, onDismiss: { Task { await loadHistory() } }) { item in
             MemoryComposeSheet(memory: item)
@@ -1921,8 +1977,10 @@ private struct OutingHistoryView: View {
                     selected ? mood.soft : mood.softSurface,
                     in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                 )
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LoverPressStyle())
     }
 
     private func isCompleted(_ item: OutingHistoryItem) -> Bool {
@@ -2049,7 +2107,7 @@ private struct OutingHistoryCardView: View {
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 // 地点名过长时跑马灯循环滚动（对齐安卓 basicMarquee）
-                MarqueeText(text: item.placeName, color: nameColor, fontSize: 20, weight: .medium)
+                MarqueeText(text: item.placeName, color: nameColor, fontSize: 22, weight: .regular)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text(outingStatusLine(role: item.role, status: item.status, completedAt: item.completedAt))
                     .font(.system(size: 12, weight: .medium))
@@ -2083,18 +2141,22 @@ private struct OutingHistoryCardView: View {
                     .foregroundStyle(metaColor)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if canCancel {
-                    Button("取消邀约", action: onCancel)
-                        .font(.system(size: 14))
-                        .foregroundStyle(actionColor)
-                        .disabled(busy)
-                        .padding(.horizontal, 8)
+                    Button(action: onCancel) {
+                        Text("取消邀约").frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .font(.system(size: 14))
+                    .foregroundStyle(actionColor)
+                    .disabled(busy)
+                    .padding(.horizontal, 8)
                 }
                 if item.status == "cancelled" {
-                    Button("我们去把遗憾补上吧", action: onMakeUp)
-                        .font(.system(size: 14))
-                        .foregroundStyle(onPhoto ? Color.white : mood.accent)
-                        .disabled(busy)
-                        .padding(.horizontal, 8)
+                    Button(action: onMakeUp) {
+                        Text("我们去把遗憾补上吧").frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .font(.system(size: 14))
+                    .foregroundStyle(onPhoto ? Color.white : mood.accent)
+                    .disabled(busy)
+                    .padding(.horizontal, 8)
                 }
                 if completed {
                     Text(item.mediaItemId.isEmpty ? "补记时光 ›" : "查看时光 ›")
@@ -2107,9 +2169,10 @@ private struct OutingHistoryCardView: View {
                         Image(systemName: favorited ? "heart.fill" : "heart")
                             .font(.system(size: 20))
                             .foregroundStyle(favorited ? (onPhoto ? Color.white : mood.soft) : actionColor)
-                            .frame(width: 32, height: 32)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(LoverPressStyle())
                     .disabled(busy)
                     .accessibilityLabel(favorited ? "取消喜欢" : "收进喜欢")
                 }

@@ -53,6 +53,13 @@ struct OutgoingBind: Decodable, Equatable, Identifiable {
     }
 }
 
+enum RelationshipMessage {
+    static let limit = 300
+    // Swift Character 按用户可见字素计数，保留组合 emoji。
+    static func clamped(_ text: String) -> String { String(text.prefix(limit)) }
+    static func isValid(_ text: String) -> Bool { text.count <= limit }
+}
+
 struct UnbindingRequest: Decodable, Equatable, Identifiable {
     var id: String
     var requestedBy: String?
@@ -442,13 +449,43 @@ struct UnbindBody: Encodable {
     private enum CodingKeys: String, CodingKey { case reason }
 }
 
-struct PickedMedia: Identifiable {
+enum LetterAttention {
+    static func needsAttention(unreadCount: Int, letters: [Letter], viewerId: String?) -> Bool {
+        unreadCount > 0 || letters.contains { $0.isSealed(for: viewerId) }
+    }
+}
+
+struct PickedMedia: Identifiable, Sendable {
     var id = UUID()
     var data: Data
     var filename: String
     var mime: String
     var isVideo: Bool
     var thumbnailJPEG: Data?
+    // 仅供本地编辑使用，不参与上传合同。
+    var sourceIdentifier: String? = nil
+    var contentDigest: String? = nil
+    var takenAt: Date? = nil
+
+    var selectionKey: String {
+        if let sourceIdentifier, !sourceIdentifier.isEmpty { return "asset:\(sourceIdentifier)" }
+        if let contentDigest { return "content:\(contentDigest)" }
+        return "local:\(id)"
+    }
+}
+
+/// 首次导入才预填，用户主动选择过日期后不再自动覆盖。
+struct MediaDatePrefill {
+    var manuallyEdited = false
+    private(set) var consumed = false
+
+    mutating func consume(takenAt: Date?, now: Date = Date()) -> Date? {
+        guard !consumed else { return nil }
+        consumed = true
+        guard !manuallyEdited else { return nil }
+        let lower = Calendar.current.date(from: DateComponents(year: 1970, month: 1, day: 1)) ?? .distantPast
+        return min(max(takenAt ?? now, lower), now)
+    }
 }
 
 func localMidnightISO(_ day: String) -> String {

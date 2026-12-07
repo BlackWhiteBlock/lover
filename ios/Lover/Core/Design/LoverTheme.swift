@@ -86,6 +86,50 @@ extension Color {
     }
 }
 
+/// divergence：使用 iOS 轻按反馈，减少动态效果时只改变透明度，不复制涟漪。
+struct LoverPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.76 : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isPressed)
+    }
+}
+
+private struct LoverSheetHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+private struct LoverAdaptiveSheet: ViewModifier {
+    @State private var height: CGFloat = 400
+    func body(content: Content) -> some View {
+        content
+            .onPreferenceChange(LoverSheetHeightKey.self) { value in
+                if value > 0 { height = max(180, ceil(value) + 24) }
+            }
+            .presentationDetents([.height(height), .large])
+            .presentationDragIndicator(.visible)
+    }
+}
+
+extension View {
+    /// 在滚动容器内部测量自然内容高度；长内容仍可展开及滚动。
+    func loverSheetContentHeight() -> some View {
+        background(GeometryReader { proxy in
+            Color.clear.preference(key: LoverSheetHeightKey.self, value: proxy.size.height)
+        })
+    }
+
+    func loverAdaptiveSheet() -> some View { modifier(LoverAdaptiveSheet()) }
+
+    /// 限制内容而非屏幕背景；全屏媒体预览不使用此修饰器。
+    func loverReadableWidth() -> some View {
+        frame(maxWidth: 600).frame(maxWidth: .infinity)
+    }
+}
+
 enum LoverFont {
     static func register() {
         let names = [

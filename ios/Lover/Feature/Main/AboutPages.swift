@@ -62,53 +62,48 @@ struct FeedbackPage: View {
                     field(title: "怎么称呼你  选填", text: $name, prompt: "可以不填", limit: 40)
                     field(title: "邮箱或手机  必填", text: $contact, prompt: "用于回复", limit: 80)
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("想说的话  必填，最多 1000 字")
-                            .font(.footnote)
-                            .foregroundStyle(mood.accent)
-                        TextField("哪里别扭、缺了什么，或者哪一句写得不对。", text: $message, axis: .vertical)
-                            .lineLimit(5...8)
-                            .onChange(of: message) { _, value in
-                                if value.count > 1000 { message = String(value.prefix(1000)) }
-                            }
-                            .padding(12)
-                            .background(.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        SoftField(label: "想说的话  必填，最多 1000 字", text: $message,
+                                  placeholder: "哪里别扭、缺了什么，或者哪一句写得不对。", limit: 1000, minLines: 5)
                         Text("\(message.count) / 1000")
                             .font(.footnote)
                             .foregroundStyle(mood.stone)
                             .frame(maxWidth: .infinity, alignment: .trailing)
                     }
-                    Button(sending ? "正在寄出" : "寄出") {
-                        Task { await send() }
-                    }
-                    .buttonStyle(LoverPrimaryButtonStyle())
-                    .disabled(sending)
-                    .padding(.top, 8)
                 }
                 .padding(24)
+                .loverReadableWidth()
+                .disabled(sending)
+            }
+            .safeAreaInset(edge: .bottom) {
+                Button(sending ? "正在寄出" : "寄出") { Task { await send() } }
+                    .buttonStyle(LoverPrimaryButtonStyle())
+                    .disabled(sending)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 12)
+                    .loverReadableWidth()
+                    .background(mood.background.opacity(0.96))
             }
             .background(mood.background)
+            .overlay { LoverNoticeBanner() }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("返回") { dismiss() }
+                    Button { dismiss() } label: {
+                        Image(systemName: "chevron.left").frame(minWidth: 44, minHeight: 44)
+                    }
+                    .accessibilityLabel("返回")
+                    .disabled(sending)
                 }
             }
         }
     }
 
     private func field(title: String, text: Binding<String>, prompt: String, limit: Int) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.footnote).foregroundStyle(mood.accent)
-            TextField(prompt, text: text)
-                .onChange(of: text.wrappedValue) { _, value in
-                    if value.count > limit { text.wrappedValue = String(value.prefix(limit)) }
-                }
-                .padding(12)
-                .background(.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        }
+        SoftField(label: title, text: text, placeholder: prompt, limit: limit)
     }
 
     private func send() async {
+        guard !sending else { return }
         let trimmedContact = contact.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedMessage = message.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmedContact.isEmpty {
@@ -127,7 +122,7 @@ struct FeedbackPage: View {
                 contact: trimmedContact,
                 message: trimmedMessage
             )
-            notices.info("已寄出")
+            notices.success("已寄出")
             dismiss()
         } catch {
             notices.error((error as? BackendError)?.message ?? "没有寄出，请稍后再试")

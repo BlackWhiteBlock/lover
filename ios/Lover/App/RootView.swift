@@ -7,6 +7,15 @@ private enum RootContentState {
     case main
 }
 
+enum ThemeRevealDecision: Equatable {
+    case skip, present, markShown
+
+    static func evaluate(linked: Bool, linkId: String?, shownId: String?, handledId: String?, baselineLinked: Bool) -> Self {
+        guard linked, let linkId, !linkId.isEmpty, shownId != linkId, handledId != linkId else { return .skip }
+        return baselineLinked ? .markShown : .present
+    }
+}
+
 struct RootView: View {
     @Environment(AppRepository.self) private var repository
     @Environment(NoticeCenter.self) private var notices
@@ -96,10 +105,12 @@ struct RootView: View {
             if !session.sessionReady { return }
         }
         guard session.sessionReady else { return }
-        guard session.linked, let linkId = session.coupleLinkId, !linkId.isEmpty else { return }
-        guard session.coupleThemeRevealShownLinkId != linkId, handledLinkId != linkId else { return }
+        let decision = ThemeRevealDecision.evaluate(linked: session.linked, linkId: session.coupleLinkId,
+                                                    shownId: session.coupleThemeRevealShownLinkId,
+                                                    handledId: handledLinkId, baselineLinked: baselineLinked)
+        guard decision != .skip, let linkId = session.coupleLinkId else { return }
         handledLinkId = linkId
-        if baselineLinked == false {
+        if decision == .present {
             revealVisible = true
         } else {
             repository.markRevealShown(linkId)

@@ -20,26 +20,39 @@ struct PendingMediaUpload: Identifiable {
 @MainActor
 @Observable
 final class NoticeCenter {
+    enum Kind: Equatable {
+        case success, error, info
+        var symbol: String {
+            switch self {
+            case .success: return "checkmark.circle.fill"
+            case .error: return "exclamationmark.circle"
+            case .info: return "info.circle"
+            }
+        }
+    }
+
     struct Item: Equatable, Identifiable {
         var id = UUID()
         var text: String
-        var isError: Bool
+        var kind: Kind
+        var isError: Bool { kind == .error }
     }
 
     private(set) var current: Item?
     private var dismissTask: Task<Void, Never>?
 
-    func info(_ text: String) { show(text, isError: false) }
-    func error(_ text: String) { show(text, isError: true) }
+    func info(_ text: String) { show(text, kind: .info) }
+    func success(_ text: String) { show(text, kind: .success) }
+    func error(_ text: String) { show(text, kind: .error) }
 
     func clear() {
         dismissTask?.cancel()
         current = nil
     }
 
-    private func show(_ text: String, isError: Bool) {
+    private func show(_ text: String, kind: Kind) {
         dismissTask?.cancel()
-        current = Item(text: text, isError: isError)
+        current = Item(text: text, kind: kind)
         dismissTask = Task {
             try? await Task.sleep(for: .seconds(3.6))
             guard !Task.isCancelled else { return }

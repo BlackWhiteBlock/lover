@@ -3,7 +3,8 @@ import SwiftUI
 
 /// 对齐 `OnboardingScreen.kt` 的可选头像、昵称、性别、生日、空间名。
 struct OnboardingView: View {
-    @Environment(\.mood) private var mood
+    // 建档局部使用安卓粉色色板，不改变根界面会话主题。
+    private let mood = MoodPalette.couple
     @Environment(AppRepository.self) private var repository
     @Environment(NoticeCenter.self) private var notices
 
@@ -19,6 +20,7 @@ struct OnboardingView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                VStack(spacing: 2) {
                 Text("创建我们的空间")
                     .font(.system(size: 28, weight: .semibold, design: .serif))
                     .foregroundStyle(mood.ink)
@@ -27,7 +29,8 @@ struct OnboardingView: View {
                     .font(.system(size: 16))
                     .foregroundStyle(mood.stone)
                     .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.bottom, 16)
+                }
+                .padding(.bottom, 16)
                 PhotosPicker(selection: $avatarItem, matching: .images) {
                     ZStack(alignment: .bottomTrailing) {
                         ZStack {
@@ -50,7 +53,7 @@ struct OnboardingView: View {
                         .frame(width: 96, height: 96)
                         .clipShape(Circle())
                         Image(systemName: "camera.fill")
-                            .font(.system(size: 12))
+                            .font(.system(size: 16))
                             .foregroundStyle(.white)
                             .frame(width: 30, height: 30)
                             .background(mood.soft, in: Circle())
@@ -59,7 +62,7 @@ struct OnboardingView: View {
                 }
                 .buttonStyle(.plain)
                 .frame(maxWidth: .infinity)
-                .padding(.bottom, 8)
+                .padding(.bottom, 12)
                 SoftField(label: "昵称", text: $nickname, placeholder: "怎么称呼你", limit: 30)
                 Text("性别")
                     .font(.system(size: 13))
@@ -92,6 +95,8 @@ struct OnboardingView: View {
             )
             .ignoresSafeArea()
         }
+        .environment(\.mood, mood)
+        .tint(mood.accent)
         .onChange(of: avatarItem) { _, item in
             Task { await loadAvatar(item) }
         }
@@ -140,15 +145,6 @@ private struct GenderChip: View {
     var onSelect: (String) -> Void
 
     var body: some View {
-        let on = selected == value
-        Button(title) { onSelect(value) }
-            .font(.system(size: 14, weight: on ? .semibold : .regular))
-            .foregroundStyle(on ? mood.accent : mood.stone)
-            .padding(.horizontal, 14)
-            .frame(height: 36)
-            .background(on ? mood.blush : mood.softSurface, in: Capsule())
-            .overlay {
-                Capsule().stroke(on ? mood.soft.opacity(0.7) : mood.softOutline, lineWidth: 1)
-            }
+        LoverEditorChip(label: title, selected: selected == value) { onSelect(value) }
     }
 }

@@ -1,6 +1,30 @@
 import SwiftUI
 import UIKit
 
+/// 单一入口状态：文案独立，登录操作仍互斥。
+enum AuthOperation: Equatable {
+    case idle, sendingCode, loggingIn, oneTap
+
+    var isBusy: Bool { self != .idle }
+    var loginTitle: String { self == .loggingIn ? "登录中…" : "登录 / 注册" }
+
+    func oneTapTitle(ready: Bool) -> String {
+        if self == .oneTap { return "正在拉起…" }
+        return ready ? "本机号码一键登录" : "本机号码一键登录（暂不可用）"
+    }
+
+    func codeTitle(cooldown: Int) -> String {
+        if self == .sendingCode { return "发送中…" }
+        return cooldown > 0 ? "\(cooldown)s" : "获取"
+    }
+
+    mutating func begin(_ next: Self) -> Bool {
+        guard self == .idle, next != .idle else { return false }
+        self = next
+        return true
+    }
+}
+
 /// 对齐安卓登录页：一键登录为主，短信为兜底。未链入阿里云 SDK 时按钮显示暂不可用并展开验证码。
 struct AuthView: View {
     @Environment(\.mood) private var mood
@@ -11,7 +35,8 @@ struct AuthView: View {
     @State private var code = ""
     @State private var message: String?
     @State private var cooldown = 0
-    @State private var busy = false
+    @State private var operation = AuthOperation.idle
+    private var busy: Bool { operation.isBusy }
     @State private var showSms = false
     @State private var agreed = false
     @State private var agreementAction: String?
@@ -90,7 +115,7 @@ struct AuthView: View {
             Text("用手机号进入两个人的专属世界")
                 .font(.system(size: 16))
                 .foregroundStyle(mood.stone)
-            Button(oneTapTitle) { Task { await oneTap() } }
+            Button(oneTapTitle) { startOperation(.oneTap) }
                 .buttonStyle(LoverPrimaryButtonStyle())
                 .disabled(!pnvsReady || busy)
             if let pnvsHint {
@@ -119,8 +144,7 @@ struct AuthView: View {
     }
 
     private var oneTapTitle: String {
-        if busy && pnvsReady { return "正在拉起…" }
-        return pnvsReady ? "本机号码一键登录" : "本机号码一键登录（暂不可用）"
+        operation.oneTapTitle(ready: pnvsReady)
     }
 
     private var smsForm: some View {
@@ -128,14 +152,14 @@ struct AuthView: View {
             SoftField(label: "手机号", text: $phone, placeholder: "请输入手机号", keyboard: .phonePad, limit: 11)
             HStack(alignment: .bottom, spacing: 10) {
                 SoftField(label: "验证码", text: $code, keyboard: .numberPad, limit: 6)
-                Button(cooldown > 0 ? "\(cooldown)s" : "获取") {
+                Button(operation.codeTitle(cooldown: cooldown)) {
                     continueWithAgreement("send")
                 }
                 .buttonStyle(LoverTonalButtonStyle())
                 .disabled(phone.count != 11 || cooldown > 0 || busy)
                 .padding(.bottom, 2)
             }
-            Button(busy ? "登录中…" : "登录 / 注册") {
+            Button(operation.loginTitle) {
                 dismissKeyboard()
                 continueWithAgreement("login")
             }
@@ -181,10 +205,7 @@ struct AuthView: View {
     }
 
     private func oneTap() async {
-        guard pnvsReady, !busy else { return }
         message = nil
-        busy = true
-        defer { busy = false }
         let ticket = await once(timeout: 30) { done in
             let base = AppConfig.apiBaseURL
             let privacy = privacyURL.isEmpty
@@ -270,58 +291,104 @@ struct AuthView: View {
 
     private func runAgreementAction(_ action: String) {
         if action == "send" {
-            Task { await sendCode() }
+            startOperation(.sendingCode)
         } else if action == "login" {
-            Task { await login() }
+            startOperation(.loggingIn)
+        }
+    }
+
+    private func startOperation(_ next: AuthOperation) {
+        if next == .oneTap && !pnvsReady { return }
+        if next == .sendingCode && (phone.count != 11 || cooldown > 0) { return }
+        if next == .loggingIn && (phone.count != 11 || code.count != 6) { return }
+        guard operation.begin(next) else { return }
+        Task {
+            defer { operation = .idle }
+            switch next {
+            case .sendingCode: await sendCode()
+            case .loggingIn: await login()
+            case .oneTap: await oneTap()
+            case .idle: break
+            }
         }
     }
 
     private var agreementConfirm: some View {
-        ZStack {
-            Color.black.opacity(0.45)
-                .ignoresSafeArea()
-                .onTapGesture { agreementAction = nil }
-            VStack(spacing: 14) {
-                Text("请阅读并同意以下条款")
-                    .font(.system(size: 20, weight: .semibold, design: .serif))
-                    .foregroundStyle(mood.ink)
-                    .frame(maxWidth: .infinity)
+        GeometryReader { proxy in
+            ZStack {
+                Color(hex: 0x332927).opacity(0.45)
+                    .ignoresSafeArea()
+                    .onTapGesture { agreementAction = nil }
+                ViewThatFits(in: .vertical) {
+                    agreementContent.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { agreementContent }
+                }
+                .frame(maxWidth: 420)
+                .background(mood.background, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+                .padding(.horizontal, 28)
+                .padding(.vertical, 24)
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+        }
+        .accessibilityAddTraits(.isModal)
+    }
+
+    private var agreementContent: some View {
+        VStack(spacing: 14) {
+            Text("请阅读并同意以下条款")
+                .font(.title2)
+                .foregroundStyle(mood.ink)
+                .frame(maxWidth: .infinity)
+            ViewThatFits(in: .horizontal) {
                 HStack(spacing: 0) {
                     Text("继续即表示同意").foregroundStyle(mood.stone)
-                    Button("《用户协议》") { legalPage = .terms }
-                        .foregroundStyle(mood.soft)
-                        .buttonStyle(.plain)
-                    Text("和").foregroundStyle(mood.stone)
-                    Button("《隐私政策》") { legalPage = .privacy }
-                        .foregroundStyle(mood.soft)
-                        .buttonStyle(.plain)
+                    agreementLinks
                 }
-                .font(.system(size: 14))
-                Button(agreementAction == "send" ? "同意并获取" : "同意并登录") {
-                    let action = agreementAction
-                    agreed = true
-                    agreementAction = nil
-                    if let action { runAgreementAction(action) }
+                .fixedSize(horizontal: true, vertical: false)
+                VStack(spacing: 0) {
+                    Text("继续即表示同意").foregroundStyle(mood.stone)
+                    agreementLinks
                 }
-                .buttonStyle(LoverPrimaryButtonStyle())
-                Button("取消") { agreementAction = nil }
-                    .foregroundStyle(mood.stone)
             }
-            .padding(22)
-            .frame(maxWidth: 320)
-            .background(mood.background, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .font(.subheadline)
+            .multilineTextAlignment(.center)
+            Button(agreementAction == "send" ? "同意并获取" : "同意并登录") {
+                let action = agreementAction
+                agreed = true
+                agreementAction = nil
+                if let action { runAgreementAction(action) }
+            }
+            .buttonStyle(LoverPrimaryButtonStyle())
+            Button { agreementAction = nil } label: {
+                Text("取消").frame(minWidth: 64, minHeight: 44)
+            }
+            .foregroundStyle(mood.stone)
+            .buttonStyle(LoverPressStyle())
         }
+        .padding(22)
+    }
+
+    private var agreementLinks: some View {
+        HStack(spacing: 0) {
+            Button { legalPage = .terms } label: {
+                Text("《用户协议》").frame(minHeight: 44)
+            }
+            Text("和").foregroundStyle(mood.stone)
+            Button { legalPage = .privacy } label: {
+                Text("《隐私政策》").frame(minHeight: 44)
+            }
+        }
+        .foregroundStyle(mood.soft)
+        .buttonStyle(LoverPressStyle())
     }
 
     private func sendCode() async {
-        guard cooldown == 0 else { return }
         message = nil
-        busy = true
-        defer { busy = false }
         do {
             let response = try await repository.sendSms(phone: phone)
-            notices.info("验证码已发送")
+            notices.success("验证码已发送")
             let seconds = (response.cooldownSeconds ?? 0) > 0 ? (response.cooldownSeconds ?? 60) : 60
+            cooldown = seconds
             Task { await runCooldown(seconds) }
         } catch {
             message = (error as? BackendError)?.message ?? "发送失败"
@@ -340,8 +407,6 @@ struct AuthView: View {
     private func login() async {
         message = nil
         notices.clear()
-        busy = true
-        defer { busy = false }
         do {
             try await repository.login(phone: phone, code: code)
         } catch {
@@ -399,10 +464,10 @@ struct LoverPrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 16, weight: .medium))
-            .foregroundStyle(.white.opacity(isEnabled ? 1 : 0.7))
+            .foregroundStyle(isEnabled ? Color.white : mood.ink.opacity(0.38))
             .frame(maxWidth: .infinity)
-            .frame(height: 52)
-            .background(mood.soft.opacity(isEnabled ? 1 : 0.45), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .frame(minHeight: 52)
+            .background(isEnabled ? mood.soft : mood.softOutline, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .opacity(configuration.isPressed ? 0.85 : 1)
     }
 }
@@ -415,7 +480,8 @@ struct LoverTonalButtonStyle: ButtonStyle {
         configuration.label
             .font(.system(size: 15, weight: .medium))
             .foregroundStyle(mood.soft)
-            .frame(width: 88, height: 56)
+            .padding(.horizontal, 16)
+            .frame(minWidth: 64, minHeight: 52)
             .background(mood.blush.opacity(isEnabled ? 1 : 0.5), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             .opacity(configuration.isPressed ? 0.85 : 1)
     }

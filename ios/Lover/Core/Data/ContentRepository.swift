@@ -204,7 +204,7 @@ extension AppRepository {
                     self.pendingMediaUploads[index].phase = phase
                 }
                 pendingMediaUploads.removeAll { $0.id == job.id }
-                notices.info("已保存")
+                notices.success("已保存")
             } catch {
                 pendingMediaUploads.removeAll { $0.id == job.id }
                 if !(error is CancellationError) {
@@ -467,6 +467,9 @@ extension AppRepository {
     }
 
     func requestUnbinding(reason: String?) async throws {
+        guard RelationshipMessage.isValid(reason ?? "") else {
+            throw BackendError(code: "INVALID_INPUT", message: "留言不能超过 300 字")
+        }
         _ = try await api.requestUnbinding(reason: reason)
         try await refreshHomeEssentials(fetchMe: false)
     }

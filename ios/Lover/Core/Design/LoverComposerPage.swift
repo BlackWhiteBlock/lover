@@ -33,7 +33,9 @@ struct LoverComposerPage<Content: View>: View {
             )
             bottomBar
         }
+        .loverReadableWidth()
         .background(mood.background.ignoresSafeArea())
+        .overlay { LoverNoticeBanner() }
     }
 
     /// 顶栏：blush 0.85 → background 垂直渐变，返回箭头 48pt 点击区，标题 titleLarge / 副标题 labelSmall。
@@ -46,7 +48,7 @@ struct LoverComposerPage<Content: View>: View {
                     .frame(width: 48, height: 48)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(LoverPressStyle())
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.system(size: 22, design: .serif))
@@ -67,7 +69,7 @@ struct LoverComposerPage<Content: View>: View {
                         .frame(height: 48)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(LoverPressStyle())
                 .disabled(!actionEnabled)
             } else {
                 Spacer().frame(width: 48)
@@ -90,7 +92,7 @@ struct LoverComposerPage<Content: View>: View {
         Button(action: onAction) {
             Text(actionLabel)
                 .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(.white.opacity(actionEnabled ? 1 : 0.38))
+                .foregroundStyle(actionEnabled ? Color.white : mood.ink.opacity(0.38))
                 .frame(maxWidth: .infinity)
                 .frame(height: 52)
                 .background(
@@ -98,7 +100,7 @@ struct LoverComposerPage<Content: View>: View {
                     in: RoundedRectangle(cornerRadius: 22, style: .continuous)
                 )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LoverPressStyle())
         .disabled(!actionEnabled)
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
@@ -116,17 +118,20 @@ struct LoverEditorChip: View {
     var body: some View {
         Button(action: action) {
             Text(label)
-                .font(.system(size: 14))
+                .font(.subheadline)
                 .foregroundStyle(selected ? mood.soft : mood.stone)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
                 .background(selected ? mood.blush : Color.white, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
                         .stroke(selected ? mood.soft.opacity(0.35) : mood.softOutline)
                 }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .buttonStyle(LoverPressStyle())
     }
 }
 
@@ -145,20 +150,20 @@ struct LoverDangerOutlineButton: View {
             HStack(spacing: 6) {
                 if let systemImage {
                     Image(systemName: systemImage)
-                        .font(.system(size: 15))
+                        .font(.system(size: 18))
                 }
                 Text(label)
                     .font(.system(size: 15, weight: .medium))
             }
             .foregroundStyle(tint)
             .frame(maxWidth: .infinity)
-            .frame(height: 40)
+            .frame(minHeight: 48)
             .overlay {
                 RoundedRectangle(cornerRadius: 22, style: .continuous)
                     .stroke((borderTint ?? tint).opacity(borderOpacity), lineWidth: 1)
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LoverPressStyle())
     }
 }

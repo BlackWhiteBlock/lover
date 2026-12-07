@@ -209,51 +209,61 @@ struct CoupleBondVisual: View {
 struct AvatarEditSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.mood) private var mood
+    @Environment(NoticeCenter.self) private var notices
     var nickname: String
     var currentAvatarUrl: String?
-    var onSave: (Data) async -> Void
+    var onSave: (Data) async -> Bool
     @State private var preview: UIImage?
     @State private var jpeg: Data?
     @State private var picker: PhotosPickerItem?
+    @State private var loadedPicker: PhotosPickerItem?
     @State private var busy = false
+
+    private var loadingPhoto: Bool { picker != loadedPicker }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 16) {
-                Text("修改个人头像")
-                    .font(.system(size: 28, weight: .semibold, design: .serif))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Text("选择一张照片作为你的个人头像，绑定后双方都能看到")
-                    .foregroundStyle(mood.stone)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                PhotosPicker(selection: $picker, matching: .images) {
-                    avatarPreview
-                }
-                .buttonStyle(.plain)
-                PhotosPicker(selection: $picker, matching: .images) {
-                    Text("点击选择新头像")
-                        .font(.footnote)
+            ScrollView {
+                VStack(spacing: 16) {
+                    Text("修改个人头像")
+                        .font(.system(size: 28, weight: .semibold, design: .serif))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text("选择一张照片作为你的个人头像，绑定后双方都能看到")
                         .foregroundStyle(mood.stone)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    PhotosPicker(selection: $picker, matching: .images) {
+                        avatarPreview
+                    }
+                    .buttonStyle(.plain)
+                    PhotosPicker(selection: $picker, matching: .images) {
+                        Text("点击选择新头像")
+                            .font(.footnote)
+                            .foregroundStyle(mood.stone)
+                            .frame(minHeight: 44)
+                    }
+                    .buttonStyle(.plain)
+                    Button(busy ? "保存中…" : (loadingPhoto ? "读取照片中…" : "保存头像")) {
+                        Task { await save() }
+                    }
+                    .buttonStyle(LoverPrimaryButtonStyle())
+                    .disabled(jpeg == nil || busy || loadingPhoto)
                 }
-                Button(busy ? "保存中…" : "保存头像") {
-                    Task { await save() }
-                }
-                .buttonStyle(LoverPrimaryButtonStyle())
-                .disabled(jpeg == nil || busy)
-                Spacer()
+                .padding(24)
+                .loverSheetContentHeight()
             }
-            .padding(24)
+            .disabled(busy)
             .background(mood.background.ignoresSafeArea())
+            .overlay { LoverNoticeBanner() }
+            .interactiveDismissDisabled(busy)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
+                    Button("关闭") { dismiss() }.disabled(busy)
                 }
             }
-            .onChange(of: picker) { _, item in
-                Task { await load(item) }
-            }
+            .task(id: picker) { await load(picker) }
         }
+        .loverAdaptiveSheet()
     }
 
     @ViewBuilder
@@ -275,36 +285,48 @@ struct AvatarEditSheet: View {
     }
 
     private func load(_ item: PhotosPickerItem?) async {
-        guard let item,
-              let file = try? await item.loadTransferable(type: GalleryFile.self),
-              !file.isVideo,
+        defer {
+            if !Task.isCancelled, picker == item { loadedPicker = item }
+        }
+        guard let item else { return }
+        let file = try? await item.loadTransferable(type: GalleryFile.self)
+        guard !Task.isCancelled, picker == item else { return }
+        guard let file, !file.isVideo,
               let image = UIImage(data: file.data),
-              let data = image.jpegData(compressionQuality: 0.86) else { return }
+              let data = image.jpegData(compressionQuality: 0.86) else {
+            notices.error("无法读取照片，请重新选择")
+            return
+        }
         preview = image
         jpeg = data
     }
 
     private func save() async {
-        guard let jpeg else { return }
+        guard let jpeg, !busy, !loadingPhoto else { return }
         busy = true
-        await onSave(jpeg)
+        let saved = await onSave(jpeg)
         busy = false
-        dismiss()
+        if saved { dismiss() }
     }
 }
 
 struct PersonalCardEditSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.mood) private var mood
+    @Environment(NoticeCenter.self) private var notices
     var initialName: String
     var currentAvatarUrl: String?
     var solo: Bool
-    var onSave: (String, Data?) async -> Void
+    var onSave: (String, Data?) async -> Bool
     @State private var name = ""
+    @State private var seeded = false
     @State private var preview: UIImage?
     @State private var jpeg: Data?
     @State private var picker: PhotosPickerItem?
+    @State private var loadedPicker: PhotosPickerItem?
     @State private var busy = false
+
+    private var loadingPhoto: Bool { picker != loadedPicker }
 
     private var defaultName: String { solo ? "我的小宇宙" : "我们的小宇宙" }
 
@@ -334,69 +356,92 @@ struct PersonalCardEditSheet: View {
                             .clipShape(Circle())
                         }
                         .buttonStyle(.plain)
-                        Text("点击更换头像")
-                            .font(.footnote)
-                            .foregroundStyle(mood.stone)
+                        PhotosPicker(selection: $picker, matching: .images) {
+                            Text("点击更换头像")
+                                .font(.footnote)
+                                .foregroundStyle(mood.stone)
+                                .frame(minHeight: 44)
+                        }
+                        .buttonStyle(.plain)
                     }
                     .frame(maxWidth: .infinity)
                     SoftField(label: "空间名称", text: $name, placeholder: defaultName, limit: 40)
-                    Button(busy ? "保存中…" : "保存") {
+                    Button(busy ? "保存中…" : (loadingPhoto ? "读取照片中…" : "保存")) {
                         Task { await save() }
                     }
                     .buttonStyle(LoverPrimaryButtonStyle())
-                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy)
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy || loadingPhoto)
                 }
                 .padding(24)
+                .loverSheetContentHeight()
             }
+            .disabled(busy)
             .background(mood.background.ignoresSafeArea())
+            .overlay { LoverNoticeBanner() }
+            .interactiveDismissDisabled(busy)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
+                    Button("关闭") { dismiss() }.disabled(busy)
                 }
             }
-            .onAppear { name = initialName }
-            .onChange(of: picker) { _, item in
-                Task { await load(item) }
+            .onAppear {
+                guard !seeded else { return }
+                seeded = true
+                name = initialName
             }
+            .task(id: picker) { await load(picker) }
         }
+        .loverAdaptiveSheet()
     }
 
     private func load(_ item: PhotosPickerItem?) async {
-        guard let item,
-              let file = try? await item.loadTransferable(type: GalleryFile.self),
-              !file.isVideo,
+        defer {
+            if !Task.isCancelled, picker == item { loadedPicker = item }
+        }
+        guard let item else { return }
+        let file = try? await item.loadTransferable(type: GalleryFile.self)
+        guard !Task.isCancelled, picker == item else { return }
+        guard let file, !file.isVideo,
               let image = UIImage(data: file.data),
-              let data = image.jpegData(compressionQuality: 0.86) else { return }
+              let data = image.jpegData(compressionQuality: 0.86) else {
+            notices.error("无法读取照片，请重新选择")
+            return
+        }
         preview = image
         jpeg = data
     }
 
     private func save() async {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty, !busy, !loadingPhoto else { return }
         busy = true
-        await onSave(trimmed, jpeg)
+        let saved = await onSave(trimmed, jpeg)
         busy = false
-        dismiss()
+        if saved { dismiss() }
     }
 }
 
 struct CoupleCardEditSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.mood) private var mood
+    @Environment(NoticeCenter.self) private var notices
     var initialName: String
     var initialTogetherDate: String?
     var currentCoverUrl: String?
-    var onSave: (String, String?, Data?, Bool) async -> Void
+    var onSave: (String, String?, Data?, Bool) async -> Bool
     @State private var name = ""
+    @State private var seeded = false
     @State private var together = Date()
     @State private var dateTouched = false
     @State private var preview: UIImage?
     @State private var jpeg: Data?
     @State private var clearCover = false
     @State private var picker: PhotosPickerItem?
+    @State private var loadedPicker: PhotosPickerItem?
     @State private var busy = false
+
+    private var loadingPhoto: Bool { picker != loadedPicker }
 
     private var hasCover: Bool {
         preview != nil || (!clearCover && !(currentCoverUrl ?? "").isEmpty)
@@ -428,11 +473,16 @@ struct CoupleCardEditSheet: View {
                             .clipShape(Circle())
                         }
                         .buttonStyle(.plain)
-                        Text(hasCover ? "点击更换情侣头像" : "设置一张我们一起的照片")
-                            .font(.footnote)
-                            .foregroundStyle(mood.stone)
+                        PhotosPicker(selection: $picker, matching: .images) {
+                            Text(hasCover ? "点击更换情侣头像" : "设置一张我们一起的照片")
+                                .font(.footnote)
+                                .foregroundStyle(mood.stone)
+                                .frame(minHeight: 44)
+                        }
+                        .buttonStyle(.plain)
                         if hasCover {
                             Button("取消情侣头像") {
+                                picker = nil
                                 preview = nil
                                 jpeg = nil
                                 clearCover = true
@@ -458,22 +508,28 @@ struct CoupleCardEditSheet: View {
                             .font(.footnote)
                             .foregroundStyle(mood.stone)
                     }
-                    Button(busy ? "保存中…" : "保存") {
+                    Button(busy ? "保存中…" : (loadingPhoto ? "读取照片中…" : "保存")) {
                         Task { await save() }
                     }
                     .buttonStyle(LoverPrimaryButtonStyle())
-                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy)
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy || loadingPhoto)
                 }
                 .padding(24)
+                .loverSheetContentHeight()
             }
+            .disabled(busy)
             .background(mood.background.ignoresSafeArea())
+            .overlay { LoverNoticeBanner() }
+            .interactiveDismissDisabled(busy)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
+                    Button("关闭") { dismiss() }.disabled(busy)
                 }
             }
             .onAppear {
+                guard !seeded else { return }
+                seeded = true
                 name = initialName
                 if let raw = initialTogetherDate, let date = profileDate(raw) {
                     together = date
@@ -481,18 +537,24 @@ struct CoupleCardEditSheet: View {
                     together = Calendar.current.date(byAdding: .year, value: -1, to: Date()) ?? Date()
                 }
             }
-            .onChange(of: picker) { _, item in
-                Task { await load(item) }
-            }
+            .task(id: picker) { await load(picker) }
         }
+        .loverAdaptiveSheet()
     }
 
     private func load(_ item: PhotosPickerItem?) async {
-        guard let item,
-              let file = try? await item.loadTransferable(type: GalleryFile.self),
-              !file.isVideo,
+        defer {
+            if !Task.isCancelled, picker == item { loadedPicker = item }
+        }
+        guard let item else { return }
+        let file = try? await item.loadTransferable(type: GalleryFile.self)
+        guard !Task.isCancelled, picker == item else { return }
+        guard let file, !file.isVideo,
               let image = UIImage(data: file.data),
-              let data = image.jpegData(compressionQuality: 0.86) else { return }
+              let data = image.jpegData(compressionQuality: 0.86) else {
+            notices.error("无法读取照片，请重新选择")
+            return
+        }
         preview = image
         jpeg = data
         clearCover = false
@@ -500,16 +562,16 @@ struct CoupleCardEditSheet: View {
 
     private func save() async {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty, !busy, !loadingPhoto else { return }
         let dateToSave: String? = {
             if dateTouched { return profileDayString(together) }
             if let initialTogetherDate, !initialTogetherDate.isEmpty { return initialTogetherDate }
             return nil
         }()
         busy = true
-        await onSave(trimmed.isEmpty ? "我们" : trimmed, dateToSave, jpeg, clearCover && jpeg == nil)
+        let saved = await onSave(trimmed, dateToSave, jpeg, clearCover && jpeg == nil)
         busy = false
-        dismiss()
+        if saved { dismiss() }
     }
 }
 
@@ -538,12 +600,12 @@ private struct PersonAvatarWithName: View {
     }
 }
 
-private struct PersonAvatar: View {
+struct PersonAvatar: View {
     @Environment(\.mood) private var mood
     var nickname: String
     var avatarUrl: String?
     var placeholderMark = false
-    var onClick: (() -> Void)?
+    var onClick: (() -> Void)? = nil
 
     var body: some View {
         let face = ZStack {
@@ -621,15 +683,17 @@ private struct CardChrome<Content: View>: View {
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 28)
         .padding(.vertical, 28)
-        .padding(.top, 8)
         .background(mood.blush.opacity(0.85), in: RoundedRectangle(cornerRadius: 32, style: .continuous))
         .overlay(alignment: .topTrailing) {
             Button(action: onEdit) {
                 Image(systemName: "pencil")
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.system(size: 20, weight: .medium))
                     .foregroundStyle(mood.accent.opacity(0.75))
-                    .frame(width: 36, height: 36)
+                    .frame(width: 48, height: 48)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(LoverPressStyle())
+            .accessibilityLabel("编辑资料")
             .padding(6)
         }
     }

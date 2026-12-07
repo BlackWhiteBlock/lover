@@ -1,4 +1,7 @@
 import AVFoundation
+import CryptoKit
+import ImageIO
+import Photos
 import PhotosUI
 import SwiftUI
 
@@ -45,7 +48,7 @@ struct JourneyCard: View {
             } else if togetherUnset {
                 Text("Loving Journey").font(.system(size: 11, weight: .medium)).foregroundStyle(mood.accent)
                 Text("还未设置在一起的时间").font(.system(size: 28, weight: .semibold, design: .serif)).foregroundStyle(mood.accent.opacity(0.92))
-                Text("请到「我们」中设置").foregroundStyle(mood.stone)
+                Text("点击设置在一起的时间").foregroundStyle(mood.stone)
             } else {
                 Text("Loving Journey").font(.system(size: 11, weight: .medium)).foregroundStyle(mood.accent)
                 HStack(alignment: .lastTextBaseline, spacing: 4) {
@@ -220,11 +223,17 @@ struct GlimpseStrip: View {
             .padding(.horizontal, 4)
             .zIndex(1)
             if snapshots.isEmpty {
-                Text("还没有影像，存下第一个瞬间吧")
-                    .font(.system(size: 14))
-                    .foregroundStyle(mood.stone)
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 12)
+                VStack(spacing: 12) {
+                    Image(systemName: "camera")
+                        .font(.system(size: 42, weight: .light))
+                        .foregroundStyle(mood.soft.opacity(0.55))
+                    Text("还没有影像，存下第一个瞬间吧")
+                        .font(.subheadline)
+                        .foregroundStyle(mood.stone)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 28)
             } else {
                 bento
             }
@@ -399,26 +408,40 @@ struct GlimpseStrip: View {
 struct RemoteImage: View {
     var urlString: String?
     var cacheKey: String?
+    var onLoad: ((Bool) -> Void)?
 
-    init(urlString: String?, cacheKey: String? = nil) {
+    init(urlString: String?, cacheKey: String? = nil, onLoad: ((Bool) -> Void)? = nil) {
         self.urlString = urlString
         self.cacheKey = cacheKey
+        self.onLoad = onLoad
     }
 
     var body: some View {
-        CachedSignedImage(urlString: urlString, cacheKey: cacheKey, fit: .fill)
+        CachedSignedImage(urlString: urlString, cacheKey: cacheKey, fit: .fill, onLoad: onLoad)
     }
 }
 
 private struct UnreadMemoryButton: View {
     @Environment(\.mood) private var mood
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     var count: Int
     var action: () -> Void
 
     var body: some View {
         Button(action: action) {
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: count == 0 || reduceMotion || scenePhase != .active)) { context in
+            let time = context.date.timeIntervalSinceReferenceDate
+            let wave = time.truncatingRemainder(dividingBy: 2.2) / 2.2
+            let bounce = time.truncatingRemainder(dividingBy: 4)
             ZStack(alignment: .topTrailing) {
                 ZStack {
+                    if count > 0, !reduceMotion {
+                        Circle().stroke(mood.soft.opacity(0.4 * (1 - wave)), lineWidth: 1)
+                            .frame(width: 26, height: 26).scaleEffect(1 + wave * 0.7)
+                        Circle().fill(mood.soft.opacity(0.7)).frame(width: 3, height: 3)
+                            .offset(x: 18 * cos(time * 2 * .pi / 3.5), y: 18 * sin(time * 2 * .pi / 3.5))
+                    }
                     Circle()
                         .stroke(count > 0 ? mood.soft.opacity(0.35) : mood.stone.opacity(0.45), lineWidth: count > 0 ? 0.8 : 1.2)
                         .background(count > 0 ? mood.soft.opacity(0.18) : Color.clear, in: Circle())
@@ -428,6 +451,7 @@ private struct UnreadMemoryButton: View {
                         .foregroundStyle(count > 0 ? mood.soft : mood.stone)
                 }
                 .frame(width: 40, height: 40)
+                .offset(y: reduceMotion || count == 0 ? 0 : bounce < 0.8 ? -4 * sin(bounce / 0.8 * .pi) : 0)
                 if count > 0 {
                     Text(count > 9 ? "9+" : "\(count)")
                         .font(.system(size: 9, weight: .bold))
@@ -439,8 +463,9 @@ private struct UnreadMemoryButton: View {
                 }
             }
             .frame(width: 48, height: 48)
+            }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LoverPressStyle())
         .padding(.trailing, 10)
         .accessibilityLabel(count > 0 ? "未读时光 \(count)" : "未读时光")
     }
@@ -455,8 +480,7 @@ struct TimelinePage: View {
 
     var body: some View {
         let solo = !repository.session.linked
-        ScrollView {
-            VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     PageHeader(title: solo ? "时光" : "相爱时光", subtitle: solo ? "Quiet Moments" : "Visual Memories")
                     if !solo {
@@ -473,9 +497,11 @@ struct TimelinePage: View {
                         }
                         .padding(.horizontal, 18)
                     }
-                    .frame(height: 40)
+                    .fixedSize(horizontal: false, vertical: true)
                     .zIndex(2)
                 }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
                 ForEach(repository.session.pendingOutingMemories.filter { !$0.mediaItemId.isEmpty }) { item in
                     Button { memory = item } label: {
                         PendingOutingCardView(item: item)
@@ -536,6 +562,7 @@ struct TimelinePage: View {
                 }
             }
             .padding(.bottom, 24)
+            }
         }
         .fullScreenCover(item: $memory) { item in
             MemoryComposeSheet(memory: item)
@@ -544,18 +571,9 @@ struct TimelinePage: View {
 
     private func yearChip(_ year: Int?, title: String) -> some View {
         let on = repository.mediaYear == year
-        return Button {
+        return LoverEditorChip(label: title, selected: on) {
             Task { await repository.refreshMedia(year: year) }
-        } label: {
-            Text(title)
-                .font(.system(size: 13, weight: on ? .semibold : .regular))
-                .foregroundStyle(on ? mood.soft : mood.stone)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(on ? mood.soft.opacity(0.22) : mood.softSurface, in: Capsule())
         }
-        .buttonStyle(.plain)
-        .contentShape(Capsule())
     }
 }
 
@@ -699,9 +717,10 @@ struct AnniversaryPage: View {
 
     var body: some View {
         let solo = !repository.session.linked
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                PageHeader(title: solo ? "纪念日" : "爱的纪念日", subtitle: solo ? "Gentle Dates" : "Eternal Dates")
+        VStack(alignment: .leading, spacing: 0) {
+            PageHeader(title: solo ? "纪念日" : "爱的纪念日", subtitle: solo ? "Gentle Dates" : "Eternal Dates")
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
                 if repository.session.anniversaries.isEmpty {
                     VStack(spacing: 12) {
                         Image(systemName: "calendar")
@@ -715,7 +734,7 @@ struct AnniversaryPage: View {
                 ForEach(repository.session.anniversaries) { item in
                     AnniversaryCard(item: item) { editing = item }
                 }
-                Button { editing = Anniversary.empty } label: {
+                Button { openCreate.wrappedValue = true } label: {
                     Label("添加新的纪念日", systemImage: "plus")
                         .font(.system(size: 13))
                         .foregroundStyle(mood.soft)
@@ -731,15 +750,13 @@ struct AnniversaryPage: View {
                 .padding(.horizontal, 18)
             }
             .padding(.bottom, 24)
-        }
-        .onChange(of: openCreate.wrappedValue) { _, open in
-            if open {
-                editing = .empty
-                openCreate.wrappedValue = false
             }
         }
-        .fullScreenCover(item: $editing) { item in
-            AnniversaryEditor(item: item.id.isEmpty ? nil : item)
+        .fullScreenCover(isPresented: openCreate) {
+            AnniversaryEditor(item: nil)
+        }
+        .navigationDestination(isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
+            if let editing { AnniversaryEditor(item: editing).toolbar(.hidden, for: .navigationBar) }
         }
     }
 }
@@ -797,7 +814,7 @@ private struct AnniversaryCard: View {
                         .background(.white.opacity(0.2), in: Capsule())
                     Spacer()
                     Text(item.title)
-                        .font(.system(size: 22, weight: .semibold, design: .serif))
+                        .font(.system(size: 22, weight: .regular, design: .serif))
                         .foregroundStyle(.white)
                     Text(item.date)
                         .font(.system(size: 13))
@@ -838,32 +855,23 @@ struct LettersPage: View {
 
     var body: some View {
         let solo = !repository.session.linked
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
                 PageHeader(title: solo ? "为爱信封" : "爱的信封", subtitle: solo ? "Letters to Love" : "Secret Letters")
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(LetterHistoryFilter.allCases, id: \.self) { option in
                             let selected = selectedFilter == option
-                            Button { Task { await selectFilter(option) } } label: {
-                                Text(option.rawValue)
-                                    .font(.system(size: 12, weight: selected ? .semibold : .regular))
-                                    .foregroundStyle(selected ? mood.accent : mood.stone)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 8)
-                                    .background(selected ? mood.blush : mood.softSurface, in: Capsule())
-                                    .overlay {
-                                        Capsule().stroke(selected ? mood.soft : mood.softOutline, lineWidth: 1)
-                                    }
+                            LoverEditorChip(label: option.rawValue, selected: selected) {
+                                Task { await selectFilter(option) }
                             }
-                            .buttonStyle(.plain)
-                            .contentShape(Capsule())
                         }
                     }
                     .padding(.horizontal, 18)
                 }
-                .frame(height: 40)
+                .fixedSize(horizontal: false, vertical: true)
                 .zIndex(2)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
                 if repository.session.letters.isEmpty {
                     VStack(spacing: 12) {
                         Image(systemName: selectedFilter == .all ? "envelope.badge" : "line.3.horizontal.decrease.circle")
@@ -880,6 +888,8 @@ struct LettersPage: View {
                         onLetter(letter)
                     }
                 }
+                }
+                .padding(.bottom, 24)
             }
         }
     }
@@ -986,8 +996,9 @@ struct ProfilePage: View {
                 nickname: session.user?.nickname ?? "我",
                 currentAvatarUrl: session.user?.avatarUrl
             ) { data in
-                await run { try await repository.updateAvatar(data: data) }
-                if notices.current?.isError != true { notices.info("头像已更新") }
+                let saved = await run { try await repository.updateAvatar(data: data) }
+                if saved { notices.success("头像已更新") }
+                return saved
             }
         }
         .sheet(isPresented: $showEdit) {
@@ -1011,7 +1022,7 @@ struct ProfilePage: View {
         }
         .fullScreenCover(isPresented: $showRelation) {
             LeaveRelationshipPage(reason: $reason) { note in
-                Task { await sendLeave(note) }
+                await sendLeave(note)
             }
         }
         .alert(confirmTitle, isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } })) {
@@ -1107,16 +1118,17 @@ struct ProfilePage: View {
         }
     }
 
-    private func savePersonalCard(name: String, avatar: Data?) async {
-        await run {
+    private func savePersonalCard(name: String, avatar: Data?) async -> Bool {
+        let saved = await run {
             try await repository.updateSpaceName(name)
             if let avatar { try await repository.updateAvatar(data: avatar) }
         }
-        if notices.current?.isError != true { notices.info("已保存") }
+        if saved { notices.success("已保存") }
+        return saved
     }
 
-    private func saveCoupleCard(name: String, date: String?, cover: Data?, clear: Bool) async {
-        await run {
+    private func saveCoupleCard(name: String, date: String?, cover: Data?, clear: Bool) async -> Bool {
+        let saved = await run {
             try await repository.updateSpaceName(name)
             if let date { try await repository.updateTogetherDate(date) }
             if clear {
@@ -1125,7 +1137,8 @@ struct ProfilePage: View {
                 try await repository.updateCoupleCover(data: cover, clear: false)
             }
         }
-        if notices.current?.isError != true { notices.info("已保存") }
+        if saved { notices.success("已保存") }
+        return saved
     }
 
     private var maskedPhone: String {
@@ -1209,8 +1222,8 @@ struct ProfilePage: View {
         switch confirm {
         case "confirm": return "点头之后就不能撤回。这些日子会留下，但你们都无法再查看。如果还想走下去，就选择继续。"
         case "cancel": return "收回之后，对方就不会再被问到。你们还是现在这样。"
-        case "delete-blocked": return "请先解除关系，再注销账号。"
-        case "delete": return "注销后账号和其中的内容都会删掉，不能恢复。"
+        case "delete-blocked": return "还在一段关系里。请先解除关系，再注销账号。"
+        case "delete": return "注销后，这个账号和个人时光、信件都会被删除，无法恢复。"
         default: return "退出后可再次使用手机号登录。"
         }
     }
@@ -1231,8 +1244,7 @@ struct ProfilePage: View {
         }
     }
 
-    private func sendLeave(_ note: String) async {
-        showRelation = false
+    private func sendLeave(_ note: String) async -> Bool {
         await run { try await repository.requestUnbinding(reason: note.nilIfEmpty) }
     }
 
@@ -1245,16 +1257,21 @@ struct ProfilePage: View {
     private func acceptBind(_ invite: IncomingBind) async {
         do {
             try await repository.acceptBind(id: invite.id)
-            notices.info("绑定成功")
+            notices.success("绑定成功")
             onAcceptedBind(repository.session.needsTogetherDate)
         } catch {
             notices.error((error as? BackendError)?.message ?? "操作失败")
         }
     }
 
-    private func run(_ work: () async throws -> Void) async {
-        do { try await work() } catch {
+    @discardableResult
+    private func run(_ work: () async throws -> Void) async -> Bool {
+        do {
+            try await work()
+            return true
+        } catch {
             notices.error((error as? BackendError)?.message ?? "操作失败")
+            return false
         }
     }
 }
@@ -1281,13 +1298,15 @@ private struct AccountSettingsPage: View {
     }
 
     var body: some View {
+        GeometryReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
                     Button { dismiss() } label: {
-                        Image(systemName: "chevron.left").foregroundStyle(mood.soft)
+                        Image(systemName: "chevron.left").foregroundStyle(mood.accent)
+                            .frame(width: 48, height: 48)
                     }
-                    Text("账号").font(.system(size: 28, weight: .semibold, design: .serif)).foregroundStyle(mood.soft)
+                    Text("账号").font(.system(size: 28, weight: .semibold, design: .serif)).foregroundStyle(mood.accent)
                     Spacer()
                 }
                 Text("手机号").font(.footnote).foregroundStyle(mood.stone)
@@ -1304,6 +1323,7 @@ private struct AccountSettingsPage: View {
                 }
                 .buttonStyle(.plain)
                 Spacer(minLength: 48)
+                VStack(spacing: 12) {
                 if pendingTheirs {
                     Text("对方提起了分开。")
                         .font(.footnote)
@@ -1335,17 +1355,22 @@ private struct AccountSettingsPage: View {
                 }
                 .frame(maxWidth: .infinity)
                 .foregroundStyle(mood.stone)
+                }
+                .padding(.bottom, 12)
             }
             .padding(20)
+            .frame(minHeight: proxy.size.height, alignment: .top)
+            .loverReadableWidth()
+        }
         }
         .background(mood.background.ignoresSafeArea())
+        .overlay { LoverNoticeBanner() }
         .fullScreenCover(isPresented: $showChangePhone) {
             ChangePhonePage(currentPhone: phone)
         }
         .fullScreenCover(isPresented: $showRelation) {
             LeaveRelationshipPage(reason: $reason) { note in
-                showRelation = false
-                Task { await leave(note) }
+                await leave(note)
             }
         }
         .alert(confirmTitle, isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } })) {
@@ -1394,23 +1419,28 @@ private struct AccountSettingsPage: View {
         switch confirm {
         case "confirm": return "点头之后就不能撤回。这些日子会留下，但你们都无法再查看。如果还想走下去，就选择继续。"
         case "cancel": return "收回之后，对方就不会再被问到。你们还是现在这样。"
-        case "delete-blocked": return "请先解除关系，再注销账号。"
-        case "delete": return "注销后账号和其中的内容都会删掉，不能恢复。"
+        case "delete-blocked": return "还在一段关系里。请先解除关系，再注销账号。"
+        case "delete": return "注销后，这个账号和个人时光、信件都会被删除，无法恢复。"
         default: return "退出后可再次使用手机号登录。"
         }
     }
 
     private func settingLine(_ system: String, _ title: String, _ detail: String) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: system).foregroundStyle(mood.soft)
+            Image(systemName: system).font(.system(size: 20)).foregroundStyle(mood.soft)
+                .frame(width: 40, height: 40).background(mood.blush, in: Circle())
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).foregroundStyle(mood.ink)
+                Text(title).fontWeight(.semibold).foregroundStyle(mood.ink)
                 Text(detail).font(.footnote).foregroundStyle(mood.stone)
             }
-            Spacer()
+            Spacer(minLength: 24)
         }
         .padding(14)
+        .overlay(alignment: .trailing) {
+            Image(systemName: "chevron.right").font(.footnote).foregroundStyle(mood.stone.opacity(0.7)).padding(.trailing, 14)
+        }
         .background(mood.softSurface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22).stroke(mood.softOutline.opacity(0.65)))
     }
 
     /// action 必须在按钮闭包里同步捕获：alert 收起会先把 confirm 置 nil，Task 里再读就丢了。
@@ -1445,9 +1475,14 @@ private struct AccountSettingsPage: View {
         catch { notices.error((error as? BackendError)?.message ?? "操作失败") }
     }
 
-    private func leave(_ note: String) async {
-        do { try await repository.requestUnbinding(reason: note.nilIfEmpty) }
-        catch { notices.error((error as? BackendError)?.message ?? "操作失败") }
+    private func leave(_ note: String) async -> Bool {
+        do {
+            try await repository.requestUnbinding(reason: note.nilIfEmpty)
+            return true
+        } catch {
+            notices.error((error as? BackendError)?.message ?? "操作失败")
+            return false
+        }
     }
 }
 
@@ -1467,14 +1502,17 @@ private struct ChangePhonePage: View {
     @State private var busy = false
 
     var body: some View {
+        GeometryReader { proxy in
+        ScrollView {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Button {
                     if step == 1 { step = 0 } else { dismiss() }
                 } label: {
-                    Image(systemName: "chevron.left").foregroundStyle(mood.soft)
+                    Image(systemName: "chevron.left").foregroundStyle(mood.accent)
+                        .frame(width: 48, height: 48)
                 }
-                Text("修改手机号").font(.system(size: 28, weight: .semibold, design: .serif)).foregroundStyle(mood.soft)
+                Text("修改手机号").font(.system(size: 28, weight: .semibold, design: .serif)).foregroundStyle(mood.accent)
                 Spacer()
             }
             if step == 0 {
@@ -1525,8 +1563,12 @@ private struct ChangePhonePage: View {
             }
         }
         .padding(20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .frame(minHeight: proxy.size.height, alignment: .top)
+        .loverReadableWidth()
+        }
+        }
         .background(mood.background.ignoresSafeArea())
+        .overlay { LoverNoticeBanner() }
         .onChange(of: phone) { _, value in
             let digits = value.filter(\.isNumber)
             if digits != value { phone = String(digits.prefix(11)) }
@@ -1546,7 +1588,7 @@ private struct ChangePhonePage: View {
         do {
             let response = try await repository.sendCurrentPhoneCode()
             busy = false
-            notices.info("验证码已发送")
+            notices.success("验证码已发送")
             await countDown(response.cooldownSeconds ?? 0) { currentCooldown = $0 }
         } catch {
             busy = false
@@ -1571,7 +1613,7 @@ private struct ChangePhonePage: View {
         do {
             let response = try await repository.sendPhoneCode(phone: phone, proof: proof)
             busy = false
-            notices.info("验证码已发送")
+            notices.success("验证码已发送")
             await countDown(response.cooldownSeconds ?? 0) { nextCooldown = $0 }
         } catch {
             busy = false
@@ -1584,7 +1626,7 @@ private struct ChangePhonePage: View {
         defer { busy = false }
         do {
             try await repository.changePhone(phone: phone, code: code, proof: proof)
-            notices.info("手机号已更换")
+            notices.success("手机号已更换")
             dismiss()
         } catch {
             notePhoneError(error, fallback: "更换失败")
@@ -1616,13 +1658,20 @@ private struct LeaveRelationshipPage: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.mood) private var mood
     @Binding var reason: String
-    var onSend: (String) -> Void
+    var onSend: (String) async -> Bool
     @State private var ask = false
+    @State private var busy = false
 
     var body: some View {
+        GeometryReader { proxy in
+        ScrollView {
         VStack(alignment: .leading, spacing: 12) {
-            Button("返回") { dismiss() }
-                .foregroundStyle(mood.stone)
+            Button { dismiss() } label: {
+                Image(systemName: "chevron.left").frame(width: 48, height: 48)
+            }
+            .foregroundStyle(mood.stone)
+            .disabled(busy)
+            .accessibilityLabel("返回")
             Text("先别急着分开")
                 .font(.system(size: 28, weight: .semibold, design: .serif))
                 .foregroundStyle(mood.accent)
@@ -1630,23 +1679,34 @@ private struct LeaveRelationshipPage: View {
             Text("这里是你们两个人的地方。日子、照片和信，都是一天一天放进来的。")
             Text("分开要两个人都点头。在对方同意之前，一切还和现在一样，也可以把申请收回。")
             Text("一旦分开，时光、信件和纪念日都还留着，但你们谁也打不开了。")
-            TextField("想对对方说的话（可以不写）", text: $reason, axis: .vertical)
-                .lineLimit(3...6)
-                .padding(12)
-                .background(mood.softSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            SoftField(label: "想对对方说的话（可以不写）", text: $reason, limit: RelationshipMessage.limit, minLines: 3)
+                .disabled(busy)
             Spacer()
-            Button("我还是想申请分开") { ask = true }
+            Button(busy ? "发送中…" : "我还是想申请分开") { ask = true }
+                .disabled(busy)
                 .font(.footnote)
                 .foregroundStyle(mood.stone)
                 .frame(maxWidth: .infinity)
                 .padding(.bottom, 12)
         }
         .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(mood.background)
+        .frame(minHeight: proxy.size.height, alignment: .topLeading)
+        .loverReadableWidth()
+        }
+        }
+        .background(mood.background.ignoresSafeArea())
+        .overlay { LoverNoticeBanner() }
         .alert("再留一留，好吗", isPresented: $ask) {
             Button("再留一留", role: .cancel) {}
-            Button("送出申请", role: .destructive) { onSend(reason) }
+            Button("送出申请") {
+                guard !busy else { return }
+                busy = true
+                Task {
+                    let sent = await onSend(RelationshipMessage.clamped(reason))
+                    busy = false
+                    if sent { dismiss() }
+                }
+            }
         } message: {
             Text("申请送出后，对方会看到。对方拒绝的话，这段关系就继续。对方同意之后，时光、信件和纪念日都还留着，但你们谁也打不开了。")
         }
@@ -1666,6 +1726,7 @@ private struct PhoneBindSheet: View {
 
     var body: some View {
         NavigationStack {
+            ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Text("绑定另一半")
                     .font(.system(size: 28, weight: .semibold, design: .serif))
@@ -1684,10 +1745,11 @@ private struct PhoneBindSheet: View {
                 }
                 .buttonStyle(LoverPrimaryButtonStyle())
                 .disabled(!canSend)
-                Spacer()
             }
             .padding(24)
-            .navigationTitle("绑定另一半")
+            .loverSheetContentHeight()
+            }
+            .background(mood.background.ignoresSafeArea())
             .navigationBarTitleDisplayMode(.inline)
             .onChange(of: phone) { _, value in
                 let digits = String(value.filter(\.isNumber).prefix(11))
@@ -1704,7 +1766,9 @@ private struct PhoneBindSheet: View {
                 do {
                     try await Task.sleep(for: .milliseconds(350))
                     try Task.checkCancellation()
-                    lookup = try await repository.lookupUser(phone: phone)
+                    let result = try await repository.lookupUser(phone: phone)
+                    try Task.checkCancellation()
+                    lookup = result
                 } catch is CancellationError {
                     return
                 } catch {
@@ -1712,7 +1776,10 @@ private struct PhoneBindSheet: View {
                 }
                 lookingUp = false
             }
+            .overlay { LoverNoticeBanner() }
         }
+        .loverAdaptiveSheet()
+        .interactiveDismissDisabled(sending)
     }
 
     @ViewBuilder
@@ -1728,9 +1795,8 @@ private struct PhoneBindSheet: View {
                 Text("不能绑定自己的手机号").foregroundStyle(mood.error)
             } else if let lookup, lookup.found {
                 HStack(spacing: 12) {
-                    RemoteImage(urlString: lookup.avatarUrl)
+                    PersonAvatar(nickname: lookup.nickname?.nilIfEmpty ?? "对方", avatarUrl: lookup.avatarUrl)
                         .frame(width: 48, height: 48)
-                        .clipShape(Circle())
                     VStack(alignment: .leading, spacing: 2) {
                         Text(lookup.nickname?.nilIfEmpty ?? "Lover 用户")
                             .fontWeight(.semibold)
@@ -1755,7 +1821,7 @@ private struct PhoneBindSheet: View {
         defer { sending = false }
         do {
             try await repository.requestBind(phone: phone)
-            notices.info("已发送绑定请求")
+            notices.success("已发送绑定请求")
             dismiss()
         } catch {
             notices.error((error as? BackendError)?.message ?? "操作失败")
@@ -1786,6 +1852,7 @@ struct MediaComposeSheet: View {
     @State private var confirmDelete = false
     /// 对齐安卓 MediaEditScreen dirty 判定：记录初始媒体顺序。
     @State private var initialKeys: [String] = []
+    @State private var datePrefill = MediaDatePrefill()
 
     private var isOwner: Bool {
         guard let existing else { return true }
@@ -1818,8 +1885,7 @@ struct MediaComposeSheet: View {
     }
 
     private var actionEnabled: Bool {
-        if existing == nil { return !cells.isEmpty }
-        return !busy && dirty && !cells.isEmpty
+        !busy && !cells.isEmpty && (existing == nil || dirty)
     }
 
     var body: some View {
@@ -1827,14 +1893,14 @@ struct MediaComposeSheet: View {
             title: pageTitle,
             subtitle: pageSubtitle,
             actionEnabled: actionEnabled,
-            actionLabel: "保存",
+            actionLabel: busy ? "处理中…" : "保存",
             showTopAction: false,
-            onClose: { dismiss() },
+            onClose: { if !busy { dismiss() } },
             onAction: { Task { await save() } }
         ) {
             if existing == nil {
                 if cells.isEmpty {
-                    MediaPickEmptyCard(cells: $cells)
+                    MediaPickEmptyCard(cells: $cells, deduplicate: true)
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
                         MediaDraftGrid(cells: $cells, keepAtLeastOne: false)
@@ -1842,12 +1908,15 @@ struct MediaComposeSheet: View {
                             .font(.system(size: 13))
                             .foregroundStyle(mood.stone)
                     }
-                    MediaAddButton(cells: $cells)
+                    MediaAddButton(cells: $cells, deduplicate: true)
                 }
                 SoftField(label: "这一刻想说…", text: $caption, placeholder: "写给这段时光的一句话", limit: 200, minLines: 3)
                 LoverDateField(
                     label: "记录日期",
-                    selection: $date,
+                    selection: Binding(get: { date }, set: {
+                        datePrefill.manuallyEdited = true
+                        date = $0
+                    }),
                     maxDate: Date(),
                     supportingText: "优先使用第一张照片的拍摄日期，可手动修改"
                 )
@@ -1902,6 +1971,8 @@ struct MediaComposeSheet: View {
                 }
             }
         }
+        .disabled(busy)
+        .interactiveDismissDisabled(busy)
         .onAppear {
             guard !seeded else { return }
             seeded = true
@@ -1909,6 +1980,10 @@ struct MediaComposeSheet: View {
             if let raw = existing?.mediaDate, let parsed = dateFromDay(raw) { date = parsed }
             cells = (existing?.assets ?? []).sorted { $0.sortOrder < $1.sortOrder }.map { .remote($0) }
             initialKeys = cells.map(\.id)
+        }
+        .onChange(of: cells.map(\.id)) { _, _ in
+            guard existing == nil, case .local(let first) = cells.first else { return }
+            if let suggested = datePrefill.consume(takenAt: first.takenAt) { date = suggested }
         }
         .alert("删除这段时光？", isPresented: $confirmDelete) {
             Button("取消", role: .cancel) {}
@@ -1919,7 +1994,9 @@ struct MediaComposeSheet: View {
     }
 
     private func save() async {
+        guard actionEnabled else { return }
         if existing == nil {
+            busy = true
             let picks = cells.compactMap { cell -> PickedMedia? in
                 if case .local(let pick) = cell { return pick }
                 return nil
@@ -1938,7 +2015,7 @@ struct MediaComposeSheet: View {
                 cells: cells,
                 canEditAssets: canEditMedia
             )
-            notices.info("已保存")
+            notices.success("已保存")
             dismiss()
         } catch {
             notices.error((error as? BackendError)?.message ?? "保存失败")
@@ -1946,7 +2023,7 @@ struct MediaComposeSheet: View {
     }
 
     private func deleteExisting() async {
-        guard let id = existing?.id, canEditMedia else { return }
+        guard let id = existing?.id, canEditMedia, !busy else { return }
         busy = true
         defer { busy = false }
         do {
@@ -2223,6 +2300,7 @@ struct AnniversaryEditor: View {
     @State private var title = ""
     @State private var date = Date()
     @State private var yearly = true
+    @State private var seeded = false
     @State private var confirmDelete = false
     @State private var busy = false
 
@@ -2233,7 +2311,7 @@ struct AnniversaryEditor: View {
                 ? (mood.solo ? "把重要的日子好好放进日历" : "把重要的日子好好放进我们的日历")
                 : "修改这个重要的日子",
             actionEnabled: canSave,
-            actionLabel: "保存",
+            actionLabel: busy ? "保存中…" : "保存",
             onClose: { dismiss() },
             onAction: { Task { await save() } }
         ) {
@@ -2263,7 +2341,11 @@ struct AnniversaryEditor: View {
                     .disabled(busy)
             }
         }
+        .disabled(busy)
+        .interactiveDismissDisabled(busy)
         .onAppear {
+            guard !seeded else { return }
+            seeded = true
             title = item?.title ?? ""
             yearly = item?.type != "milestone"
             if let raw = item?.date, let parsed = dateFromDay(raw) {
@@ -2326,6 +2408,8 @@ struct LetterComposeSheet: View {
     @State private var instant = true
     @State private var unlock = Calendar.current.date(byAdding: .month, value: 1, to: Date()) ?? Date()
     @State private var onBind = false
+    @State private var sending = false
+    @State private var seeded = false
 
     var body: some View {
         let linked = repository.session.linked
@@ -2333,7 +2417,7 @@ struct LetterComposeSheet: View {
             title: "写给 TA",
             subtitle: instant ? "即刻送达的一封情书" : "封存到未来的时间胶囊",
             actionEnabled: canSend,
-            actionLabel: instant ? "寄出" : "封存",
+            actionLabel: sending ? "发送中…" : (instant ? "寄出" : "封存"),
             onClose: { dismiss() },
             onAction: { Task { await save() } }
         ) {
@@ -2385,15 +2469,24 @@ struct LetterComposeSheet: View {
                 }
             }
         }
-        .onAppear { instant = linked }
+        .disabled(sending)
+        .interactiveDismissDisabled(sending)
+        .onAppear {
+            guard !seeded else { return }
+            seeded = true
+            instant = linked
+        }
     }
 
     private var canSend: Bool {
-        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !sending && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func save() async {
+        guard canSend else { return }
+        sending = true
+        defer { sending = false }
         do {
             try await repository.addLetter(
                 title: title,
@@ -2472,6 +2565,7 @@ private struct LetterHistoryCard: View {
             .padding(24)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(cardFill, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .shadow(color: .black.opacity(unlocked && !sealed ? 0.06 : 0), radius: 2, y: 1)
             .overlay {
                 RoundedRectangle(cornerRadius: 28, style: .continuous)
                     .stroke(mood.softOutline.opacity(0.4), lineWidth: 1)
@@ -2482,11 +2576,11 @@ private struct LetterHistoryCard: View {
                     .frame(width: 44, height: 44)
                     .overlay {
                         Image(systemName: sealed ? "envelope.fill" : "heart.fill")
-                            .font(.system(size: 16))
+                            .font(.system(size: 22))
                             .foregroundStyle(mood.soft.opacity(sealed ? 0.55 : 0.35))
                     }
                     .rotationEffect(.degrees(12))
-                    .padding(16)
+                    .padding(24)
                     .allowsHitTesting(false)
             }
         }
@@ -2499,7 +2593,7 @@ private struct LetterHistoryCard: View {
         if !unlocked {
             VStack(spacing: 6) {
                 Image(systemName: "lock.fill")
-                    .font(.system(size: 18))
+                    .font(.system(size: 24))
                     .foregroundStyle(mood.stone.opacity(0.4))
                 Text(letterLockHint(letter))
                     .font(.system(size: 13).italic())
@@ -2556,6 +2650,7 @@ struct LetterRoute: Identifiable {
 }
 
 struct LetterDetailSheet: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) private var dismiss
     @Environment(\.mood) private var mood
     @Environment(AppRepository.self) private var repository
@@ -2584,12 +2679,16 @@ struct LetterDetailSheet: View {
                 HStack {
                     Button { dismiss() } label: {
                         Image(systemName: "chevron.left").foregroundStyle(mood.accent)
+                            .frame(width: 48, height: 48).contentShape(Rectangle())
                     }
+                    .accessibilityLabel("返回")
                     Spacer()
                     if mine {
                         Button { confirmDelete = true } label: {
                             Image(systemName: "trash").foregroundStyle(Color(hex: 0xC45C5C))
+                                .frame(width: 48, height: 48).contentShape(Rectangle())
                         }
+                        .accessibilityLabel("删除信件")
                     }
                 }
                 .padding(.horizontal, 16)
@@ -2621,14 +2720,14 @@ struct LetterDetailSheet: View {
                                     .padding(.top, 10)
                                 if letter.isUnlocked {
                                     Text(letter.content ?? "")
-                                        .font(.system(size: 17, design: .serif))
+                                        .font(.system(.body, design: .serif))
                                         .foregroundStyle(mood.accent.opacity(0.88))
                                         .lineSpacing(8)
                                         .padding(.top, 28)
                                 } else {
                                     VStack(spacing: 12) {
                                         Image(systemName: "lock.fill")
-                                            .font(.system(size: 28))
+                                            .font(.system(size: 36))
                                             .foregroundStyle(mood.stone.opacity(0.45))
                                         Text(letterLockDetail(letter))
                                             .font(.system(size: 15))
@@ -2639,14 +2738,18 @@ struct LetterDetailSheet: View {
                                     .padding(.vertical, 32)
                                 }
                             }
-                            .padding(22)
+                            .padding(.horizontal, 22)
+                            .padding(.top, 12)
+                            .padding(.bottom, 40)
                         }
                         .opacity(contentAlpha)
                     }
                 }
             }
+            .loverReadableWidth()
         }
-        .task { await play() }
+        .task(id: reduceMotion) { await play() }
+        .overlay { LoverNoticeBanner() }
         .alert("确认删除", isPresented: $confirmDelete) {
             Button("取消", role: .cancel) {}
             Button("删除", role: .destructive) {
@@ -2694,15 +2797,15 @@ struct LetterDetailSheet: View {
     }
 
     private func play() async {
-        guard playOpenAnimation, letter.isUnlocked else {
+        guard playOpenAnimation, letter.isUnlocked, !reduceMotion else {
             showContent = true
             contentAlpha = 1
             return
         }
         withAnimation(.timingCurve(0.4, 0, 0.2, 1, duration: 0.42)) { lift = 1 }
-        try? await Task.sleep(for: .milliseconds(420))
+        do { try await Task.sleep(for: .milliseconds(420)) } catch { return }
         withAnimation(.timingCurve(0.4, 0, 0.2, 1, duration: 0.65)) { flap = 1 }
-        try? await Task.sleep(for: .milliseconds(830))
+        do { try await Task.sleep(for: .milliseconds(830)) } catch { return }
         showContent = true
         withAnimation(.timingCurve(0.4, 0, 0.2, 1, duration: 0.48)) { contentAlpha = 1 }
     }
@@ -2725,39 +2828,47 @@ struct UnreadMediaSheet: View {
                 if loading {
                     ProgressView()
                 } else if items.isEmpty {
-                    ContentUnavailableView(
-                        "暂无未读时光",
-                        systemImage: "bell.slash",
-                        description: Text("对方的新时光会出现在这里")
-                    )
+                    VStack(spacing: 12) {
+                        Image(systemName: "bell").font(.system(size: 32))
+                        Text("对方的新时光会出现在这里").font(.system(size: 14))
+                    }
+                    .foregroundStyle(mood.stone)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    List {
-                        ForEach(items) { item in
-                            Button {
-                                onMedia(item)
-                                dismiss()
-                            } label: {
-                                VStack(alignment: .leading) {
-                                    Text(item.caption.isEmpty ? "未读时光" : item.caption)
-                                    Text(item.mediaDate).font(.caption).foregroundStyle(.secondary)
+                    ScrollView {
+                        LazyVStack(spacing: 10) {
+                            ForEach(items) { item in
+                                Button {
+                                    onMedia(item)
+                                    dismiss()
+                                } label: {
+                                    unreadRow(item)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            Group {
+                                if let nextCursor {
+                                    ProgressView()
+                                        .task(id: nextCursor) { await loadMore(cursor: nextCursor) }
+                                } else {
+                                    Text("没有更多未读").font(.system(size: 13)).foregroundStyle(mood.stone)
                                 }
                             }
+                            .frame(height: 48)
                         }
-                        HStack {
-                            Spacer()
-                            if let nextCursor {
-                                ProgressView()
-                                    .task(id: nextCursor) { await loadMore(cursor: nextCursor) }
-                            } else {
-                                Text("没有更多未读").font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                        }
+                        .padding(.horizontal, 18)
+                        .padding(.bottom, 28)
+                        .frame(maxWidth: 600)
+                        .frame(maxWidth: .infinity)
                     }
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(mood.background)
             .navigationTitle("未读时光")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(mood.background, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
                 ToolbarItem(placement: .principal) {
@@ -2783,6 +2894,41 @@ struct UnreadMediaSheet: View {
             }
         }
         .task { await loadFirstPage() }
+    }
+
+    private func unreadRow(_ item: MediaItem) -> some View {
+        HStack(spacing: 12) {
+            ZStack {
+                mood.soft.opacity(0.12)
+                Image(systemName: "photo.on.rectangle").foregroundStyle(mood.stone)
+                RemoteImage(urlString: item.cover?.previewURL, cacheKey: item.cover?.assetId)
+                if item.cover?.type == "video" {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white)
+                        .frame(width: 24, height: 24)
+                        .background(.black.opacity(0.35), in: Circle())
+                }
+            }
+            .frame(width: 64, height: 64)
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "未读时光" : item.caption)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(mood.accent)
+                    .lineLimit(2)
+                Text(String(item.mediaDate.prefix(10)))
+                    .font(.system(size: 13))
+                    .foregroundStyle(mood.stone)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Circle().fill(Color(hex: 0xE53935)).frame(width: 8, height: 8)
+                .accessibilityHidden(true)
+        }
+        .padding(10)
+        .background(mood.softSurface, in: RoundedRectangle(cornerRadius: 18))
+        .contentShape(RoundedRectangle(cornerRadius: 18))
     }
 
     private func loadFirstPage() async {
@@ -2840,31 +2986,70 @@ struct GalleryFile: Transferable {
     static func load(_ items: [PhotosPickerItem]) async -> [PickedMedia] {
         var result: [PickedMedia] = []
         for item in items.prefix(20) {
+            guard !Task.isCancelled else { break }
             guard let file = try? await item.loadTransferable(type: GalleryFile.self) else { continue }
             let video = file.isVideo
+            let videoInfo = video ? await videoMetadata(file.data) : (thumbnail: nil, takenAt: nil)
+            let takenAt = accessibleAssetDate(item.itemIdentifier)
+                ?? (video ? videoInfo.takenAt : imageTakenDate(file.data))
             result.append(PickedMedia(
                 data: file.data,
                 filename: video ? "clip.mp4" : "photo.jpg",
                 mime: video ? "video/mp4" : "image/jpeg",
                 isVideo: video,
-                thumbnailJPEG: video ? videoThumbnailJPEG(file.data) : nil
+                thumbnailJPEG: videoInfo.thumbnail,
+                sourceIdentifier: item.itemIdentifier,
+                contentDigest: SHA256.hash(data: file.data).map { String(format: "%02x", $0) }.joined(),
+                takenAt: takenAt
             ))
         }
         return result
     }
 
-    private static func videoThumbnailJPEG(_ data: Data) -> Data? {
+    private static func accessibleAssetDate(_ identifier: String?) -> Date? {
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard status == .authorized || status == .limited, let identifier else { return nil }
+        return PHAsset.fetchAssets(withLocalIdentifiers: [identifier], options: nil).firstObject?.creationDate
+    }
+
+    static func imageTakenDate(_ data: Data) -> Date? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any] else { return nil }
+        let exif = properties[kCGImagePropertyExifDictionary as String] as? [String: Any]
+        let tiff = properties[kCGImagePropertyTIFFDictionary as String] as? [String: Any]
+        let candidates = [
+            exif?[kCGImagePropertyExifDateTimeOriginal as String] as? String,
+            tiff?[kCGImagePropertyTIFFDateTime as String] as? String,
+            exif?[kCGImagePropertyExifDateTimeDigitized as String] as? String
+        ]
+        return candidates.compactMap { $0.flatMap(parseExifDate) }.first
+    }
+
+    static func parseExifDate(_ raw: String) -> Date? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = .current
+        formatter.dateFormat = "yyyy:MM:dd HH:mm:ss"
+        formatter.isLenient = false
+        return formatter.date(from: String(raw.prefix(19)))
+    }
+
+    static func videoMetadata(_ data: Data) async -> (thumbnail: Data?, takenAt: Date?) {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("lover-picker-\(UUID().uuidString).mp4")
-        guard (try? data.write(to: url, options: .atomic)) != nil else { return nil }
+        guard (try? data.write(to: url, options: .atomic)) != nil else { return (nil, nil) }
         defer { try? FileManager.default.removeItem(at: url) }
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        let asset = AVURLAsset(url: url)
+        var takenAt: Date?
+        if let metadata = try? await asset.load(.creationDate) {
+            takenAt = try? await metadata.load(.dateValue)
+        }
+        let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
-        guard let cgImage = try? generator.copyCGImage(
-            at: CMTime(seconds: 0.2, preferredTimescale: 600),
-            actualTime: nil
-        ) else { return nil }
-        return UIImage(cgImage: cgImage).jpegData(compressionQuality: 0.72)
+        let image = try? await generator.image(at: CMTime(seconds: 0.2, preferredTimescale: 600))
+        let thumbnail = image.flatMap { UIImage(cgImage: $0.image).jpegData(compressionQuality: 0.72) }
+        return (thumbnail, takenAt)
     }
 }
 

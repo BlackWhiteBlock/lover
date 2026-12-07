@@ -28,12 +28,14 @@ enum MainTab: String, CaseIterable, Identifiable {
 
 struct MainShellView: View {
     @Environment(\.mood) private var mood
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(AppRepository.self) private var repository
     @Environment(NoticeCenter.self) private var notices
     @State private var tab = MainTab.home
     @State private var mediaDetail: MediaItem?
     @State private var letterRoute: LetterRoute?
     @State private var showUnread = false
+    @State private var unreadSelection: MediaItem?
     @State private var showMediaCompose = false
     @State private var showLetterCompose = false
     @State private var openAnniversary = false
@@ -46,6 +48,7 @@ struct MainShellView: View {
     private var solo: Bool { !repository.session.linked }
 
     var body: some View {
+        NavigationStack {
         ZStack(alignment: .bottom) {
             mood.background.ignoresSafeArea()
             Group {
@@ -71,7 +74,11 @@ struct MainShellView: View {
                     }
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .id(tab)
+            .transition(.opacity)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: tab)
+            .frame(maxWidth: 600, maxHeight: .infinity, alignment: .top)
+            .frame(maxWidth: .infinity)
             .padding(.bottom, 96)
             if tab == .timeline || tab == .anniversary || tab == .letters {
                 HStack {
@@ -85,14 +92,17 @@ struct MainShellView: View {
                             .font(.system(size: 22, weight: .semibold))
                             .foregroundStyle(.white)
                             .frame(width: 56, height: 56)
-                            .background(mood.soft, in: Circle())
+                            .background(mood.soft, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .shadow(color: mood.accent.opacity(0.2), radius: 6, y: 3)
                     }
+                    .buttonStyle(LoverPressStyle())
+                    .accessibilityLabel(tab == .letters ? "写信" : tab == .timeline ? "创建时光" : "创建纪念日")
                     .padding(.trailing, 22)
                     .padding(.bottom, 108)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                .frame(maxWidth: 600, maxHeight: .infinity, alignment: .bottomTrailing)
             }
-            tabBar
+            tabBar.frame(maxWidth: 600)
             AppUpdateHost()
             if tab == .home && repository.session.linked {
                 OutingEntryBall(
@@ -140,14 +150,27 @@ struct MainShellView: View {
                 await repository.refreshMediaUnread()
             }
         }
-        .fullScreenCover(item: $mediaDetail) { item in MediaDetailSheet(item: item) }
-        .fullScreenCover(item: $letterRoute) { route in
-            LetterDetailSheet(letter: route.letter, playOpenAnimation: route.animate)
+        .toolbar(.hidden, for: .navigationBar)
+        // divergence：详情与编辑使用原生导航层级，独立创作保留全屏模态。
+        .navigationDestination(isPresented: Binding(get: { mediaDetail != nil }, set: { if !$0 { mediaDetail = nil } })) {
+            if let mediaDetail { MediaDetailSheet(item: mediaDetail).toolbar(.hidden, for: .navigationBar) }
+        }
+        .navigationDestination(isPresented: Binding(get: { letterRoute != nil }, set: { if !$0 { letterRoute = nil } })) {
+            if let route = letterRoute {
+                LetterDetailSheet(letter: route.letter, playOpenAnimation: route.animate)
+                    .toolbar(.hidden, for: .navigationBar)
+            }
         }
         .fullScreenCover(isPresented: $showOuting) { OutingPlayView() }
-        .sheet(isPresented: $showUnread) { UnreadMediaSheet { mediaDetail = $0 } }
+        .sheet(isPresented: $showUnread, onDismiss: {
+            if let selected = unreadSelection {
+                unreadSelection = nil
+                mediaDetail = selected
+            }
+        }) { UnreadMediaSheet { unreadSelection = $0 } }
         .fullScreenCover(isPresented: $showMediaCompose) { MediaComposeSheet(existing: nil) }
         .fullScreenCover(isPresented: $showLetterCompose) { LetterComposeSheet() }
+        }
     }
 
     private var incomingBind: IncomingBind? {
@@ -218,7 +241,7 @@ struct MainShellView: View {
         defer { savingTogetherDate = false }
         do {
             try await repository.updateTogetherDate(dayString(togetherDraft))
-            notices.info("已保存")
+            notices.success("已保存")
             showTogetherDatePrompt = false
         } catch {
             notices.error((error as? BackendError)?.message ?? "操作失败")
@@ -239,9 +262,11 @@ struct MainShellView: View {
     }
 
     private var lettersNeedAttention: Bool {
-        if repository.session.letterUnread > 0 { return true }
-        let viewerId = repository.session.user?.id
-        return repository.session.letters.contains { $0.isSealed(for: viewerId) }
+        LetterAttention.needsAttention(
+            unreadCount: repository.session.letterUnread,
+            letters: repository.session.letters,
+            viewerId: repository.session.user?.id
+        )
     }
 
     private var tabBar: some View {
@@ -249,11 +274,11 @@ struct MainShellView: View {
             ForEach(MainTab.allCases) { item in
                 let selected = tab == item
                 Button {
-                    tab = item
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { tab = item }
                 } label: {
                     VStack(spacing: 3) {
                             Image(systemName: item.symbol)
-                            .font(.system(size: 20))
+                            .font(.system(size: 24))
                             .scaleEffect(selected ? 1.06 : 1)
                             .foregroundStyle(selected ? mood.soft : mood.stone)
                             .overlay(alignment: .topTrailing) {
@@ -359,7 +384,11 @@ private struct HomeInviteCarousel: View {
     @Environment(\.mood) private var mood
     @Environment(AppRepository.self) private var repository
     var onOuting: () -> Void
-    @State private var page = 0
+    @State private var visibleInviteID: String?
+    @GestureState private var userDragging = false
+    @State private var lastInteraction = Date()
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var busy = false
     @State private var acceptedFlash: OutingInviteDTO?
     @State private var lastOutingStatus: String?
@@ -380,21 +409,34 @@ private struct HomeInviteCarousel: View {
 
     var body: some View {
         let invites = displayInvites
-        let visible = !invites.isEmpty || acceptedFlash != nil
+        let page = invites.firstIndex { $0.id == visibleInviteID } ?? 0
+        let visible = !pendings.isEmpty || acceptedFlash != nil
         Group {
             if visible {
                 VStack(spacing: 8) {
                     if !invites.isEmpty {
-                        // divergence: iOS 用 TabView 分页，固定卡高 — 原因: SwiftUI 无内容自适应 HorizontalPager — 替代方案: 按最高卡（recipient 双行地址）预留 252pt
-                        TabView(selection: $page) {
-                            ForEach(Array(invites.enumerated()), id: \.element.id) { index, invite in
-                                inviteCard(invite)
-                                    .padding(.horizontal, 20)
-                                    .tag(index)
+                        // divergence: 使用 iOS 原生分页滚动，卡片由内容决定高度。
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(alignment: .top, spacing: 0) {
+                                ForEach(invites, id: \.id) { invite in
+                                    inviteCard(invite)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .padding(.horizontal, 20)
+                                        .containerRelativeFrame(.horizontal)
+                                        .id(invite.id)
+                                }
                             }
+                            .scrollTargetLayout()
                         }
-                        .tabViewStyle(.page(indexDisplayMode: .never))
-                        .frame(height: 252)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .scrollTargetBehavior(.paging)
+                        .scrollPosition(id: $visibleInviteID)
+                        .simultaneousGesture(
+                            DragGesture(minimumDistance: 1)
+                                .updating($userDragging) { _, active, _ in active = true }
+                                .onChanged { _ in lastInteraction = Date() }
+                                .onEnded { _ in lastInteraction = Date() }
+                        )
                         if invites.count > 1 {
                             HStack(spacing: 6) {
                                 ForEach(invites.indices, id: \.self) { index in
@@ -413,22 +455,36 @@ private struct HomeInviteCarousel: View {
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .animation(.easeInOut(duration: 0.3), value: visible)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: visible)
         .onAppear {
             renderedInvites = pendings
+            visibleInviteID = displayInvites.first?.id
             syncFlash()
         }
         .onChange(of: outingKey) { _, _ in syncFlash() }
         .onChange(of: pendings.map(\.id)) { _, _ in
             if !pendings.isEmpty { renderedInvites = pendings }
-            if page >= displayInvites.count { page = max(0, displayInvites.count - 1) }
-        }
-        .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in
-            let count = displayInvites.count
-            guard count > 1 else { return }
-            withAnimation(.easeInOut(duration: 0.9)) {
-                page = (page + 1) % count
+            if !displayInvites.contains(where: { $0.id == visibleInviteID }) {
+                visibleInviteID = displayInvites.first?.id
             }
+        }
+        .onChange(of: visibleInviteID) { _, _ in lastInteraction = Date() }
+        .task {
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                let current = displayInvites
+                guard current.count > 1, !userDragging, !busy, scenePhase == .active,
+                      Date().timeIntervalSince(lastInteraction) >= 5 else { continue }
+                let index = current.firstIndex { $0.id == visibleInviteID } ?? 0
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.9)) {
+                    visibleInviteID = current[(index + 1) % current.count].id
+                }
+            }
+        }
+        .task(id: acceptedFlash?.id) {
+            guard acceptedFlash != nil else { return }
+            do { try await Task.sleep(for: .seconds(2.5)) } catch { return }
+            acceptedFlash = nil
         }
     }
 
@@ -465,10 +521,6 @@ private struct HomeInviteCarousel: View {
         lastOutingStatus = outing?.status
         if let outing, outing.status == "accepted", previous == "pending" {
             acceptedFlash = outing
-            Task {
-                try? await Task.sleep(nanoseconds: 2_500_000_000)
-                acceptedFlash = nil
-            }
         }
     }
 }

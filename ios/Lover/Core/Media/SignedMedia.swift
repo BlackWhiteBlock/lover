@@ -38,6 +38,7 @@ struct CachedSignedImage: View {
     var urlString: String?
     var cacheKey: String?
     var fit: ContentMode = .fill
+    var onLoad: ((Bool) -> Void)? = nil
     @State private var image: UIImage?
 
     var body: some View {
@@ -51,7 +52,12 @@ struct CachedSignedImage: View {
             }
             .clipped()
             .task(id: urlString) {
-                image = await SignedImageCache.shared.load(urlString: urlString, cacheKey: cacheKey)
+                image = nil
+                onLoad?(false)
+                let loaded = await SignedImageCache.shared.load(urlString: urlString, cacheKey: cacheKey)
+                guard !Task.isCancelled else { return }
+                image = loaded
+                onLoad?(loaded != nil)
             }
     }
 }
