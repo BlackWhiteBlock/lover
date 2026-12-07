@@ -1,4 +1,5 @@
 import { AbilityStage } from '@kit.AbilityKit'
+import { notificationManager } from '@kit.NotificationKit'
 import { JPushInterface, CallBackMsg, JMessage } from '@jg/push'
 import { AppViewModel } from '../core/data/AppViewModel'
 import { PushBridge } from '../core/push/PushBridge'
@@ -37,5 +38,11 @@ export default class LoverAbilityStage extends AbilityStage {
     JPushInterface.setCallBackMsg(new LoverPushCallback())
     JPushInterface.setAppKey(JPUSH_APP_KEY)
     JPushInterface.init(this.context)
+    // 桌面图标不显示数字角标：启动即清零历史角标，推送 payload 另带 badge_set_num=0。
+    try {
+      notificationManager.setBadgeNumber(0).catch(() => {
+        // best-effort：清角标失败不影响推送
+      })
+    } catch (_e) { /* 系统不支持时忽略 */ }
   }
 }

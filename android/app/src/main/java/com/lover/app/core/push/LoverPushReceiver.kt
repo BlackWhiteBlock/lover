@@ -9,6 +9,8 @@ import cn.jpush.android.service.JPushMessageReceiver
 /** 极光把通知送进前台时，交给正在显示的页面滑出顶部提示。 */
 class LoverPushReceiver : JPushMessageReceiver() {
     override fun onNotifyMessageArrived(context: Context, message: NotificationMessage) {
+        // 此时极光通知渠道一定已创建，补关一次桌面角标。
+        LoverPush.disableBadges(context)
         PushAlerts.deliver(message.notificationContent)
     }
 }

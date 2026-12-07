@@ -1,5 +1,7 @@
 package com.lover.app.core.push
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Context
 import android.util.Log
 import cn.jpush.android.api.JPushInterface
@@ -16,6 +18,22 @@ object LoverPush {
         val app = context.applicationContext
         JPushInterface.setDebugMode(BuildConfig.DEBUG)
         JPushInterface.init(app)
+        disableBadges(app)
+    }
+
+    /**
+     * 产品要求：通知只进通知栏，桌面图标不显示数字角标。
+     * 极光渠道在 init 后才创建，所以通知到达时（LoverPushReceiver）还会再关一次。
+     * 小米等 ROM 不论推送是否带 badge 都默认 +1，只能靠渠道开关压掉。
+     */
+    fun disableBadges(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        for (channel in manager.notificationChannels) {
+            // 渠道创建后只有 name/description/badge 可改，同 id 重建即可关掉角标。
+            val muted = NotificationChannel(channel.id, channel.name, channel.importance)
+            muted.setShowBadge(false)
+            manager.createNotificationChannel(muted)
+        }
     }
 
     suspend fun registrationId(context: Context): String {

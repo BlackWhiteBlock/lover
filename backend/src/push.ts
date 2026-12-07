@@ -37,16 +37,24 @@ async function sendToUser(
       android: {
         alert,
         title,
+        // 桌面图标不显示数字角标：华为/荣耀厂商通道不传 badge 会默认 +1，
+        // 需 badge_set_num=0 且与 badge_class（入口 Activity 全类名）共存才生效。
+        // 小米不论 payload 都默认 +1，由客户端关闭通知渠道角标压掉。
+        badge_set_num: 0,
+        badge_class: 'com.lover.app.MainActivity',
       },
       hmos: {
         alert,
         title,
         category: 'IM',
         intent: { url: 'action.system.home' },
+        badge_set_num: 0,
       },
       ios: {
         alert: { title, body: alert },
         sound: 'default',
+        // badge=0 表示每条推送都清除角标；不填则不改变角标数字。
+        badge: 0,
       },
     },
     options: {
