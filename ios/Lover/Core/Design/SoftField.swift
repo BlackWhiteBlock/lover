@@ -8,12 +8,40 @@ struct SoftField: View {
     var placeholder: String = ""
     var keyboard: UIKeyboardType = .default
     var limit: Int?
+    /// 对齐安卓 SoftTextField minLines：>1 时多行输入，最小高度随行数增长。
+    var minLines: Int = 1
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(label)
                 .font(.system(size: 13))
                 .foregroundStyle(mood.stone)
+            field
+                .onChange(of: text.wrappedValue) { _, value in
+                    guard let limit, value.count > limit else { return }
+                    text.wrappedValue = String(value.prefix(limit))
+                }
+        }
+    }
+
+    @ViewBuilder
+    private var field: some View {
+        if minLines > 1 {
+            TextField(placeholder, text: text, axis: .vertical)
+                .lineLimit(minLines...)
+                .keyboardType(keyboard)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .font(.system(size: 16))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .frame(minHeight: CGFloat(minLines) * 22 + 28, alignment: .top)
+                .background(mood.softSurface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .stroke(mood.softOutline, lineWidth: 1)
+                }
+        } else {
             TextField(placeholder, text: text)
                 .keyboardType(keyboard)
                 .textInputAutocapitalization(.never)
@@ -25,10 +53,6 @@ struct SoftField: View {
                 .overlay {
                     RoundedRectangle(cornerRadius: 22, style: .continuous)
                         .stroke(mood.softOutline, lineWidth: 1)
-                }
-                .onChange(of: text.wrappedValue) { _, value in
-                    guard let limit, value.count > limit else { return }
-                    text.wrappedValue = String(value.prefix(limit))
                 }
         }
     }

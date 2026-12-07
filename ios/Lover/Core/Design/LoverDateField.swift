@@ -8,6 +8,8 @@ struct LoverDateField: View {
     @Binding var selection: Date
     var minDate: Date? = nil
     var maxDate: Date? = nil
+    /// 对齐安卓 supportingText：字段下方 labelSmall 辅助说明。
+    var supportingText: String? = nil
 
     @State private var showSheet = false
     @State private var draft = Date()
@@ -39,6 +41,13 @@ struct LoverDateField: View {
                 }
             }
             .buttonStyle(.plain)
+            if let supportingText {
+                Text(supportingText)
+                    .font(.system(size: 11))
+                    .foregroundStyle(mood.stone)
+                    .padding(.leading, 8)
+                    .padding(.top, 4)
+            }
         }
         .sheet(isPresented: $showSheet) {
             LoverDateSheet(title: label, selection: $draft, minDate: minDate, maxDate: maxDate) {

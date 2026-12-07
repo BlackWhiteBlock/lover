@@ -375,7 +375,7 @@ struct MemoryDetailView: View {
             .ignoresSafeArea(edges: .top)
         }
         .task { await loadDetail(markRead: true) }
-        .sheet(isPresented: $editing, onDismiss: {
+        .fullScreenCover(isPresented: $editing, onDismiss: {
             Task { await loadDetail(markRead: false) }
         }) {
             MediaComposeSheet(existing: shown, onDeleted: { dismiss() })

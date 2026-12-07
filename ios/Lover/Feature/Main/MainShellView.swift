@@ -146,8 +146,8 @@ struct MainShellView: View {
         }
         .fullScreenCover(isPresented: $showOuting) { OutingPlayView() }
         .sheet(isPresented: $showUnread) { UnreadMediaSheet { mediaDetail = $0 } }
-        .sheet(isPresented: $showMediaCompose) { MediaComposeSheet(existing: nil) }
-        .sheet(isPresented: $showLetterCompose) { LetterComposeSheet() }
+        .fullScreenCover(isPresented: $showMediaCompose) { MediaComposeSheet(existing: nil) }
+        .fullScreenCover(isPresented: $showLetterCompose) { LetterComposeSheet() }
     }
 
     private var incomingBind: IncomingBind? {

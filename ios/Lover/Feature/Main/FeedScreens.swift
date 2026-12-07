@@ -537,7 +537,7 @@ struct TimelinePage: View {
             }
             .padding(.bottom, 24)
         }
-        .sheet(item: $memory) { item in
+        .fullScreenCover(item: $memory) { item in
             MemoryComposeSheet(memory: item)
         }
     }
@@ -738,7 +738,7 @@ struct AnniversaryPage: View {
                 openCreate.wrappedValue = false
             }
         }
-        .sheet(item: $editing) { item in
+        .fullScreenCover(item: $editing) { item in
             AnniversaryEditor(item: item.id.isEmpty ? nil : item)
         }
     }
@@ -1784,6 +1784,8 @@ struct MediaComposeSheet: View {
     @State private var seeded = false
     @State private var busy = false
     @State private var confirmDelete = false
+    /// 对齐安卓 MediaEditScreen dirty 判定：记录初始媒体顺序。
+    @State private var initialKeys: [String] = []
 
     private var isOwner: Bool {
         guard let existing else { return true }
@@ -1795,44 +1797,110 @@ struct MediaComposeSheet: View {
         isOwner || existing?.origin == "outing"
     }
 
+    private var pageTitle: String {
+        if existing != nil { return "编辑时光" }
+        return mood.solo ? "存下这一刻的时光" : "存下这些属于我们的时光"
+    }
+
+    private var pageSubtitle: String {
+        if existing != nil {
+            return canEditMedia ? "可修改描述与媒体 · 长按拖动排序" : "仅可修改文字描述"
+        }
+        return cells.isEmpty ? "添加照片或视频" : "已选 \(cells.count) 项 · 点击预览 · 长按排序"
+    }
+
+    private var dirty: Bool {
+        guard let existing else { return true }
+        if caption.trimmingCharacters(in: .whitespacesAndNewlines)
+            != existing.caption.trimmingCharacters(in: .whitespacesAndNewlines) { return true }
+        if canEditMedia && dayString(date) != existing.mediaDate { return true }
+        return cells.map(\.id) != initialKeys
+    }
+
+    private var actionEnabled: Bool {
+        if existing == nil { return !cells.isEmpty }
+        return !busy && dirty && !cells.isEmpty
+    }
+
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text(existing == nil ? (repository.session.linked ? "存下这些属于我们的时光" : "存下这一刻的时光") : "编辑时光")
-                        .font(.system(size: 24, weight: .semibold, design: .serif))
-                    if existing != nil {
-                        Text(canEditMedia ? "可修改描述与媒体 · 长按拖动排序" : "仅可修改文字描述")
+        LoverComposerPage(
+            title: pageTitle,
+            subtitle: pageSubtitle,
+            actionEnabled: actionEnabled,
+            actionLabel: "保存",
+            showTopAction: false,
+            onClose: { dismiss() },
+            onAction: { Task { await save() } }
+        ) {
+            if existing == nil {
+                if cells.isEmpty {
+                    MediaPickEmptyCard(cells: $cells)
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        MediaDraftGrid(cells: $cells, keepAtLeastOne: false)
+                        Text("长按拖动可调整顺序")
                             .font(.system(size: 13))
                             .foregroundStyle(mood.stone)
                     }
-                    MediaDraftGrid(cells: $cells, canEdit: canEditMedia)
-                    SoftField(label: "说明", text: $caption, placeholder: "写一句想留下的话", limit: 200)
-                    if canEditMedia {
-                        LoverDateField(label: "日期", selection: $date, maxDate: Date())
-                    } else {
-                        HStack {
-                            Text("记录日期")
-                            Spacer()
-                            Text(existing?.mediaDate ?? "").foregroundStyle(mood.accent)
+                    MediaAddButton(cells: $cells)
+                }
+                SoftField(label: "这一刻想说…", text: $caption, placeholder: "写给这段时光的一句话", limit: 200, minLines: 3)
+                LoverDateField(
+                    label: "记录日期",
+                    selection: $date,
+                    maxDate: Date(),
+                    supportingText: "优先使用第一张照片的拍摄日期，可手动修改"
+                )
+            } else {
+                if cells.isEmpty {
+                    Text("至少需要保留一张照片或视频")
+                        .font(.system(size: 16))
+                        .foregroundStyle(mood.error)
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        MediaDraftGrid(cells: $cells, canEdit: canEditMedia)
+                        if canEditMedia && cells.count > 1 {
+                            Text("长按拖动可调整顺序")
+                                .font(.system(size: 13))
+                                .foregroundStyle(mood.stone)
                         }
-                        .padding()
-                        .background(mood.softSurface, in: RoundedRectangle(cornerRadius: 16))
-                    }
-                    Button(busy ? "保存中…" : "保存") { Task { await save() } }
-                        .buttonStyle(LoverPrimaryButtonStyle())
-                        .disabled(busy || cells.isEmpty)
-                    if existing != nil && canEditMedia {
-                        Button("删除这段时光", role: .destructive) { confirmDelete = true }
-                            .frame(maxWidth: .infinity)
-                            .buttonStyle(.bordered)
                     }
                 }
-                .padding(20)
+                if canEditMedia {
+                    MediaAddButton(cells: $cells)
+                }
+                SoftField(label: "这一刻想说…", text: $caption, placeholder: "写给这段时光的一句话", limit: 200, minLines: 3)
+                if canEditMedia {
+                    LoverDateField(
+                        label: "记录日期",
+                        selection: $date,
+                        maxDate: Date(),
+                        supportingText: "仅创建者可修改记录日期"
+                    )
+                } else {
+                    HStack {
+                        Text("记录日期")
+                            .font(.system(size: 16))
+                            .foregroundStyle(mood.stone)
+                        Spacer()
+                        Text(existing?.mediaDate ?? "")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(mood.accent)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 16)
+                    .background(mood.softSurface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                }
+                if canEditMedia {
+                    LoverDangerOutlineButton(
+                        label: "删除这段时光",
+                        systemImage: nil,
+                        tint: mood.error,
+                        borderOpacity: 1,
+                        borderTint: mood.softOutline
+                    ) { confirmDelete = true }
+                }
             }
-            .navigationTitle("时光")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
         }
         .onAppear {
             guard !seeded else { return }
@@ -1840,6 +1908,7 @@ struct MediaComposeSheet: View {
             caption = existing?.caption ?? ""
             if let raw = existing?.mediaDate, let parsed = dateFromDay(raw) { date = parsed }
             cells = (existing?.assets ?? []).sorted { $0.sortOrder < $1.sortOrder }.map { .remote($0) }
+            initialKeys = cells.map(\.id)
         }
         .alert("删除这段时光？", isPresented: $confirmDelete) {
             Button("取消", role: .cancel) {}
@@ -1905,70 +1974,42 @@ struct MemoryComposeSheet: View {
     @State private var seeded = false
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if let offer, !offer.favorited {
-                    VStack(spacing: 12) {
-                        Text("这次去过了")
-                            .font(.system(size: 12))
-                            .foregroundStyle(mood.soft)
-                        Text(offer.placeName.isEmpty ? memory.placeName : offer.placeName)
-                            .font(.system(size: 28, weight: .semibold, design: .serif))
-                            .foregroundStyle(mood.accent)
-                            .multilineTextAlignment(.center)
-                        if !offer.area.isEmpty {
-                            Text(offer.area)
-                                .font(.system(size: 15))
-                                .foregroundStyle(mood.stone)
-                        }
-                        Text("要收进我们喜欢的地址吗？之后两个人都可以从这座城市的喜欢里挑选。")
-                            .font(.system(size: 15))
-                            .foregroundStyle(mood.stone)
-                            .multilineTextAlignment(.center)
-                            .padding(.top, 8)
-                        Button(busy ? "保存中…" : "收藏我们喜欢的地址") {
-                            Task { await keep(offer.placeId) }
-                        }
-                        .buttonStyle(LoverPrimaryButtonStyle())
-                        .disabled(busy || offer.placeId.isEmpty)
-                        .padding(.top, 12)
-                        Button("先不收藏") { dismiss() }
-                            .font(.system(size: 15))
-                            .foregroundStyle(mood.stone)
-                            .disabled(busy)
-                    }
-                    .padding(28)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 16) {
-                            MemoryPlaceHeader(memory: memory)
+        Group {
+            if let offer, !offer.favorited {
+                favoriteOffer(offer)
+            } else {
+                LoverComposerPage(
+                    title: "补记这次时光",
+                    subtitle: cells.isEmpty ? "添加照片或视频" : "已选 \(cells.count) 项 · 点击预览 · 长按排序",
+                    actionEnabled: !busy && !cells.isEmpty,
+                    actionLabel: "完成这次时光",
+                    showTopAction: false,
+                    onClose: { dismiss() },
+                    onAction: { Task { await save() } }
+                ) {
+                    MemoryPlaceHeader(memory: memory)
+                    if cells.isEmpty {
+                        MediaPickEmptyCard(cells: $cells)
+                    } else {
+                        VStack(alignment: .leading, spacing: 8) {
                             MediaDraftGrid(cells: $cells)
-                            SoftField(label: "这一次想说…", text: $caption, placeholder: "想补一句就写在这里", limit: 200)
-                            LoverDateField(label: "记录日期", selection: $date, maxDate: Date())
-                            Text("优先使用草稿日期，可手动修改")
-                                .font(.system(size: 12))
-                                .foregroundStyle(mood.stone)
-                            Button(busy ? "保存中…" : "完成这次时光") { Task { await save() } }
-                                .buttonStyle(LoverPrimaryButtonStyle())
-                                .disabled(busy || cells.isEmpty)
-                            if !memory.mediaItemId.isEmpty {
-                                Button("删除这次时光记录", role: .destructive) { confirmDeleteDraft = true }
-                                    .frame(maxWidth: .infinity)
-                                    .buttonStyle(.bordered)
-                                    .disabled(busy)
+                            if cells.count > 1 {
+                                Text("长按拖动可调整顺序")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(mood.stone)
                             }
                         }
-                        .padding(20)
+                        MediaAddButton(cells: $cells)
                     }
-                }
-            }
-            .background(mood.background.ignoresSafeArea())
-            .navigationTitle(offer == nil ? "补记这次时光" : "我们喜欢的地址")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if offer == nil {
-                    ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                    SoftField(label: "这一次想说…", text: $caption, placeholder: "想补一句就写在这里", limit: 200, minLines: 3)
+                    LoverDateField(
+                        label: "记录日期",
+                        selection: $date,
+                        maxDate: Date(),
+                        supportingText: "优先使用草稿日期，可手动修改"
+                    )
+                    LoverDangerOutlineButton(label: "删除这次时光记录") { confirmDeleteDraft = true }
+                        .disabled(busy)
                 }
             }
         }
@@ -1991,6 +2032,53 @@ struct MemoryComposeSheet: View {
         } message: {
             Text("只会删除这条时光草稿，邀约本身会保留，之后可以重新补记。")
         }
+    }
+
+    /// 对齐安卓 `FavoriteOffer`：整页 background 居中，无导航栏，圆角 28 主按钮 + 「先不收藏」。
+    private func favoriteOffer(_ offer: OutingCompleteResult) -> some View {
+        VStack(spacing: 0) {
+            Text("这次去过了")
+                .font(.system(size: 10, weight: .medium))
+                .tracking(1.2)
+                .foregroundStyle(mood.soft)
+            Text(offer.placeName.isEmpty ? memory.placeName : offer.placeName)
+                .font(.system(size: 28, weight: .semibold, design: .serif))
+                .foregroundStyle(mood.accent)
+                .multilineTextAlignment(.center)
+                .padding(.top, 8)
+            if !offer.area.isEmpty {
+                Text(offer.area)
+                    .font(.system(size: 14))
+                    .foregroundStyle(mood.stone)
+                    .padding(.top, 6)
+            }
+            Text("要收进我们喜欢的地址吗？之后两个人都可以从这座城市的喜欢里挑选。")
+                .font(.system(size: 14))
+                .foregroundStyle(mood.stone)
+                .multilineTextAlignment(.center)
+                .padding(.top, 18)
+                .padding(.bottom, 28)
+            Button {
+                Task { await keep(offer.placeId) }
+            } label: {
+                Text("收藏我们喜欢的地址")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 40)
+                    .background(mood.soft, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(busy || offer.placeId.isEmpty)
+            Button("先不收藏") { dismiss() }
+                .font(.system(size: 15))
+                .foregroundStyle(mood.stone)
+                .disabled(busy)
+                .padding(.top, 8)
+        }
+        .padding(.horizontal, 28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(mood.background.ignoresSafeArea())
     }
 
     private func keep(_ placeId: String) async {
@@ -2139,60 +2227,40 @@ struct AnniversaryEditor: View {
     @State private var busy = false
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    Text(item == nil
-                         ? (mood.solo ? "把重要的日子好好放进日历" : "把重要的日子好好放进我们的日历")
-                         : "修改这个重要的日子")
-                        .font(.system(size: 13))
-                        .foregroundStyle(mood.stone)
-                    HStack(spacing: 14) {
-                        Image(systemName: "heart.fill")
-                            .font(.system(size: 22))
-                            .foregroundStyle(mood.soft)
-                            .frame(width: 52, height: 52)
-                            .background(.white.opacity(0.7), in: Circle())
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("纪念类型").font(.system(size: 16, weight: .semibold)).foregroundStyle(mood.accent)
-                            Text("年度会循环倒数，里程碑指向那天").font(.system(size: 13)).foregroundStyle(mood.stone)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(20)
-                    .background(mood.blush.opacity(0.65), in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-                    HStack(spacing: 10) {
-                        anniversaryTypeButton("年度纪念", selected: yearly) { yearly = true }
-                        anniversaryTypeButton("里程碑", selected: !yearly) { yearly = false }
-                    }
-                    SoftField(label: "纪念日名称", text: $title, placeholder: "例如：正式在一起", limit: 30)
-                    LoverDateField(label: "纪念日期", selection: $date)
-                    Button(busy ? "保存中…" : "保存") { Task { await save() } }
-                        .buttonStyle(LoverPrimaryButtonStyle())
-                        .disabled(!canSave)
-                    if item != nil {
-                        Button("删除此纪念日") { confirmDelete = true }
-                            .foregroundStyle(mood.error)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 48)
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                                    .stroke(mood.error.opacity(0.5))
-                            }
-                            .disabled(busy)
-                            .padding(.top, 12)
-                    }
+        LoverComposerPage(
+            title: item == nil ? "新建纪念日" : "编辑纪念日",
+            subtitle: item == nil
+                ? (mood.solo ? "把重要的日子好好放进日历" : "把重要的日子好好放进我们的日历")
+                : "修改这个重要的日子",
+            actionEnabled: canSave,
+            actionLabel: "保存",
+            onClose: { dismiss() },
+            onAction: { Task { await save() } }
+        ) {
+            HStack(spacing: 14) {
+                Image(systemName: "heart.fill")
+                    .font(.system(size: 22))
+                    .foregroundStyle(mood.soft)
+                    .frame(width: 52, height: 52)
+                    .background(.white.opacity(0.7), in: Circle())
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("纪念类型").font(.system(size: 16, weight: .semibold)).foregroundStyle(mood.accent)
+                    Text("年度会循环倒数，里程碑指向那天").font(.system(size: 13)).foregroundStyle(mood.stone)
                 }
-                .padding(20)
             }
-            .background(mood.background)
-            .navigationTitle(item == nil ? "新建纪念日" : "编辑纪念日")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("返回") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") { Task { await save() } }.disabled(!canSave)
-                }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(20)
+            .background(mood.blush.opacity(0.65), in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            HStack(spacing: 10) {
+                LoverEditorChip(label: "年度纪念", selected: yearly) { yearly = true }
+                LoverEditorChip(label: "里程碑", selected: !yearly) { yearly = false }
+            }
+            SoftField(label: "纪念日名称", text: $title, placeholder: "例如：正式在一起", limit: 30)
+            LoverDateField(label: "纪念日期", selection: $date)
+            if item != nil {
+                Spacer().frame(height: 12)
+                LoverDangerOutlineButton(label: "删除此纪念日") { confirmDelete = true }
+                    .disabled(busy)
             }
         }
         .onAppear {
@@ -2216,19 +2284,6 @@ struct AnniversaryEditor: View {
 
     private var canSave: Bool {
         !busy && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private func anniversaryTypeButton(_ label: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(label, action: action)
-            .font(.system(size: 14))
-            .foregroundStyle(selected ? mood.soft : mood.stone)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(selected ? mood.blush : Color.white, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(selected ? mood.soft.opacity(0.35) : mood.softOutline)
-            }
     }
 
     private func save() async {
@@ -2263,6 +2318,7 @@ struct AnniversaryEditor: View {
 
 struct LetterComposeSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.mood) private var mood
     @Environment(AppRepository.self) private var repository
     @Environment(NoticeCenter.self) private var notices
     @State private var title = ""
@@ -2273,39 +2329,68 @@ struct LetterComposeSheet: View {
 
     var body: some View {
         let linked = repository.session.linked
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("写给 TA").font(.system(size: 24, design: .serif))
-                    Text(instant ? "即刻送达的一封情书" : "封存到未来的时间胶囊").foregroundStyle(.secondary)
-                    HStack {
-                        Button("即时信") { if linked { instant = true } }.disabled(!linked)
-                        Button("时间胶囊") { instant = false }
-                    }
-                    if !linked { Text("未绑定另一半时，只能写时间胶囊").font(.system(size: 13)).foregroundStyle(.secondary) }
-                    SoftField(label: "标题", text: $title, limit: 40)
-                    Text("正文").font(.system(size: 13)).foregroundStyle(.secondary)
-                    TextEditor(text: $content).frame(minHeight: 160).overlay { RoundedRectangle(cornerRadius: 16).stroke(.gray.opacity(0.2)) }
-                    if !instant {
-                        Toggle("对方和我绑定后拆开", isOn: $onBind)
-                        if !onBind {
-                            // 对齐安卓：解锁日期最早明天。
-                            LoverDateField(
-                                label: "拆信日期",
-                                selection: $unlock,
-                                minDate: Calendar.current.date(byAdding: .day, value: 1, to: Date())
-                            )
-                        }
-                    }
-                    Button(instant ? "寄出" : "封存") { Task { await save() } }
-                        .buttonStyle(LoverPrimaryButtonStyle())
-                        .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-                .padding(20)
+        LoverComposerPage(
+            title: "写给 TA",
+            subtitle: instant ? "即刻送达的一封情书" : "封存到未来的时间胶囊",
+            actionEnabled: canSend,
+            actionLabel: instant ? "寄出" : "封存",
+            onClose: { dismiss() },
+            onAction: { Task { await save() } }
+        ) {
+            HStack(spacing: 10) {
+                LoverEditorChip(label: "即时信", selected: instant) { if linked { instant = true } }
+                LoverEditorChip(label: "时间胶囊", selected: !instant) { instant = false }
             }
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
+            if !linked {
+                Text("未绑定另一半时，只能写时间胶囊")
+                    .font(.system(size: 13))
+                    .foregroundStyle(mood.stone)
+            }
+            SoftField(label: "标题", text: $title, placeholder: "给这封信起个名字", limit: 40)
+            SoftField(label: "想对 TA 说的话", text: $content, placeholder: "写下此刻的心意…", minLines: 10)
+            if !instant {
+                Button {
+                    onBind.toggle()
+                } label: {
+                    HStack(spacing: 8) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(onBind ? mood.soft : Color.clear)
+                                .frame(width: 20, height: 20)
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .stroke(onBind ? mood.soft : mood.stone.opacity(0.6), lineWidth: 1.5)
+                                .frame(width: 20, height: 20)
+                            if onBind {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(.white)
+                            }
+                        }
+                        Text("在绑定另一半以后，自动开启")
+                            .font(.system(size: 16))
+                            .foregroundStyle(mood.stone)
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if !onBind {
+                    // 对齐安卓：解锁日期最早明天。
+                    LoverDateField(
+                        label: "解锁日期",
+                        selection: $unlock,
+                        minDate: Calendar.current.date(byAdding: .day, value: 1, to: Date()),
+                        supportingText: "到期前双方都无法阅读正文"
+                    )
+                }
+            }
         }
         .onAppear { instant = linked }
+    }
+
+    private var canSend: Bool {
+        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func save() async {
@@ -2314,8 +2399,8 @@ struct LetterComposeSheet: View {
                 title: title,
                 content: content,
                 type: instant ? "instant" : "capsule",
-                unlockDate: onBind ? nil : dayString(unlock),
-                unlockOnBind: onBind
+                unlockDate: (!instant && !onBind) ? dayString(unlock) : nil,
+                unlockOnBind: !instant && onBind
             )
             dismiss()
         } catch {

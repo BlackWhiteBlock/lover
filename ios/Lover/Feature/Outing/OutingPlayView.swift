@@ -1904,7 +1904,7 @@ private struct OutingHistoryView: View {
         .fullScreenCover(item: $detailItem, onDismiss: { Task { await loadHistory() } }) { item in
             MediaDetailSheet(item: item)
         }
-        .sheet(item: $makeup, onDismiss: { Task { await loadHistory() } }) { item in
+        .fullScreenCover(item: $makeup, onDismiss: { Task { await loadHistory() } }) { item in
             MemoryComposeSheet(memory: item)
         }
     }

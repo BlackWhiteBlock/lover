@@ -25,57 +25,34 @@ enum MediaDraftCell: Identifiable {
     }
 }
 
-/// 对齐 `ReorderableMediaDraftGrid`：长按拖动换顺序，最多 20 项。
+/// 对齐安卓 `ComposerMaxMediaPick`。
+let mediaDraftMaxCount = 20
+
+/// 对齐 `ReorderableMediaDraftGrid`：3 列间距 8，blush 底 / 居中视频角标 / 右上移除 / 左下序号，长按拖动换顺序。
 struct MediaDraftGrid: View {
+    @Environment(\.mood) private var mood
     @Binding var cells: [MediaDraftCell]
     var canEdit = true
-    @State private var pickerItems: [PhotosPickerItem] = []
+    /// 对齐安卓 canRemoveAt：remote 项至少保留一张（创建页全部可删，传 false）。
+    var keepAtLeastOne = true
     @State private var previewItem: DraftPreviewItem?
 
     private let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(cells.isEmpty ? "添加照片或视频" : "已选 \(cells.count) 项 · 点击预览 · 长按排序")
-                .font(.system(size: 13))
-                .foregroundStyle(Color(hex: 0x8A817C))
-            LazyVGrid(columns: columns, spacing: 8) {
-                ForEach(cells) { cell in
-                    if canEdit {
-                        tile(cell)
-                            .draggable(cell.id) {
-                                tile(cell).frame(width: 88, height: 88)
-                            }
-                            .dropDestination(for: String.self) { dropped, _ in
-                                move(dropped.first, before: cell.id)
-                            }
-                    } else {
-                        tile(cell)
-                    }
+        LazyVGrid(columns: columns, spacing: 8) {
+            ForEach(Array(cells.enumerated()), id: \.element.id) { index, cell in
+                if canEdit {
+                    tile(cell, index: index)
+                        .draggable(cell.id) {
+                            tile(cell, index: index).frame(width: 88, height: 88)
+                        }
+                        .dropDestination(for: String.self) { dropped, _ in
+                            move(dropped.first, before: cell.id)
+                        }
+                } else {
+                    tile(cell, index: index)
                 }
-                if canEdit && cells.count < 20 {
-                    PhotosPicker(selection: $pickerItems, maxSelectionCount: 20 - cells.count, matching: .any(of: [.images, .videos])) {
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .stroke(Color(hex: 0xE7E5E4), lineWidth: 1)
-                            .background(Color.white.opacity(0.7), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .aspectRatio(1, contentMode: .fit)
-                            .overlay { Image(systemName: "plus").foregroundStyle(Color(hex: 0xE88998)) }
-                    }
-                }
-            }
-            if canEdit {
-                Text("长按拖动可调整顺序").font(.system(size: 12)).foregroundStyle(Color(hex: 0x8A817C))
-                Text("最多 20 项，支持混选").font(.system(size: 12)).foregroundStyle(Color(hex: 0x8A817C))
-            }
-        }
-        .onChange(of: pickerItems) { _, items in
-            guard !items.isEmpty else { return }
-            let batch = items
-            pickerItems = []
-            Task {
-                let loaded = await GalleryFile.load(batch)
-                let room = 20 - cells.count
-                cells.append(contentsOf: loaded.prefix(room).map { .local($0) })
             }
         }
         .fullScreenCover(item: $previewItem) { item in
@@ -83,35 +60,48 @@ struct MediaDraftGrid: View {
         }
     }
 
-    private func tile(_ cell: MediaDraftCell) -> some View {
-        ZStack(alignment: .topTrailing) {
+    private func tile(_ cell: MediaDraftCell, index: Int) -> some View {
+        ZStack {
             preview(cell)
                 .frame(maxWidth: .infinity)
                 .aspectRatio(1, contentMode: .fit)
+                .background(mood.blush)
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .contentShape(Rectangle())
                 .onTapGesture { previewItem = DraftPreviewItem(cell: cell) }
             if cell.isVideo {
-                Image(systemName: "play.circle.fill")
+                Image(systemName: "play.circle")
+                    .font(.system(size: 28))
                     .foregroundStyle(.white)
-                    .padding(6)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             }
-            if canEdit {
+            if canRemove(cell) {
                 Button {
-                    if cells.count > 1 || {
-                        if case .local = cell { return true }
-                        return false
-                    }() {
-                        cells.removeAll { $0.id == cell.id }
-                    }
+                    cells.removeAll { $0.id == cell.id }
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.white, .black.opacity(0.45))
+                        .font(.system(size: 20))
+                        .foregroundStyle(.white, .black.opacity(0.4))
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
                 }
-                .padding(4)
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             }
+            Text("\(index + 1)")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(mood.soft.opacity(0.9), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .padding(6)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
         }
+    }
+
+    private func canRemove(_ cell: MediaDraftCell) -> Bool {
+        guard canEdit else { return false }
+        if case .local = cell { return true }
+        return !keepAtLeastOne || cells.count > 1
     }
 
     @ViewBuilder
@@ -139,6 +129,93 @@ struct MediaDraftGrid: View {
         let item = cells.remove(at: from)
         cells.insert(item, at: to)
         return true
+    }
+}
+
+/// 对齐安卓空态选图卡片：180h 圆角 28 softSurface + softOutline 描边，点按打开系统相册。
+struct MediaPickEmptyCard: View {
+    @Environment(\.mood) private var mood
+    @Binding var cells: [MediaDraftCell]
+    @State private var pickerItems: [PhotosPickerItem] = []
+
+    var body: some View {
+        PhotosPicker(
+            selection: $pickerItems,
+            maxSelectionCount: max(1, mediaDraftMaxCount - cells.count),
+            matching: .any(of: [.images, .videos])
+        ) {
+            VStack(spacing: 0) {
+                ZStack {
+                    Circle().fill(mood.blush).frame(width: 56, height: 56)
+                    Image(systemName: "photo.badge.plus")
+                        .font(.system(size: 24))
+                        .foregroundStyle(mood.soft)
+                }
+                Spacer().frame(height: 12)
+                Text("添加照片或视频")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(mood.accent)
+                Text("最多 \(mediaDraftMaxCount) 项，支持混选")
+                    .font(.system(size: 13))
+                    .foregroundStyle(mood.stone)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 180)
+            .background(mood.softSurface, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .stroke(mood.softOutline, lineWidth: 1)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onChange(of: pickerItems) { _, items in
+            appendPickedMedia(items, into: $cells, reset: $pickerItems)
+        }
+    }
+}
+
+/// 对齐安卓「继续添加（还可 N 项）」TextButton：图标 18 + 文案，soft 色。
+struct MediaAddButton: View {
+    @Environment(\.mood) private var mood
+    @Binding var cells: [MediaDraftCell]
+    @State private var pickerItems: [PhotosPickerItem] = []
+
+    private var remaining: Int { max(0, mediaDraftMaxCount - cells.count) }
+
+    var body: some View {
+        if remaining > 0 {
+            PhotosPicker(selection: $pickerItems, maxSelectionCount: remaining, matching: .any(of: [.images, .videos])) {
+                HStack(spacing: 6) {
+                    Image(systemName: "photo.badge.plus")
+                        .font(.system(size: 16))
+                    Text("继续添加（还可 \(remaining) 项）")
+                        .font(.system(size: 15, weight: .medium))
+                }
+                .foregroundStyle(mood.soft)
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onChange(of: pickerItems) { _, items in
+                appendPickedMedia(items, into: $cells, reset: $pickerItems)
+            }
+        }
+    }
+}
+
+/// 选图回批后加载并追加（受 20 项上限截断），对齐安卓 mergePicked / extras 逻辑。
+private func appendPickedMedia(
+    _ items: [PhotosPickerItem],
+    into cells: Binding<[MediaDraftCell]>,
+    reset: Binding<[PhotosPickerItem]>
+) {
+    guard !items.isEmpty else { return }
+    reset.wrappedValue = []
+    Task {
+        let loaded = await GalleryFile.load(items)
+        let room = mediaDraftMaxCount - cells.wrappedValue.count
+        cells.wrappedValue.append(contentsOf: loaded.prefix(max(0, room)).map { .local($0) })
     }
 }
 

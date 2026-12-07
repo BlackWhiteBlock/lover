@@ -124,4 +124,22 @@
 - 验收结果：字段显示格式 yyyy年M月d日、弹层预览带星期（对齐 dateWithWeekday），主题背景 + 拖拽把手 + 半屏 detent + 滚轮 + 确认；点确认才写回，下拉关闭不改值。范围对齐安卓：生日/在一起日子/时光草稿/补遗憾 maxDate=今天，拆信日期 minDate=明天（此前 iOS 无此约束，本轮补齐），纪念日无范围；默认 1970–2100。去哪玩页邀约日期/时间本就是底部弹层，保持不变。命令行 `xcodebuild build` 通过；真机点按验收待用户在 Xcode 运行确认。
 - divergence：滚轮用 SwiftUI `.wheel` DatePicker（zh_CN 自带年月日后缀），等价安卓自绘 WheelNumberPicker；弹层用系统 sheet 圆角而非安卓 28dp 自绘顶角，平台控件差异，行为一致。
 
+## 时光/纪念/信封创作改整页（对齐安卓 ComposerHost）— 2026-12-07
+
+- 安卓参考：`ComposerScreens.kt` `ComposerHost`（fillMaxSize 整页 + BackHandler + ComposerScaffold）、`MainScreen.kt` 纪念日编辑整页覆盖
+- iOS 主要文件：`MainShellView.swift`（创建时光/信封）、`FeedScreens.swift`（纪念日创建编辑、补遗憾、MediaComposeSheet/LetterComposeSheet 背景、AnniversaryEditor 背景）、`TimelineMediaViews.swift`（时光编辑）、`OutingPlayView.swift`（出行补遗憾）
+- 验收结果：6 处创作入口 `.sheet` → `.fullScreenCover`，与安卓独立整页对齐；不再支持下滑手势关闭，避免长草稿误丢，关闭走显式「关闭/返回」按钮（原有）。MediaComposeSheet/LetterComposeSheet 补主题背景 ignoresSafeArea（原依赖 sheet 默认底色），AnniversaryEditor 背景改 ignoresSafeArea；LetterComposeSheet 补 mood 环境变量。编辑逻辑、文案、保存/删除行为零改动。快速选择类（日期/城市/筛选）仍用底部弹层，形成「选择=弹层、创作/浏览=整页」分层。命令行 `xcodebuild build` 通过；真机点按验收待用户在 Xcode 运行确认。
+- divergence：无新增（iOS 内部类型名仍叫 *Sheet，仅命名遗留，呈现形态已是整页）。
+
+## 创作页逐页对齐安卓 ComposerScaffold（标题/返回箭头/内部视觉）— 2026-12-07
+
+- 安卓参考：`ComposerScreens.kt` `ComposerScaffold`/`SoftEditorChip`/`MediaComposeScreen`/`MediaEditScreen`/`AnniversaryComposeScreen`/`AnniversaryEditScreen`/`LetterComposeScreen`；`OutingScreen.kt` 补遗憾页与 `FavoriteOffer`；`MediaComposeGrid.kt` `ReorderableMediaDraftGrid`；`SoftInputs.kt` `SoftTextField`/`LoverDateField supportingText`
+- iOS 主要文件：新增 `Core/Design/LoverComposerPage.swift`（LoverComposerPage 脚手架 + LoverEditorChip + LoverDangerOutlineButton）；`SoftField.swift` 增 minLines 多行；`LoverDateField.swift` 增 supportingText；`MediaDraftGrid.swift` 重构（网格本体 + MediaPickEmptyCard + MediaAddButton）；`FeedScreens.swift` 四个创作页重写
+- 标题/副标题逐字对齐：创建时光 mood.solo?「存下这一刻的时光」:「存下这些属于我们的时光」，副标题「添加照片或视频」/「已选 N 项 · 点击预览 · 长按排序」；编辑时光「可修改描述与媒体 · 长按拖动排序」/「仅可修改文字描述」；补遗憾「补记这次时光」；纪念日「新建纪念日」/「编辑纪念日」+ solo 副标题/「修改这个重要的日子」；信封「写给 TA」+「即刻送达的一封情书」/「封存到未来的时间胶囊」。
+- 导航栏：弃用 NavigationStack 系统栏与文字「关闭/返回」，改自绘渐变顶栏（blush 0.85→background）+ chevron.left 返回图标（accent，48pt 点击区）+ 标题 22pt serif / 副标题 10pt stone；纪念日/信封右上保留「保存/寄出/封存」文字按钮（showTopAction），时光/补遗憾仅底部主按钮（52h 圆角 22，soft/禁用 softOutline），内容区背景渐变 background→softSurface 0.55，间距 18/水平 20/底 24。
+- 内部视觉：媒体网格 tile 改 blush 底 + 居中 play.circle 28 视频角标 + 左下序号标签（soft 0.9 圆角 6）+ 右上 28pt 移除钮；空态改 180h 圆角 28 卡片（56 blush 圆 + photo.badge.plus + 「添加照片或视频」/「最多 20 项，支持混选」）；「继续添加（还可 N 项）」独立 TextButton；提示「长按拖动可调整顺序」按安卓条件显示（创建常有、编辑/补遗憾仅 >1 项）；输入框改「这一刻想说…」/「写给这段时光的一句话」minLines 3、信封「想对 TA 说的话」/「写下此刻的心意…」minLines 10；日期字段补 supportingText（拍摄日期/仅创建者/草稿日期/到期前无法阅读）；信封 Toggle 改勾选方块（soft 勾选色）+「在绑定另一半以后，自动开启」，「拆信日期」改「解锁日期」；删除按钮统一圆角 22 描边 + trash 图标 + 0xC45C5C（编辑时光用 mood.error + 主题 outline 描边，无图标）；补遗憾删除按钮无条件显示（对齐安卓）；编辑时光保存改 dirty 判定（文案/日期/媒体顺序变更才可点）；收藏推荐页去导航栏，整页居中对齐 FavoriteOffer（圆角 28 主按钮 + 「先不收藏」）。
+- 行为修正：信封保存参数对齐安卓 takeIf 语义——仅时间胶囊且未勾选自动开启时传 unlockDate，unlockOnBind 仅胶囊态生效（此前即时信也会误传）。
+- 验收结果：命令行 `xcodebuild build`（generic/platform=iOS Simulator，免签名）通过；真机逐页视觉验收待用户在 Xcode 运行确认。
+- divergence：图标用 SF Symbols 映射（ArrowBack→chevron.left、AddPhotoAlternate→photo.badge.plus、PlayCircle→play.circle、Cancel→xmark.circle.fill、Delete→trash、Favorite→heart.fill、Place→mappin.and.ellipse）；Material Checkbox 用自绘勾选方块等价；SoftTextField 浮动标签沿用 iOS 既有「标签在上方」样式（视觉层级一致，非逐像素复刻 Material 浮动动画）；创建时光「优先使用第一张照片拍摄日期」预填暂缺（PickedMedia 无 takenDate 字段，supportingText 文案已对齐），待后续补齐；拖拽排序用 SwiftUI draggable/dropDestination 等价安卓 reorderable 库，无拖动缩放/透明度动画。
+
 
