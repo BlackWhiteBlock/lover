@@ -4,6 +4,7 @@
  */
 import { HttpClient } from './HttpClient'
 import { FavoritePlaceBody, HereQuery } from '../model/Models'
+import type { JsonMap } from '../model/Models'
 import type {
   SendSmsRequest, SendSmsResponse, LoginRequest, AuthResponse,
   VerifyCurrentPhoneRequest, PhoneChangeProofResponse, SendNewPhoneCodeRequest, ChangePhoneRequest,
@@ -387,6 +388,10 @@ export class ApiService {
 
   async completeOuting(id: string): Promise<OutingCompleteResult> {
     return this.http.post<OutingCompleteResult>(`api/outings/${id}/complete`)
+  }
+
+  async makeupOutingMemory(id: string): Promise<JsonMap> {
+    return this.http.post<JsonMap>(`api/outings/${id}/memory`)
   }
 
   async abandonOuting(id: string): Promise<OkResponse> {

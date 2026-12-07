@@ -116,10 +116,14 @@ struct TimelineGalleryView: View {
                         endPoint: .bottom
                     )
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("精选").font(.system(size: 10, weight: .light)).tracking(2)
                         Text(item.caption.isEmpty ? item.mediaDate : item.caption)
                             .font(.system(size: 20, design: .serif))
                             .lineLimit(2)
+                        if let line = outingTimeLine(item) {
+                            Text(line)
+                                .font(.system(size: 10, weight: .light))
+                                .foregroundStyle(.white.opacity(0.78))
+                        }
                     }
                     .foregroundStyle(.white)
                     .padding(.horizontal, 20)
@@ -605,4 +609,35 @@ private func formatMemoryDate(_ raw: String) -> String {
     formatter.calendar = Calendar(identifier: .gregorian)
     formatter.dateFormat = "yyyy年M月d日"
     return formatter.string(from: date)
+}
+
+/// 邀约时光：约定 + 完成时间，一眼看到“什么时候约的、什么时候去的”（对齐安卓 outingTimeLine）。
+func outingTimeLine(_ item: MediaItem) -> String? {
+    guard item.origin == "outing" else { return nil }
+    var parts: [String] = []
+    if let meet = formatOutingMoment(item.outingMeetAt, withTime: true) { parts.append("约定 \(meet)") }
+    if let done = formatOutingMoment(item.outingCompletedAt, withTime: false) { parts.append("完成 \(done)") }
+    let line = parts.joined(separator: " · ")
+    return line.isEmpty ? nil : line
+}
+
+func formatOutingMoment(_ iso: String?, withTime: Bool) -> String? {
+    guard let iso, !iso.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    var date = formatter.date(from: iso)
+    if date == nil {
+        formatter.formatOptions = [.withInternetDateTime]
+        date = formatter.date(from: iso)
+    }
+    guard let date else { return nil }
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+    let month = calendar.component(.month, from: date)
+    let day = calendar.component(.day, from: date)
+    let dayText = "\(month)月\(day)日"
+    if !withTime { return dayText }
+    let hour = calendar.component(.hour, from: date)
+    let minute = calendar.component(.minute, from: date)
+    return String(format: "%@ %02d:%02d", dayText, hour, minute)
 }

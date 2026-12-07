@@ -108,6 +108,10 @@ struct MediaItem: Decodable, Equatable, Identifiable {
     var uploaderId: String?
     var createdAt: String
     var assets: [MediaAssetPart]
+    /// upload=手动添加；outing=去哪玩邀约来源（双方均可编辑）
+    var origin: String = "upload"
+    var outingMeetAt: String = ""
+    var outingCompletedAt: String = ""
 
     var cover: MediaAssetPart? {
         assets.min { $0.sortOrder < $1.sortOrder }
@@ -121,10 +125,14 @@ struct MediaItem: Decodable, Equatable, Identifiable {
         uploaderId = c.flex(String.self, .uploaderId)
         createdAt = c.flex(String.self, .createdAt) ?? ""
         assets = c.flex([MediaAssetPart].self, .assets) ?? []
+        origin = c.flex(String.self, .origin) ?? "upload"
+        outingMeetAt = c.flex(String.self, .outingMeetAt) ?? ""
+        outingCompletedAt = c.flex(String.self, .outingCompletedAt) ?? ""
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, caption, mediaDate, uploaderId, createdAt, assets
+        case origin, outingMeetAt, outingCompletedAt
     }
 }
 

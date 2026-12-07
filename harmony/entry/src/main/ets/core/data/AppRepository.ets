@@ -617,6 +617,12 @@ export class AppRepository {
     return done
   }
 
+  /** 为已完成邀约创建（或幂等复用）补记草稿，返回补记页所需的完整载荷 */
+  async makeupOutingMemory(id: string): Promise<PendingOutingMemory> {
+    const row = await this.call(() => this.api.makeupOutingMemory(id))
+    return PendingOutingMemory.fromJson(row as JsonMap)
+  }
+
   async abandonOuting(id: string): Promise<void> {
     await this.call(() => this.api.abandonOuting(id))
     await this.refreshOutingState(true)

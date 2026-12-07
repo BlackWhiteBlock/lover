@@ -196,6 +196,11 @@ final class APIClient {
         try await sendJSON(OutingCompleteResult.self, method: "POST", path: "api/outings/\(id)/complete", body: EmptyJSON())
     }
 
+    /// 为已完成邀约创建（或幂等复用）补记草稿，返回补记页所需的完整载荷。
+    func makeupOutingMemory(id: String) async throws -> PendingOutingMemory {
+        try await sendJSON(PendingOutingMemory.self, method: "POST", path: "api/outings/\(id)/memory", body: EmptyJSON())
+    }
+
     func favoriteOutingPlaces() async throws -> FavoritePlacesPage {
         try await send(FavoritePlacesPage.self, method: "GET", path: "api/outings/favorite-places")
     }
@@ -444,8 +449,46 @@ final class APIClient {
         let (responseData, response) = try await urlSession.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
-            throw parseError(data: responseData, status: status, method: "POST", path: requestTarget(url))
+            throw BackendError(
+                code: "UPLOAD_FAILED",
+                message: Self.uploadErrorMessage(
+                    status: status,
+                    data: responseData,
+                    isVideo: mime.lowercased().hasPrefix("video")
+                )
+            )
         }
+    }
+
+    /// 对齐安卓 `AssetUploader.uploadError`：把存储直传的校验错误翻译成友好文案，并按图片/视频区分。
+    static func uploadErrorMessage(status: Int, data: Data, isVideo: Bool) -> String {
+        if status == 413 {
+            return "上传被拒绝（413）：文件过大。若走服务器中转请把 Nginx client_max_body_size 调到 300m；也可压缩后再试"
+        }
+        let raw = String(data: data, encoding: .utf8) ?? ""
+        guard let parsed = uploadMessage(from: raw)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+            !parsed.isEmpty else {
+            return "媒体上传失败（\(status)）"
+        }
+        let lower = parsed.lowercased()
+        if lower.contains("size") || lower.contains("fsize") {
+            return isVideo ? "视频大小校验失败，请重试或换一段较短视频" : "图片大小校验失败，请重试或换一张图片"
+        }
+        if lower.contains("mime") {
+            return isVideo ? "不支持该视频格式，请转换为常见 MP4 后再试" : "图片格式校验未通过，请换一张 JPG/PNG 照片后再试"
+        }
+        return parsed
+    }
+
+    private static func uploadMessage(from raw: String) -> String? {
+        guard let data = raw.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        if let error = object["error"] {
+            if let dict = error as? [String: Any], let message = dict["message"] as? String { return message }
+            if let string = error as? String { return string }
+        }
+        return object["message"] as? String
     }
 
     private func sendJSON<T: Decodable, Body: Encodable>(
@@ -635,11 +678,6 @@ final class APIClient {
         let headline = "服务器请求失败（\(status)）"
         let message = detail.isEmpty ? headline : "\(headline)\n\(detail)"
         return BackendError(code: "HTTP_\(status)", message: message)
-    }
-
-    private func requestTarget(_ url: URL) -> String {
-        let host = url.host ?? ""
-        return host + url.path
     }
 
     private func failureDetail(method: String, path: String, data: Data) -> String {

@@ -33,6 +33,45 @@ function mediaCount(item: MediaItem): number {
   return MediaItem.coverOf(item) !== null ? 1 : 0
 }
 
+/** 邀约时光：约定 + 完成时间，一眼看到“什么时候约的、什么时候去的”。对齐安卓 outingTimeLine。 */
+function outingTimeLine(item: MediaItem): string {
+  if (item.origin !== 'outing') {
+    return ''
+  }
+  const parts: string[] = []
+  const meet = formatOutingMoment(item.outingMeetAt, true)
+  if (meet.length > 0) {
+    parts.push(`约定 ${meet}`)
+  }
+  const done = formatOutingMoment(item.outingCompletedAt, false)
+  if (done.length > 0) {
+    parts.push(`完成 ${done}`)
+  }
+  return parts.join(' · ')
+}
+
+function formatOutingMoment(iso: string, withTime: boolean): string {
+  if (iso.length === 0) {
+    return ''
+  }
+  const time = Date.parse(iso)
+  if (Number.isNaN(time)) {
+    return ''
+  }
+  const shanghai = new Date(time + 8 * 60 * 60 * 1000)
+  const month = shanghai.getUTCMonth() + 1
+  const day = shanghai.getUTCDate()
+  const dayText = `${month}月${day}日`
+  if (!withTime) {
+    return dayText
+  }
+  const hour = shanghai.getUTCHours()
+  const minute = shanghai.getUTCMinutes()
+  const hh = hour < 10 ? `0${hour}` : `${hour}`
+  const mm = minute < 10 ? `0${minute}` : `${minute}`
+  return `${dayText} ${hh}:${mm}`
+}
+
 function uploadProgress(u: PendingMediaUpload): number {
   if (u.total <= 0) {
     return 0
@@ -169,22 +208,11 @@ export struct TimelineGalleryContent {
       Column({ space: 20 }) {
         if (this.pendingOutings.length > 0) {
           ForEach(this.pendingOutings, (outing: PendingOutingMemory) => {
-            Column({ space: 6 }) {
-              Text('待完成 · 邀约')
-                .fontSize(FontSizes.labelSmall)
-                .fontColor(this.mood.soft)
-              Text(outing.placeName)
-                .fontSize(FontSizes.headlineMedium)
-                .fontColor(this.mood.accent)
-              Text(`${outing.mediaDate}${outing.area.length > 0 ? ' · ' + outing.area : ''}`)
-                .fontSize(FontSizes.bodyMedium)
-                .fontColor(this.mood.stone)
-            }
-            .width('100%')
-            .padding({ left: 22, right: 22, top: 20, bottom: 20 })
-            .borderRadius(34)
-            .backgroundColor(this.mood.blush)
-            .onClick(() => this.onOpenOuting(outing))
+            PendingOutingCard({
+              mood: this.mood,
+              outing: outing,
+              onClick: () => this.onOpenOuting(outing),
+            })
           }, (outing: PendingOutingMemory) => outing.id)
         }
         if (this.pendingUploads.length > 0) {
@@ -283,6 +311,74 @@ struct TimelineVariantCard {
 }
 
 @Component
+struct PendingOutingCard {
+  @Prop mood: MoodPalette
+  @Prop outing: PendingOutingMemory = new PendingOutingMemory()
+  onClick: () => void = () => {}
+  @State photoLoaded: boolean = false
+
+  private onPhoto(): boolean {
+    return this.outing.imageUrl.length > 0 && this.photoLoaded
+  }
+
+  private metaLine(): string {
+    const parts: string[] = []
+    if (this.outing.mediaDate.length > 0) {
+      parts.push(this.outing.mediaDate)
+    }
+    if (this.outing.area.length > 0) {
+      parts.push(this.outing.area)
+    }
+    return parts.join(' · ')
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      if (this.outing.imageUrl.length > 0) {
+        Image(this.outing.imageUrl)
+          .width('100%')
+          .height('100%')
+          .objectFit(ImageFit.Cover)
+          .onComplete(() => {
+            this.photoLoaded = true
+          })
+          .onError(() => {
+            this.photoLoaded = false
+          })
+        if (this.onPhoto()) {
+          Column()
+            .width('100%')
+            .height('100%')
+            .linearGradient({
+              angle: 180,
+              colors: [['rgba(0,0,0,0.22)', 0], ['rgba(74,42,50,0.55)', 1]],
+            })
+        }
+      }
+      Column({ space: 6 }) {
+        Text('待完成 · 邀约')
+          .fontSize(FontSizes.labelSmall)
+          .fontColor(this.onPhoto() ? 'rgba(255,255,255,0.78)' : this.mood.soft)
+        Text(this.outing.placeName)
+          .fontSize(FontSizes.headlineMedium)
+          .fontColor(this.onPhoto() ? Colors.white : this.mood.accent)
+        Text(this.metaLine())
+          .fontSize(FontSizes.bodyMedium)
+          .fontColor(this.onPhoto() ? 'rgba(255,255,255,0.7)' : this.mood.stone)
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+      .padding({ left: 22, right: 22, top: 20, bottom: 20 })
+    }
+    .width('100%')
+    .borderRadius(34)
+    .clip(true)
+    .backgroundColor(this.outing.imageUrl.length > 0 ? Colors.white : this.mood.blush)
+    .onClick(() => this.onClick())
+  }
+}
+
+@Component
 struct FeaturedTimelineCard {
   @Prop mood: MoodPalette
   @Prop item: MediaItem = new MediaItem()
@@ -319,12 +415,6 @@ struct FeaturedTimelineCard {
             ],
           })
         Column({ space: 4 }) {
-          Text('精选')
-            .fontSize(FontSizes.labelSmall)
-            .fontFamily(Fonts.LATO_LIGHT)
-            .fontColor(Colors.white)
-            .opacity(0.85)
-            .letterSpacing(2)
           Text(this.titleText())
             .fontSize(FontSizes.titleLarge)
             .fontFamily(Fonts.GARAMOND)
@@ -332,6 +422,12 @@ struct FeaturedTimelineCard {
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .width('100%')
+          if (outingTimeLine(this.item).length > 0) {
+            Text(outingTimeLine(this.item))
+              .fontSize(FontSizes.labelSmall)
+              .fontColor('rgba(255,255,255,0.78)')
+              .width('100%')
+          }
         }
         .width('100%')
         .padding({ left: 20, right: 20, top: 12, bottom: 12 })

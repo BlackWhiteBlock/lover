@@ -270,4 +270,10 @@ final class AppRepository {
     func declineOuting(id: String) async throws {
         try await api.declineOuting(id: id)
     }
+
+    /// 取消/删除一条邀约记录（对齐安卓 abandon），完成后刷新邀约状态。
+    func abandonOuting(id: String) async throws {
+        try await api.abandonOuting(id: id)
+        await refreshOutingState()
+    }
 }

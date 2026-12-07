@@ -502,6 +502,16 @@ extension AppRepository {
         return done
     }
 
+    /// 打开补记页前调用：为已完成邀约创建/复用补记草稿。
+    func makeupOutingMemory(id: String) async throws -> PendingOutingMemory {
+        try await api.makeupOutingMemory(id: id)
+    }
+
+    /// 记录页整卡点击已发布时光时按 id 拉取详情（对齐安卓 onOpenMemory）。
+    func mediaDetail(id: String) async throws -> MediaItem {
+        try await api.mediaDetail(id: id)
+    }
+
     func favoriteOutingPlaces() async throws -> [OutingPlaceDTO] {
         try await api.favoriteOutingPlaces().items
     }

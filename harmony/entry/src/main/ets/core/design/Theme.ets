@@ -121,6 +121,7 @@ export interface FontSizeDefs {
   displayLarge: number
   headlineMedium: number
   titleLarge: number
+  titleMedium: number
   bodyLarge: number
   bodyMedium: number
   bodySmall: number
@@ -132,6 +133,8 @@ export const FontSizes: FontSizeDefs = {
   displayLarge: 46,
   headlineMedium: 28,
   titleLarge: 22,
+  // Material3 默认 titleMedium=16sp；安卓 LoverTypography 未覆写，鸿蒙在此显式登记同值。
+  titleMedium: 16,
   bodyLarge: 16,
   bodyMedium: 14,
   bodySmall: 13,

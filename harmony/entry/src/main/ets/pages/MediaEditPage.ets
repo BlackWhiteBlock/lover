@@ -31,6 +31,7 @@ struct MediaEditPage {
   @State deleting: boolean = false
   @State errorMsg: string = ''
   @State isOwner: boolean = false
+  @State canEditMedia: boolean = false
   @State ready: boolean = false
   @State picking: boolean = false
   private vm: AppViewModel = AppViewModel.getInstance()
@@ -67,6 +68,8 @@ struct MediaEditPage {
     this.originalDate = item.mediaDate
     const uid = this.vm.data.user?.id ?? ''
     this.isOwner = uid.length > 0 && !!item.uploaderId && item.uploaderId === uid
+    // 邀约时光：后端允许双方编辑（canEditOuting），客户端同步解锁媒体增删/排序
+    this.canEditMedia = this.isOwner || item.origin === 'outing'
     this.cells = this.buildCells(item)
     this.originalOrder = this.orderKey()
     this.ready = true
@@ -108,10 +111,10 @@ struct MediaEditPage {
     if (this.caption.trim() !== this.originalCaption.trim()) {
       return true
     }
-    if (this.isOwner && this.date !== this.originalDate) {
+    if (this.canEditMedia && this.date !== this.originalDate) {
       return true
     }
-    if (this.isOwner && this.mediaDirty()) {
+    if (this.canEditMedia && this.mediaDirty()) {
       return true
     }
     return false
@@ -154,7 +157,7 @@ struct MediaEditPage {
             .fontSize(FontSizes.titleLarge)
             .fontFamily(Fonts.GARAMOND)
             .fontColor(this.mood.accent)
-          Text(this.isOwner ? '可修改描述与媒体 · 长按拖动排序' : '仅可修改文字描述')
+          Text(this.canEditMedia ? '可修改描述与媒体 · 长按拖动排序' : '仅可修改文字描述')
             .fontSize(FontSizes.labelSmall)
             .fontFamily(Fonts.LATO)
             .fontColor(this.mood.stone)
@@ -246,7 +249,7 @@ struct MediaEditPage {
                 .columnsGap(8)
                 .rowsGap(8)
                 .width('100%')
-                .editMode(this.isOwner && this.cells.length > 1)
+                .editMode(this.canEditMedia && this.cells.length > 1)
                 .supportAnimation(true)
                 .onItemDragStart((_event: ItemDragInfo, itemIndex: number) => {
                   return this.editDragPreview(itemIndex)
@@ -255,14 +258,14 @@ struct MediaEditPage {
                   this.onEditDrop(itemIndex, insertIndex, isSuccess)
                 })
 
-                if (this.isOwner && this.cells.length > 1) {
+                if (this.canEditMedia && this.cells.length > 1) {
                   Text('长按拖动可调整顺序')
                     .fontSize(FontSizes.bodySmall)
                     .fontFamily(Fonts.LATO)
                     .fontColor(this.mood.stone)
                     .width('100%')
                 }
-                if (this.isOwner && this.remaining() > 0) {
+                if (this.canEditMedia && this.remaining() > 0) {
                   Text(this.picking ? '选择中…' : `继续添加（还可 ${this.remaining()} 项）`)
                     .fontSize(FontSizes.bodyMedium)
                     .fontFamily(Fonts.LATO)
@@ -284,7 +287,7 @@ struct MediaEditPage {
               areaHeight: 110,
             })
 
-            if (this.isOwner) {
+            if (this.canEditMedia) {
               LoverDateField({
                 mood: this.mood,
                 label: '记录日期',
@@ -331,7 +334,7 @@ struct MediaEditPage {
               },
             })
 
-            if (this.isOwner) {
+            if (this.canEditMedia) {
               Button(this.deleting ? '删除中…' : '删除这段时光')
                 .width('100%')
                 .height(48)
@@ -360,7 +363,7 @@ struct MediaEditPage {
     if (cell.file !== null) {
       return true
     }
-    return this.isOwner && this.cells.length > 1
+    return this.canEditMedia && this.cells.length > 1
   }
 
   private cellIndex(id: string): number {
@@ -405,14 +408,14 @@ struct MediaEditPage {
   }
 
   private onEditDrop(from: number, insertIndex: number, isSuccess: boolean): void {
-    if (!this.isOwner || !isSuccess || insertIndex < 0 || from === insertIndex) {
+    if (!this.canEditMedia || !isSuccess || insertIndex < 0 || from === insertIndex) {
       return
     }
     this.cells = relocateItem(this.cells, from, insertIndex)
   }
 
   async pickMore(): Promise<void> {
-    if (!this.isOwner || this.picking || this.remaining() <= 0) {
+    if (!this.canEditMedia || this.picking || this.remaining() <= 0) {
       return
     }
     this.picking = true
@@ -458,8 +461,8 @@ struct MediaEditPage {
     this.saving = true
     this.errorMsg = ''
     try {
-      const dateToSave = (this.isOwner && this.date !== this.originalDate) ? this.date : null
-      if (this.isOwner && this.mediaDirty()) {
+      const dateToSave = (this.canEditMedia && this.date !== this.originalDate) ? this.date : null
+      if (this.canEditMedia && this.mediaDirty()) {
         await this.vm.updateMediaOrdered(this.mediaId, this.caption.trim(), dateToSave, this.editSteps())
       } else {
         await this.vm.updateMedia(this.mediaId, this.caption.trim(), dateToSave, null)

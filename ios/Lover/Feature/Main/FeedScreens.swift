@@ -478,7 +478,7 @@ struct TimelinePage: View {
                 }
                 ForEach(repository.session.pendingOutingMemories) { item in
                     Button { memory = item } label: {
-                        pendingOutingCard(item)
+                        PendingOutingCardView(item: item)
                     }
                     .buttonStyle(.plain)
                     .padding(.horizontal, 16)
@@ -542,27 +542,6 @@ struct TimelinePage: View {
         }
     }
 
-    private func pendingOutingCard(_ item: PendingOutingMemory) -> some View {
-        let meta = [item.mediaDate, item.area].filter { !$0.isEmpty }.joined(separator: " · ")
-        return VStack(alignment: .leading, spacing: 6) {
-            Text("待完成 · 邀约")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(mood.soft)
-            Text(item.placeName)
-                .font(.system(size: 24, weight: .regular, design: .serif))
-                .foregroundStyle(mood.accent)
-            if !meta.isEmpty {
-                Text(meta)
-                    .font(.system(size: 15))
-                    .foregroundStyle(mood.stone)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 22)
-        .padding(.vertical, 20)
-        .background(mood.blush, in: RoundedRectangle(cornerRadius: 34, style: .continuous))
-    }
-
     private func yearChip(_ year: Int?, title: String) -> some View {
         let on = repository.mediaYear == year
         return Button {
@@ -577,6 +556,61 @@ struct TimelinePage: View {
         }
         .buttonStyle(.plain)
         .contentShape(Capsule())
+    }
+}
+
+/// 待完成邀约卡——对齐安卓 PendingOutingCard：有地点照片时用照片背景 + 暖暗渐变 + 白字；
+/// 无照片（或加载失败）时回退到 blush 底 + accent/soft/stone 文字。
+/// CachedSignedImage 无加载完成回调，故直接用 SignedImageCache 加载并自持 photoLoaded 语义。
+private struct PendingOutingCardView: View {
+    @Environment(\.mood) private var mood
+    let item: PendingOutingMemory
+    @State private var photo: UIImage?
+
+    var body: some View {
+        let url = item.imageUrl?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let hasPhoto = !url.isEmpty
+        let onPhoto = hasPhoto && photo != nil
+        let meta = [item.mediaDate, item.area].filter { !$0.isEmpty }.joined(separator: " · ")
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("待完成 · 邀约")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(onPhoto ? Color.white.opacity(0.78) : mood.soft)
+            Text(item.placeName)
+                .font(.system(size: 24, weight: .regular, design: .serif))
+                .foregroundStyle(onPhoto ? Color.white : mood.accent)
+            if !meta.isEmpty {
+                Text(meta)
+                    .font(.system(size: 15))
+                    .foregroundStyle(onPhoto ? Color.white.opacity(0.7) : mood.stone)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 22)
+        .padding(.vertical, 20)
+        .background {
+            ZStack {
+                if hasPhoto, let photo {
+                    Image(uiImage: photo)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                } else {
+                    hasPhoto ? Color.white : mood.blush
+                }
+                if onPhoto {
+                    LinearGradient(
+                        colors: [Color.black.opacity(0.22), Color(hex: 0x4A2A32).opacity(0.55)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
+        .task(id: item.imageUrl) {
+            guard hasPhoto else { photo = nil; return }
+            photo = await SignedImageCache.shared.load(urlString: item.imageUrl, cacheKey: "pending-outing-\(item.id)")
+        }
     }
 }
 
@@ -1732,6 +1766,11 @@ struct MediaComposeSheet: View {
         return existing.uploaderId == repository.session.user?.id
     }
 
+    /// 邀约时光：后端允许双方编辑，客户端同步解锁媒体增删/排序（对齐安卓 canEditMedia）。
+    private var canEditMedia: Bool {
+        isOwner || existing?.origin == "outing"
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -1739,13 +1778,13 @@ struct MediaComposeSheet: View {
                     Text(existing == nil ? (repository.session.linked ? "存下这些属于我们的时光" : "存下这一刻的时光") : "编辑时光")
                         .font(.system(size: 24, weight: .semibold, design: .serif))
                     if existing != nil {
-                        Text(isOwner ? "可修改描述与媒体 · 长按拖动排序" : "仅可修改文字描述")
+                        Text(canEditMedia ? "可修改描述与媒体 · 长按拖动排序" : "仅可修改文字描述")
                             .font(.system(size: 13))
                             .foregroundStyle(mood.stone)
                     }
-                    MediaDraftGrid(cells: $cells, canEdit: isOwner)
+                    MediaDraftGrid(cells: $cells, canEdit: canEditMedia)
                     SoftField(label: "说明", text: $caption, placeholder: "写一句想留下的话", limit: 200)
-                    if isOwner {
+                    if canEditMedia {
                         DatePicker("日期", selection: $date, displayedComponents: .date)
                     } else {
                         HStack {
@@ -1759,7 +1798,7 @@ struct MediaComposeSheet: View {
                     Button(busy ? "保存中…" : "保存") { Task { await save() } }
                         .buttonStyle(LoverPrimaryButtonStyle())
                         .disabled(busy || cells.isEmpty)
-                    if existing != nil && isOwner {
+                    if existing != nil && canEditMedia {
                         Button("删除这段时光", role: .destructive) { confirmDelete = true }
                             .frame(maxWidth: .infinity)
                             .buttonStyle(.bordered)
@@ -1802,9 +1841,9 @@ struct MediaComposeSheet: View {
             try await repository.saveMedia(
                 id: existing?.id,
                 caption: caption,
-                date: isOwner ? dayString(date) : (existing?.mediaDate ?? dayString(date)),
+                date: canEditMedia ? dayString(date) : (existing?.mediaDate ?? dayString(date)),
                 cells: cells,
-                canEditAssets: isOwner
+                canEditAssets: canEditMedia
             )
             notices.info("已保存")
             dismiss()
@@ -1814,7 +1853,7 @@ struct MediaComposeSheet: View {
     }
 
     private func deleteExisting() async {
-        guard let id = existing?.id, isOwner else { return }
+        guard let id = existing?.id, canEditMedia else { return }
         busy = true
         defer { busy = false }
         do {
@@ -1837,6 +1876,8 @@ struct MemoryComposeSheet: View {
     @State private var cells: [MediaDraftCell] = []
     @State private var busy = false
     @State private var offer: OutingCompleteResult?
+    @State private var date = Date()
+    @State private var confirmDeleteDraft = false
 
     var body: some View {
         NavigationStack {
@@ -1876,19 +1917,29 @@ struct MemoryComposeSheet: View {
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
-                            Text("写下「\(memory.placeName)」的时光").font(.system(size: 22, design: .serif))
+                            MemoryPlaceHeader(memory: memory)
                             MediaDraftGrid(cells: $cells)
-                            SoftField(label: "说明", text: $caption, limit: 200)
+                            SoftField(label: "这一次想说…", text: $caption, placeholder: "想补一句就写在这里", limit: 200)
+                            DatePicker("记录日期", selection: $date, displayedComponents: .date)
+                            Text("优先使用草稿日期，可手动修改")
+                                .font(.system(size: 12))
+                                .foregroundStyle(mood.stone)
                             Button(busy ? "保存中…" : "完成这次时光") { Task { await save() } }
                                 .buttonStyle(LoverPrimaryButtonStyle())
                                 .disabled(busy)
+                            if !memory.mediaItemId.isEmpty {
+                                Button("删除这次时光记录", role: .destructive) { confirmDeleteDraft = true }
+                                    .frame(maxWidth: .infinity)
+                                    .buttonStyle(.bordered)
+                                    .disabled(busy)
+                            }
                         }
                         .padding(20)
                     }
                 }
             }
             .background(mood.background.ignoresSafeArea())
-            .navigationTitle(offer == nil ? "出行回忆" : "我们喜欢的地址")
+            .navigationTitle(offer == nil ? "补记这次时光" : "我们喜欢的地址")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if offer == nil {
@@ -1896,7 +1947,16 @@ struct MemoryComposeSheet: View {
                 }
             }
         }
-        .onAppear { caption = memory.caption }
+        .onAppear {
+            caption = memory.caption
+            if let parsed = dateFromDay(memory.mediaDate) { date = parsed }
+        }
+        .alert("删除这次时光记录？", isPresented: $confirmDeleteDraft) {
+            Button("再想想", role: .cancel) {}
+            Button("删除", role: .destructive) { Task { await deleteDraft() } }
+        } message: {
+            Text("只会删除这条时光草稿，邀约本身会保留，之后可以重新补记。")
+        }
     }
 
     private func keep(_ placeId: String) async {
@@ -1922,7 +1982,7 @@ struct MemoryComposeSheet: View {
                 try await repository.updateMedia(
                     id: memory.mediaItemId,
                     caption: caption,
-                    date: memory.mediaDate.isEmpty ? dayString(Date()) : memory.mediaDate,
+                    date: dayString(date),
                     picks: picks
                 )
             }
@@ -1938,6 +1998,90 @@ struct MemoryComposeSheet: View {
             }
         } catch {
             notices.error((error as? BackendError)?.message ?? "保存失败")
+        }
+    }
+
+    /// 只删时光草稿（media_item），邀约保留；外键 on delete set null 自动清 mediaItemId（对齐安卓 confirmDeleteDraft）。
+    private func deleteDraft() async {
+        guard !memory.mediaItemId.isEmpty, !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            try await repository.deleteMedia(id: memory.mediaItemId)
+            await repository.refreshOutingState()
+            dismiss()
+        } catch {
+            notices.error((error as? BackendError)?.message ?? "删除失败")
+        }
+    }
+}
+
+/// 补记页顶部「去哪玩 · 待完成邀约」地点信息卡——对齐安卓 OutingMemoryScreen 家族化头卡：
+/// 地点照片背景 + 暖暗渐变 + 白字；无照片（或加载失败）回退 blush 底 + accent/soft/stone。
+private struct MemoryPlaceHeader: View {
+    @Environment(\.mood) private var mood
+    let memory: PendingOutingMemory
+    @State private var photo: UIImage?
+
+    var body: some View {
+        let url = memory.imageUrl?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let hasPhoto = !url.isEmpty
+        let onPhoto = hasPhoto && photo != nil
+        return HStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(onPhoto ? Color.white.opacity(0.22) : Color.white.opacity(0.7))
+                    .frame(width: 52, height: 52)
+                Image(systemName: "mappin.and.ellipse")
+                    .font(.system(size: 22))
+                    .foregroundStyle(onPhoto ? Color.white : mood.soft)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text("去哪玩 · 待完成邀约")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(onPhoto ? Color.white.opacity(0.78) : mood.soft)
+                Text(memory.placeName)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(onPhoto ? Color.white : mood.accent)
+                    .lineLimit(1)
+                if !memory.area.isEmpty {
+                    Text(memory.area)
+                        .font(.system(size: 13))
+                        .foregroundStyle(onPhoto ? Color.white.opacity(0.7) : mood.stone)
+                }
+                if !memory.address.isEmpty {
+                    Text(memory.address)
+                        .font(.system(size: 11))
+                        .foregroundStyle(onPhoto ? Color.white.opacity(0.7) : mood.stone)
+                        .lineLimit(2)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            ZStack {
+                if hasPhoto, let photo {
+                    Image(uiImage: photo)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                } else {
+                    hasPhoto ? Color.white : mood.blush.opacity(0.65)
+                }
+                if onPhoto {
+                    LinearGradient(
+                        colors: [Color.black.opacity(0.22), Color(hex: 0x4A2A32).opacity(0.55)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .task(id: memory.imageUrl) {
+            guard hasPhoto else { photo = nil; return }
+            photo = await SignedImageCache.shared.load(urlString: memory.imageUrl, cacheKey: "outing-memory-\(memory.id)")
         }
     }
 }

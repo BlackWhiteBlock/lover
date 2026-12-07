@@ -71,11 +71,17 @@ struct OutingHistoryItem: Decodable, Identifiable {
     var id: String
     var status: String = ""
     var role: String = ""
+    var placeId: String = ""
     var placeName: String = ""
     var area: String = ""
+    var address: String = ""
     var meetAt: String?
     var createdAt: String = ""
     var resolvedAt: String?
+    var completedAt: String?
+    /// 已发布时光的 id；未完成或只有未发布补记草稿时为空串（对齐安卓/鸿蒙）
+    var mediaItemId: String = ""
+    var imageUrl: String?
 }
 
 struct OutingHistoryPage: Decodable {
@@ -209,12 +215,14 @@ struct OutingPlayView: View {
     @State private var showNote = false
     @State private var noteText = ""
     @State private var composing = false
+    @State private var showComplete = false
+    @State private var completeTarget: PendingOutingMemory?
     private let locator = OnceLocation()
 
     var body: some View {
         let pool = drawPool
         let note = filterNote(pool: pool)
-        let drawn = pool.first { $0.id == drawnId }
+        let drawn = pool.first { $0.id == drawnId } ?? places.first { $0.id == drawnId }
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 header
@@ -303,12 +311,25 @@ struct OutingPlayView: View {
             Text("选中后，会排除已接收过邀请的地方")
         }
         .sheet(isPresented: $showHistory) {
-            OutingHistoryView()
+            OutingHistoryView(onMakeUp: { placeId in
+                // 补遗憾：关记录页、展开新建面板并预选该地址，可直接邀请 TA（对齐安卓 onMakeUp）
+                showHistory = false
+                composing = true
+                drawnId = placeId
+            })
                 .presentationBackground(mood.background)
         }
         .sheet(isPresented: $showFavorites) {
             FavoritePlacesView()
                 .presentationBackground(mood.background)
+        }
+        .alert("完成这次约定", isPresented: $showComplete, presenting: completeTarget) { target in
+            Button("再想想", role: .cancel) {}
+            Button("完成") {
+                Task { await run("这次约定已完成") { _ = try await repository.completeOuting(id: target.id) } }
+            }
+        } message: { target in
+            Text("「\(target.placeName)」标记完成后会从待完成里收起，双方都不再看到这条待办。")
         }
         .task { await reload() }
         .onChange(of: pool.map(\.id)) { _, ids in
@@ -607,6 +628,7 @@ struct OutingPlayView: View {
         let place = planPlace(item)
         let whenText = planWhen(item)
         let detail = [whenText, place.area].filter { !$0.isEmpty }.joined(separator: " · ")
+        let canComplete = item.mediaItemId.isEmpty
         return ZStack(alignment: .bottomLeading) {
             Color(hex: 0x4A2A32)
             if let url = place.imageUrl, !url.isEmpty {
@@ -625,11 +647,32 @@ struct OutingPlayView: View {
                     .font(.system(size: 28, weight: .semibold, design: .serif))
                     .foregroundStyle(.white)
                     .lineLimit(1)
-                if !detail.isEmpty {
-                    Text(detail)
-                        .font(.system(size: 16))
-                        .foregroundStyle(.white.opacity(0.9))
-                        .lineLimit(1)
+                if !detail.isEmpty || canComplete {
+                    HStack(spacing: 10) {
+                        Text(detail)
+                            .font(.system(size: 16))
+                            .foregroundStyle(.white.opacity(0.9))
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if canComplete {
+                            Button {
+                                completeTarget = item
+                                showComplete = true
+                            } label: {
+                                Text("完成")
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 6)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .stroke(Color.white.opacity(0.65), lineWidth: 1)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(busy)
+                        }
+                    }
                 }
                 if !place.address.isEmpty {
                     Text(place.address)
@@ -1352,9 +1395,34 @@ private struct OutingHistoryView: View {
     @Environment(\.mood) private var mood
     @Environment(\.dismiss) private var dismiss
     @Environment(AppRepository.self) private var repository
+    /// 补遗憾回调：关记录页、回主页面展开新建面板并预选该地址（对齐安卓 onMakeUp）。
+    var onMakeUp: (String) -> Void = { _ in }
     @State private var items: [OutingHistoryItem] = []
     @State private var ready = false
     @State private var failed = false
+    @State private var filter = "all"
+    @State private var busy = false
+    @State private var notice = ""
+    @State private var cancelTarget: OutingHistoryItem?
+    @State private var showCancel = false
+    @State private var detailItem: MediaItem?
+    @State private var makeup: PendingOutingMemory?
+
+    /// 保留 pending/accepted/cancelled（对齐安卓 kept，declined 不展示）。
+    private var kept: [OutingHistoryItem] {
+        items.filter { $0.status == "pending" || $0.status == "accepted" || $0.status == "cancelled" }
+    }
+
+    private var shown: [OutingHistoryItem] {
+        kept.filter { item in
+            switch filter {
+            case "mine": return item.role == "initiator"
+            case "theirs": return item.role == "recipient"
+            case "missed": return item.status == "cancelled"
+            default: return true
+            }
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -1370,7 +1438,7 @@ private struct OutingHistoryView: View {
                     Text("邀请记录")
                         .font(.system(size: 28, weight: .semibold, design: .serif))
                         .foregroundStyle(mood.accent.opacity(0.92))
-                    Text("等对方回应，和已经答应的，会留在这里")
+                    Text("等对方回应、已经答应，和答应后取消的，会留在这里")
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(mood.stone)
                 }
@@ -1378,6 +1446,17 @@ private struct OutingHistoryView: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 8)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    filterChip("all", "全部")
+                    filterChip("mine", "我发起的")
+                    filterChip("theirs", "我被邀请的")
+                    filterChip("missed", "遗憾未成行")
+                }
+                .padding(.horizontal, 16)
+            }
+            .frame(height: 40)
+            .padding(.top, 12)
             if !ready {
                 Spacer()
             } else if failed {
@@ -1385,16 +1464,32 @@ private struct OutingHistoryView: View {
                     .font(.system(size: 15))
                     .foregroundStyle(mood.stone)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if items.isEmpty {
-                Text("还没有待确认或已成行的记录")
-                    .font(.system(size: 15))
-                    .foregroundStyle(mood.stone)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if shown.isEmpty {
+                VStack(spacing: 12) {
+                    Image("LoverLogo")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 64, height: 64)
+                        .rotationEffect(.degrees(12))
+                        .opacity(0.14)
+                    Text(kept.isEmpty ? "还没有邀约记录" : "这个筛选下还没有记录")
+                        .font(.system(size: 15))
+                        .foregroundStyle(mood.stone)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     VStack(spacing: 12) {
-                        ForEach(items) { item in
-                            historyCard(item)
+                        ForEach(shown) { item in
+                            OutingHistoryCardView(
+                                item: item,
+                                busy: busy,
+                                onCancel: { cancelTarget = item; showCancel = true },
+                                onMakeUp: { onMakeUp(item.placeId) },
+                                isOpenable: isCompleted(item),
+                                onOpen: { openHistoryItem(item) }
+                            )
                         }
                     }
                     .padding(.horizontal, 22)
@@ -1404,57 +1499,248 @@ private struct OutingHistoryView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(mood.background.ignoresSafeArea())
-        .task {
-            do {
-                items = try await repository.outingHistory().filter { $0.status == "pending" || $0.status == "accepted" }
-                failed = false
-            } catch {
-                failed = true
+        .safeAreaInset(edge: .bottom) {
+            if !notice.isEmpty {
+                Text(notice)
+                    .font(.system(size: 13))
+                    .foregroundStyle(mood.stone)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(mood.softSurface)
             }
-            ready = true
+        }
+        .task { await loadHistory() }
+        .alert("取消这次邀约？", isPresented: $showCancel, presenting: cancelTarget) { target in
+            Button("再想想", role: .cancel) {}
+            Button("取消邀约") {
+                Task { await cancel(target) }
+            }
+        } message: { target in
+            Text(target.status == "pending"
+                 ? "取消后会通知对方，这条邀约不再等待回应。"
+                 : "取消后会通知对方，这次邀约的时光草稿也会一并删除。")
+        }
+        .fullScreenCover(item: $detailItem, onDismiss: { Task { await loadHistory() } }) { item in
+            MediaDetailSheet(item: item)
+        }
+        .sheet(item: $makeup, onDismiss: { Task { await loadHistory() } }) { item in
+            MemoryComposeSheet(memory: item)
         }
     }
 
-    private func historyCard(_ item: OutingHistoryItem) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline) {
+    private func filterChip(_ key: String, _ label: String) -> some View {
+        let selected = filter == key
+        return Button { filter = key } label: {
+            Text(label)
+                .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? Color.white : mood.stone)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(
+                    selected ? mood.soft : mood.softSurface,
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func isCompleted(_ item: OutingHistoryItem) -> Bool {
+        item.status == "accepted" && !(item.completedAt ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func loadHistory() async {
+        do {
+            items = try await repository.outingHistory()
+            failed = false
+        } catch {
+            failed = true
+        }
+        ready = true
+    }
+
+    /// 整卡点击：已完成且有时光→详情；已完成无时光→幂等补记草稿后打开补记页（对齐安卓 onOpen）。
+    private func openHistoryItem(_ item: OutingHistoryItem) {
+        guard isCompleted(item), !busy else { return }
+        Task {
+            busy = true
+            notice = ""
+            defer { busy = false }
+            do {
+                if item.mediaItemId.isEmpty {
+                    makeup = try await repository.makeupOutingMemory(id: item.id)
+                } else {
+                    detailItem = try await repository.mediaDetail(id: item.mediaItemId)
+                }
+            } catch {
+                notice = (error as? LocalizedError)?.errorDescription ?? "打开失败"
+            }
+        }
+    }
+
+    private func cancel(_ item: OutingHistoryItem) async {
+        guard !busy else { return }
+        busy = true
+        notice = ""
+        defer { busy = false }
+        do {
+            try await repository.abandonOuting(id: item.id)
+            notice = "已取消这次邀约"
+            await loadHistory()
+        } catch {
+            notice = (error as? LocalizedError)?.errorDescription ?? "操作失败"
+        }
+    }
+}
+
+/// 邀请记录卡——对齐安卓 OutingHistoryCard：照片背景 + 暖暗渐变遮罩 + 白字，
+/// 状态胶囊、尾行操作（取消邀约/补遗憾/查看或补记时光）、整卡可点击。
+/// iOS 客户端暂无 unfavorite 接口，故本卡不做收藏心形 toggle（见跨端差异记录）。
+private struct OutingHistoryCardView: View {
+    @Environment(\.mood) private var mood
+    let item: OutingHistoryItem
+    let busy: Bool
+    var onCancel: () -> Void
+    var onMakeUp: () -> Void
+    var isOpenable: Bool = false
+    var onOpen: () -> Void = {}
+    @State private var photo: UIImage?
+
+    private var hasPhoto: Bool {
+        !(item.imageUrl?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "").isEmpty
+    }
+    private var onPhoto: Bool { hasPhoto && photo != nil }
+    private var completed: Bool {
+        item.status == "accepted" && !(item.completedAt ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    private var canCancel: Bool {
+        (item.status == "accepted" && (item.completedAt ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) ||
+            (item.status == "pending" && item.role == "initiator")
+    }
+
+    var body: some View {
+        let nameColor = onPhoto ? Color.white : mood.accent
+        let actionColor = onPhoto ? Color.white.opacity(0.78) : mood.stone
+        let metaColor = onPhoto ? Color.white.opacity(0.7) : mood.stone
+        let meetColor = onPhoto ? Color.white.opacity(0.9) : mood.accent
+        let chip = chipColors()
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
                 Text(item.placeName)
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(mood.accent)
-                Spacer(minLength: 8)
-                Text(outingStatusLine(role: item.role, status: item.status))
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(item.status == "accepted" || item.status == "pending" ? mood.accent : mood.stone)
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(nameColor)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(outingStatusLine(role: item.role, status: item.status, completedAt: item.completedAt))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(chip.1)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(chip.0, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             if !item.area.isEmpty {
                 Text(item.area)
                     .font(.system(size: 13))
-                    .foregroundStyle(mood.stone)
-            }
-            if let whenText = OutingClock.label(item.meetAt) {
-                Text("见面 \(whenText)")
-                    .font(.system(size: 15))
-                    .foregroundStyle(mood.accent)
+                    .foregroundStyle(metaColor)
                     .padding(.top, 4)
             }
-            if let whenText = OutingClock.label(item.createdAt) {
-                Text("发起于 \(whenText)")
-                    .font(.system(size: 12))
-                    .foregroundStyle(mood.stone)
+            if !item.address.isEmpty {
+                Text(item.address)
+                    .font(.system(size: 11))
+                    .foregroundStyle(metaColor)
+                    .lineLimit(2)
+                    .padding(.top, 2)
+            }
+            if let meet = OutingClock.label(item.meetAt) {
+                Text("见面 \(meet)")
+                    .font(.system(size: 15))
+                    .foregroundStyle(meetColor)
+                    .padding(.top, 8)
+            }
+            HStack(spacing: 0) {
+                Text(OutingClock.label(item.createdAt).map { "发起于 \($0)" } ?? "")
+                    .font(.system(size: 11))
+                    .foregroundStyle(metaColor)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if canCancel {
+                    Button("取消邀约", action: onCancel)
+                        .font(.system(size: 14))
+                        .foregroundStyle(actionColor)
+                        .disabled(busy)
+                        .padding(.horizontal, 8)
+                }
+                if item.status == "cancelled" {
+                    Button("我们去把遗憾补上吧", action: onMakeUp)
+                        .font(.system(size: 14))
+                        .foregroundStyle(onPhoto ? Color.white : mood.accent)
+                        .disabled(busy)
+                        .padding(.horizontal, 8)
+                }
+                if completed {
+                    Text(item.mediaItemId.isEmpty ? "补记时光 ›" : "查看时光 ›")
+                        .font(.system(size: 11))
+                        .foregroundStyle(actionColor)
+                        .padding(.trailing, 4)
+                }
+            }
+            .padding(.top, 4)
+            if item.status == "cancelled", let resolved = OutingClock.label(item.resolvedAt) {
+                Text("取消于 \(resolved)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(metaColor)
+                    .padding(.top, 4)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(Color.white, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .padding(.horizontal, 18)
+        .padding(.vertical, 16)
+        .background {
+            ZStack {
+                Color.white
+                if hasPhoto, let photo {
+                    Image(uiImage: photo)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                }
+                if onPhoto {
+                    LinearGradient(
+                        colors: [Color.black.opacity(0.22), Color(hex: 0x4A2A32).opacity(0.55)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .onTapGesture {
+            if isOpenable, !busy { onOpen() }
+        }
+        .task(id: item.imageUrl) {
+            guard hasPhoto else { photo = nil; return }
+            photo = await SignedImageCache.shared.load(urlString: item.imageUrl, cacheKey: "outing-history-\(item.id)")
+        }
+    }
+
+    private func chipColors() -> (Color, Color) {
+        switch item.status {
+        case "accepted":
+            return (mood.soft, Color.white)
+        case "pending":
+            return (onPhoto ? Color.white.opacity(0.22) : mood.blush, onPhoto ? Color.white : mood.accent)
+        default:
+            return (onPhoto ? Color.black.opacity(0.28) : Color(hex: 0xEDE7E4), onPhoto ? Color.white.opacity(0.85) : mood.stone)
+        }
     }
 }
 
-private func outingStatusLine(role: String, status: String) -> String {
+private func outingStatusLine(role: String, status: String, completedAt: String?) -> String {
     switch status {
     case "pending": return role == "initiator" ? "等对方回应" : "等你回应"
-    case "accepted": return role == "initiator" ? "对方答应了" : "你答应了"
+    case "accepted":
+        if let completedAt, !completedAt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "已完成" }
+        return role == "initiator" ? "对方答应了" : "你答应了"
     case "declined": return role == "initiator" ? "对方下次再说" : "你说了下次再说"
-    case "cancelled": return role == "initiator" ? "你取消了" : "对方取消了"
+    case "cancelled": return "很遗憾，我们这次没有成行"
     default: return ""
     }
 }

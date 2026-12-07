@@ -4,9 +4,21 @@
 import { AppDialog, AppNav } from '../core/nav/AppNav'
 import { AppViewModel } from '../core/data/AppViewModel'
 import { Colors, CoupleMood, FontSizes, Radii, MoodPalette } from '../core/design/Theme'
-import { SoftTextField, LoverDateField } from '../core/design/SoftInputs'
+import { SoftTextField, LoverDateField, SoftPrimaryButton } from '../core/design/SoftInputs'
 import { MediaPicker } from '../core/media/MediaPicker'
-import { HereAddress, MediaFileInput, OutingHistoryItem, OutingInvite, OutingPlace, PendingOutingMemory } from '../core/model/Models'
+import {
+  HereAddress,
+  MediaEditStep,
+  MediaFileInput,
+  MediaItem,
+  MediaType,
+  OutingHistoryItem,
+  OutingInvite,
+  OutingPlace,
+  PendingOutingMemory,
+} from '../core/model/Models'
+import { relocateItem } from '../core/util/ListReorder'
+import { DateUtils } from '../core/util/DateUtils'
 import { geoLocationManager } from '@kit.LocationKit'
 import { abilityAccessCtrl, common } from '@kit.AbilityKit'
 import { i18n } from '@kit.LocalizationKit'
@@ -34,6 +46,26 @@ class StreetReading {
   coarse: boolean = false
 }
 
+/** 补记时光网格里的一格：已有 partId，或待上传的本地文件。 */
+class MemoryCell {
+  id: string = ''
+  url: string = ''
+  isVideo: boolean = false
+  partId: string = ''
+  file: MediaFileInput | null = null
+}
+
+/** 邀请记录页顶部筛选胶囊。 */
+class HistoryFilterChip {
+  key: string = ''
+  label: string = ''
+
+  constructor(key: string, label: string) {
+    this.key = key
+    this.label = label
+  }
+}
+
 export class OutingPageParams {
   mode: string = 'play'
   inviteId: string = ''
@@ -43,6 +75,8 @@ export class OutingPageParams {
   address: string = ''
   mediaDate: string = ''
   caption: string = ''
+  /** 地点照片，补记页顶部邀约卡背景（无图回退 blush） */
+  imageUrl: string = ''
 }
 
 @Entry
@@ -92,6 +126,7 @@ struct OutingPage {
   @State records: OutingHistoryItem[] = []
   @State historyReady: boolean = false
   @State historyFailed: boolean = false
+  @State historyFilter: string = 'all'
   @State busy: boolean = false
   @State message: string = ''
   @State placeName: string = ''
@@ -99,9 +134,10 @@ struct OutingPage {
   @State address: string = ''
   @State date: string = ''
   @State caption: string = ''
-  @State partIds: string[] = []
-  @State newCount: number = 0
-  private files: MediaFileInput[] = []
+  @State cells: MemoryCell[] = []
+  @State picking: boolean = false
+  @State imageUrl: string = ''
+  @State memoryPhotoLoaded: boolean = false
   private inviteId: string = ''
   private mediaId: string = ''
   private vm: AppViewModel = AppViewModel.getInstance()
@@ -120,6 +156,7 @@ struct OutingPage {
       this.address = params.address
       this.date = params.mediaDate
       this.caption = params.caption
+      this.imageUrl = params.imageUrl
       this.loadMemory()
       return
     }
@@ -175,7 +212,7 @@ struct OutingPage {
       const all = await this.vm.repository.outingHistory()
       const kept: OutingHistoryItem[] = []
       for (const item of all) {
-        if (item.status === 'pending' || item.status === 'accepted') {
+        if (item.status === 'pending' || item.status === 'accepted' || item.status === 'cancelled') {
           kept.push(item)
         }
       }
@@ -201,27 +238,36 @@ struct OutingPage {
     return this.fromFavorites && this.canPickFavorites()
   }
 
-  private historyStatus(item: OutingHistoryItem): string {
-    if (item.status === 'pending') {
-      return item.role === 'initiator' ? '等对方回应' : '等你回应'
-    }
-    if (item.status === 'accepted') {
-      return item.role === 'initiator' ? '对方答应了' : '你答应了'
-    }
-    if (item.status === 'declined') {
-      return item.role === 'initiator' ? '对方下次再说' : '你说了下次再说'
-    }
-    if (item.status === 'cancelled') {
-      return item.role === 'initiator' ? '你取消了' : '对方取消了'
-    }
-    return ''
+  /** 已完成邀约（accepted 且有 completedAt）才可整卡点击进时光/补记。 */
+  private isCompleted(item: OutingHistoryItem): boolean {
+    return item.status === 'accepted' && item.completedAt.length > 0
   }
 
-  private historyStatusColor(item: OutingHistoryItem): string {
-    if (item.status === 'accepted' || item.status === 'pending') {
-      return this.mood.accent
+  /** 记录页筛选：全部 / 我发起的 / 我被邀请的 / 遗憾未成行；对齐安卓 OutingHistoryScreen.shown。 */
+  private shownRecords(): OutingHistoryItem[] {
+    const shown: OutingHistoryItem[] = []
+    for (const item of this.records) {
+      if (this.historyFilter === 'mine' && item.role !== 'initiator') {
+        continue
+      }
+      if (this.historyFilter === 'theirs' && item.role !== 'recipient') {
+        continue
+      }
+      if (this.historyFilter === 'missed' && item.status !== 'cancelled') {
+        continue
+      }
+      shown.push(item)
     }
-    return this.mood.stone
+    return shown
+  }
+
+  private historyFilters(): HistoryFilterChip[] {
+    return [
+      new HistoryFilterChip('all', '全部'),
+      new HistoryFilterChip('mine', '我发起的'),
+      new HistoryFilterChip('theirs', '我被邀请的'),
+      new HistoryFilterChip('missed', '遗憾未成行'),
+    ]
   }
 
   private formatMeet(iso: string): string {
@@ -284,11 +330,7 @@ struct OutingPage {
   private async loadMemory(): Promise<void> {
     try {
       const item = await this.vm.repository.loadMedia(this.mediaId)
-      const ids: string[] = []
-      for (const part of item.assets) {
-        ids.push(part.id)
-      }
-      this.partIds = ids
+      this.cells = this.buildCells(item)
       if (this.caption.length === 0) {
         this.caption = item.caption
       }
@@ -300,8 +342,30 @@ struct OutingPage {
     }
   }
 
+  /** 已有素材 → Remote 格；对齐安卓 OutingMemoryScreen 的 cells 初始值。 */
+  private buildCells(item: MediaItem): MemoryCell[] {
+    const assets = MediaItem.sortedAssets(item)
+    const out: MemoryCell[] = []
+    for (let i = 0; i < assets.length; i++) {
+      const part = assets[i]
+      const c = new MemoryCell()
+      c.id = part.id.length > 0 ? part.id : `a_${i}_${part.assetId}`
+      c.partId = part.id
+      c.isVideo = part.type === MediaType.VIDEO
+      c.url = MediaItem.partUrl(part)
+      out.push(c)
+    }
+    return out
+  }
+
   private drawnPlace(): OutingPlace | null {
     for (const place of this.drawPool()) {
+      if (place.id === this.drawnId) {
+        return place
+      }
+    }
+    // 补遗憾/再去一次预选的地址可能不在当前筛选池里，回退到全量地点。
+    for (const place of this.places) {
       if (place.id === this.drawnId) {
         return place
       }
@@ -826,7 +890,7 @@ struct OutingPage {
           Text('邀请记录')
             .fontSize(FontSizes.headlineMedium)
             .fontColor(this.mood.accent)
-          Text('等对方回应，和已经答应的，会留在这里')
+          Text('等对方回应、已经答应，和答应后取消的，会留在这里')
             .fontSize(FontSizes.labelSmall)
             .fontColor(this.mood.stone)
         }
@@ -837,6 +901,28 @@ struct OutingPage {
       .width('100%')
       .alignItems(VerticalAlign.Center)
       .padding({ top: 4, bottom: 4 })
+
+      Scroll() {
+        Row({ space: 8 }) {
+          ForEach(this.historyFilters(), (chip: HistoryFilterChip) => {
+            Text(chip.label)
+              .fontSize(FontSizes.labelMedium)
+              .fontColor(this.historyFilter === chip.key ? Colors.white : this.mood.stone)
+              .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+              .backgroundColor(this.historyFilter === chip.key ? this.mood.soft : this.mood.softSurface)
+              .borderRadius(14)
+              .onClick(() => {
+                this.historyFilter = chip.key
+              })
+          }, (chip: HistoryFilterChip) => chip.key)
+        }
+      }
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .align(Alignment.Start)
+      .width('100%')
+      .margin({ top: 12 })
+
       if (!this.historyReady) {
         Column()
           .layoutWeight(1)
@@ -847,56 +933,40 @@ struct OutingPage {
           .width('100%')
           .textAlign(TextAlign.Center)
           .margin({ top: 48 })
-      } else if (this.records.length === 0) {
-        Text('还没有待确认或已成行的记录')
-          .fontSize(FontSizes.bodyLarge)
-          .fontColor(this.mood.stone)
-          .width('100%')
-          .textAlign(TextAlign.Center)
-          .margin({ top: 48 })
+      } else if (this.shownRecords().length === 0) {
+        Column({ space: 12 }) {
+          Image($r('app.media.lover_logo_full'))
+            .width(64)
+            .height(64)
+            .objectFit(ImageFit.Contain)
+            .opacity(0.14)
+            .rotate({ angle: 12 })
+          Text(this.records.length === 0 ? '还没有邀约记录' : '这个筛选下还没有记录')
+            .fontSize(FontSizes.bodyMedium)
+            .fontColor(this.mood.stone)
+            .textAlign(TextAlign.Center)
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Center)
+        .margin({ top: 48 })
       } else {
         Scroll() {
           Column({ space: 12 }) {
-            ForEach(this.records, (item: OutingHistoryItem) => {
-              Column() {
-                Row() {
-                  Text(item.placeName)
-                    .fontSize(FontSizes.bodyLarge)
-                    .fontColor(this.mood.accent)
-                    .layoutWeight(1)
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  Text(this.historyStatus(item))
-                    .fontSize(FontSizes.bodySmall)
-                    .fontColor(this.historyStatusColor(item))
-                    .margin({ left: 8 })
-                }
-                .width('100%')
-                .alignItems(VerticalAlign.Center)
-                if (item.area.length > 0) {
-                  Text(item.area)
-                    .fontSize(FontSizes.bodySmall)
-                    .fontColor(this.mood.stone)
-                    .margin({ top: 4 })
-                }
-                if (item.meetAt.length > 0) {
-                  Text(`见面 ${this.formatMeet(item.meetAt)}`)
-                    .fontSize(FontSizes.bodyMedium)
-                    .fontColor(this.mood.accent)
-                    .margin({ top: 8 })
-                }
-                if (item.createdAt.length > 0) {
-                  Text(`发起于 ${this.formatMeet(item.createdAt)}`)
-                    .fontSize(FontSizes.labelMedium)
-                    .fontColor(this.mood.stone)
-                    .margin({ top: 4 })
-                }
-              }
-              .width('100%')
-              .padding(16)
-              .backgroundColor(Colors.white)
-              .borderRadius(20)
-              .alignItems(HorizontalAlign.Start)
+            ForEach(this.shownRecords(), (item: OutingHistoryItem) => {
+              HistoryCard({
+                mood: this.mood,
+                item: item,
+                busy: this.busy,
+                onCancel: () => {
+                  this.confirmCancelHistory(item)
+                },
+                onMakeUp: () => {
+                  this.makeUpPlace(item.placeId)
+                },
+                onOpen: () => {
+                  this.openHistoryItem(item)
+                },
+              })
             }, (item: OutingHistoryItem) => item.id)
           }
           .width('100%')
@@ -1064,6 +1134,11 @@ struct OutingPage {
               address: item.address,
               imageUrl: this.planImage(item),
               note: this.planNote(item),
+              canComplete: item.mediaItemId.length === 0,
+              busy: this.busy,
+              onComplete: () => {
+                this.confirmCompletePlan(item)
+              },
             })
           }, (item: PendingOutingMemory) => item.id)
           Text(this.composing ? '收起' : '新建要约')
@@ -1246,47 +1321,236 @@ struct OutingPage {
     if (this.favoriteOffer) {
       this.favoriteOfferBody()
     } else {
-    Column({ space: 12 }) {
-      Text(this.placeName)
-        .fontSize(FontSizes.headlineMedium)
-        .fontColor(this.mood.accent)
-      if (this.area.length > 0) {
-        Text(this.area).fontSize(FontSizes.bodySmall).fontColor(this.mood.stone)
-      }
-      if (this.address.length > 0) {
-        Text(this.address).fontSize(FontSizes.bodySmall).fontColor(this.mood.stone)
-      }
-      LoverDateField({
-        mood: this.mood,
-        value: $date,
-        label: '日期',
-      })
-      SoftTextField({
-        mood: this.mood,
-        value: $caption,
-        label: '这一次',
-        placeholder: '想补一句就写在这里',
-      })
-      Text(`已有 ${this.partIds.length} 张，新选 ${this.newCount} 张`)
-        .fontSize(FontSizes.bodySmall)
-        .fontColor(this.mood.stone)
-      Text('添加照片或视频')
-        .fontColor(this.mood.soft)
-        .onClick(() => { void this.pickFiles() })
-      this.roseButton('完成这次时光', () => { void this.finish() })
-      Text('取消这次邀约')
-        .fontColor(this.mood.stone)
-        .width('100%')
-        .textAlign(TextAlign.Center)
-        .onClick(() => {
-          void this.run(async () => {
-            await this.vm.repository.abandonOuting(this.inviteId)
-            AppNav.back()
-          }, '已取消这次邀约')
+      Column({ space: 18 }) {
+        this.memoryHeaderCard()
+        if (this.cells.length === 0) {
+          this.memoryEmptyCard()
+        } else {
+          Column({ space: 8 }) {
+            Grid() {
+              ForEach(this.cells, (cell: MemoryCell) => {
+                GridItem() {
+                  Stack({ alignContent: Alignment.TopEnd }) {
+                    if (cell.url.length > 0) {
+                      Image(cell.url)
+                        .width('100%')
+                        .height('100%')
+                        .objectFit(ImageFit.Cover)
+                        .borderRadius(16)
+                    } else {
+                      Column()
+                        .width('100%')
+                        .height('100%')
+                        .borderRadius(16)
+                        .backgroundColor(this.mood.blush)
+                    }
+                    if (cell.isVideo) {
+                      Text('▶')
+                        .fontSize(14)
+                        .fontColor(Colors.white)
+                        .padding(6)
+                        .borderRadius(14)
+                        .backgroundColor('rgba(0,0,0,0.35)')
+                        .position({ x: '38%', y: '38%' })
+                    }
+                    if (this.canRemoveCell(cell)) {
+                      Text('×')
+                        .fontSize(14)
+                        .fontColor(Colors.white)
+                        .width(24)
+                        .height(24)
+                        .textAlign(TextAlign.Center)
+                        .borderRadius(12)
+                        .backgroundColor('rgba(0,0,0,0.45)')
+                        .margin({ top: 6, right: 6 })
+                        .onClick(() => this.removeCell(cell.id))
+                    }
+                    Text(`${this.cellIndex(cell.id)}`)
+                      .fontSize(11)
+                      .fontColor(Colors.white)
+                      .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+                      .borderRadius(6)
+                      .backgroundColor(this.mood.soft)
+                      .position({ x: 6, y: '78%' })
+                  }
+                  .width('100%')
+                  .aspectRatio(1)
+                  .clip(true)
+                }
+              }, (cell: MemoryCell) => cell.id)
+            }
+            .columnsTemplate('1fr 1fr 1fr')
+            .columnsGap(8)
+            .rowsGap(8)
+            .width('100%')
+            .editMode(this.cells.length > 1)
+            .supportAnimation(true)
+            .onItemDragStart((_event: ItemDragInfo, itemIndex: number) => {
+              return this.memoryDragPreview(itemIndex)
+            })
+            .onItemDrop((_event: ItemDragInfo, itemIndex: number, insertIndex: number, isSuccess: boolean) => {
+              this.onMemoryDrop(itemIndex, insertIndex, isSuccess)
+            })
+            if (this.cells.length > 1) {
+              Text('长按拖动可调整顺序')
+                .fontSize(FontSizes.bodySmall)
+                .fontColor(this.mood.stone)
+                .width('100%')
+            }
+            if (this.remaining() > 0) {
+              Text(this.picking ? '选择中…' : `继续添加（还可 ${this.remaining()} 项）`)
+                .fontSize(FontSizes.bodyMedium)
+                .fontColor(this.mood.soft)
+                .padding({ top: 4, bottom: 4 })
+                .onClick(() => { void this.pickMore() })
+            }
+          }
+          .width('100%')
+        }
+        SoftTextField({
+          mood: this.mood,
+          value: $caption,
+          label: '这一次想说…',
+          placeholder: '想补一句就写在这里',
+          maxLength: 200,
+          multiline: true,
+          areaHeight: 90,
         })
+        Column({ space: 6 }) {
+          LoverDateField({
+            mood: this.mood,
+            value: $date,
+            label: '记录日期',
+            maxDate: DateUtils.formatDate(new Date()),
+          })
+          Text('优先使用草稿日期，可手动修改')
+            .fontSize(FontSizes.bodySmall)
+            .fontColor(this.mood.stone)
+            .width('100%')
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+        SoftPrimaryButton({
+          mood: this.mood,
+          label: this.busy ? '完成中…' : '完成这次时光',
+          isEnabled: !this.busy && this.cells.length > 0,
+          onTap: () => { void this.finish() },
+        })
+        Button('删除这次时光记录')
+          .width('100%')
+          .height(48)
+          .borderRadius(22)
+          .backgroundColor(Colors.white)
+          .fontColor(Colors.error)
+          .border({ width: 1, color: 'rgba(196,92,92,0.5)' })
+          .enabled(!this.busy)
+          .onClick(() => { void this.deleteDraft() })
+      }
+      .width('100%')
+    }
+  }
+
+  /** 补记页顶部邀约卡：地点照片背景 + 暖暗渐变遮罩 + 白字（无图回退 blush）。 */
+  @Builder
+  memoryHeaderCard() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      if (this.imageUrl.length > 0) {
+        Image(this.imageUrl)
+          .width('100%')
+          .height('100%')
+          .objectFit(ImageFit.Cover)
+          .onComplete(() => { this.memoryPhotoLoaded = true })
+          .onError(() => { this.memoryPhotoLoaded = false })
+      }
+      if (this.imageUrl.length > 0 && this.memoryPhotoLoaded) {
+        Column()
+          .width('100%')
+          .height('100%')
+          .linearGradient({
+            angle: 180,
+            colors: [['rgba(0,0,0,0.22)', 0], ['rgba(74,42,50,0.55)', 1]],
+          })
+      }
+      Row({ space: 14 }) {
+        Stack({ alignContent: Alignment.Center }) {
+          Image($r('app.media.ic_place'))
+            .width(24)
+            .height(24)
+            .fillColor(this.onMemoryPhoto() ? Colors.white : this.mood.soft)
+        }
+        .width(52)
+        .height(52)
+        .borderRadius(26)
+        .backgroundColor(this.onMemoryPhoto() ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.7)')
+        Column({ space: 2 }) {
+          Text('去哪玩 · 待完成邀约')
+            .fontSize(FontSizes.labelSmall)
+            .fontColor(this.onMemoryPhoto() ? 'rgba(255,255,255,0.78)' : this.mood.soft)
+          Text(this.placeName)
+            .fontSize(FontSizes.titleMedium)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.onMemoryPhoto() ? Colors.white : this.mood.accent)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          if (this.area.length > 0) {
+            Text(this.area)
+              .fontSize(FontSizes.bodySmall)
+              .fontColor(this.onMemoryPhoto() ? 'rgba(255,255,255,0.7)' : this.mood.stone)
+          }
+          if (this.address.length > 0) {
+            Text(this.address)
+              .fontSize(FontSizes.labelSmall)
+              .fontColor(this.onMemoryPhoto() ? 'rgba(255,255,255,0.7)' : this.mood.stone)
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+      }
+      .width('100%')
+      .padding(20)
+      .alignItems(VerticalAlign.Center)
     }
     .width('100%')
+    .borderRadius(28)
+    .clip(true)
+    .backgroundColor(this.imageUrl.length > 0 ? Colors.white : 'rgba(255,233,230,0.65)')
+  }
+
+  private onMemoryPhoto(): boolean {
+    return this.imageUrl.length > 0 && this.memoryPhotoLoaded
+  }
+
+  /** 无素材时的空态添加卡。 */
+  @Builder
+  memoryEmptyCard() {
+    Column({ space: 12 }) {
+      Stack({ alignContent: Alignment.Center }) {
+        Text('＋')
+          .fontSize(28)
+          .fontColor(this.mood.soft)
+      }
+      .width(56)
+      .height(56)
+      .borderRadius(28)
+      .backgroundColor(this.mood.blush)
+      Text('添加照片或视频')
+        .fontSize(FontSizes.bodyLarge)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.mood.accent)
+      Text('最多 20 项，支持混选')
+        .fontSize(FontSizes.bodySmall)
+        .fontColor(this.mood.stone)
     }
+    .width('100%')
+    .height(180)
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+    .backgroundColor(this.mood.softSurface)
+    .borderRadius(28)
+    .border({ width: 1, color: this.mood.softOutline })
+    .onClick(() => { void this.pickMore() })
   }
 
   @Builder
@@ -1995,15 +2259,126 @@ struct OutingPage {
     return $r('app.media.outing_idle')
   }
 
-  private async pickFiles(): Promise<void> {
+  private remaining(): number {
+    return Math.max(0, 20 - this.cells.length)
+  }
+
+  private cellIndex(id: string): number {
+    for (let i = 0; i < this.cells.length; i++) {
+      if (this.cells[i].id === id) {
+        return i + 1
+      }
+    }
+    return 1
+  }
+
+  /** Remote 格需至少保留一张才能删；本地新选格随时可删。对齐安卓 canRemoveAt。 */
+  private canRemoveCell(cell: MemoryCell): boolean {
+    if (cell.file !== null) {
+      return true
+    }
+    return this.cells.length > 1
+  }
+
+  private removeCell(cellId: string): void {
+    let target: MemoryCell | null = null
+    for (let i = 0; i < this.cells.length; i++) {
+      if (this.cells[i].id === cellId) {
+        target = this.cells[i]
+        break
+      }
+    }
+    if (target === null || !this.canRemoveCell(target)) {
+      return
+    }
+    const next: MemoryCell[] = []
+    for (let i = 0; i < this.cells.length; i++) {
+      if (this.cells[i].id !== cellId) {
+        next.push(this.cells[i])
+      }
+    }
+    this.cells = next
+  }
+
+  private editSteps(): MediaEditStep[] {
+    const steps: MediaEditStep[] = []
+    for (let i = 0; i < this.cells.length; i++) {
+      const cell = this.cells[i]
+      const step = new MediaEditStep()
+      if (cell.file) {
+        step.file = cell.file
+      } else {
+        step.partId = cell.partId
+      }
+      steps.push(step)
+    }
+    return steps
+  }
+
+  @Builder
+  memoryDragPreview(index: number) {
+    Stack() {
+      if (index >= 0 && index < this.cells.length && this.cells[index].url.length > 0) {
+        Image(this.cells[index].url)
+          .width(96)
+          .height(96)
+          .objectFit(ImageFit.Cover)
+      }
+    }
+    .width(96)
+    .height(96)
+    .borderRadius(16)
+    .clip(true)
+    .backgroundColor(this.mood.blush)
+  }
+
+  private onMemoryDrop(from: number, insertIndex: number, isSuccess: boolean): void {
+    if (!isSuccess || insertIndex < 0 || from === insertIndex) {
+      return
+    }
+    this.cells = relocateItem(this.cells, from, insertIndex)
+  }
+
+  private localPreview(file: MediaFileInput): string {
+    const path = file.previewPath.length > 0 ? file.previewPath : file.cachePath
+    if (path.startsWith('file://') || path.startsWith('http') || path.startsWith('data:')) {
+      return path
+    }
+    return path.length > 0 ? `file://${path}` : ''
+  }
+
+  private async pickMore(): Promise<void> {
     if (this.picker === null) {
       this.message = '媒体选择器未初始化'
       return
     }
-    const picked = await this.picker.pickMedia(20, true)
-    const inputs = MediaPicker.toMediaInputs(picked)
-    this.files = inputs
-    this.newCount = inputs.length
+    if (this.picking || this.remaining() <= 0) {
+      return
+    }
+    this.picking = true
+    try {
+      const picked = await this.picker.pickMedia(this.remaining(), true)
+      const inputs = MediaPicker.toMediaInputs(picked)
+      if (inputs.length > 0) {
+        const next: MemoryCell[] = []
+        for (let i = 0; i < this.cells.length; i++) {
+          next.push(this.cells[i])
+        }
+        for (let i = 0; i < inputs.length; i++) {
+          const file = inputs[i]
+          const cell = new MemoryCell()
+          cell.id = file.draftId.length > 0 ? file.draftId : `new_${Date.now()}_${i}`
+          cell.file = file
+          cell.isVideo = file.isVideo
+          cell.url = this.localPreview(file)
+          next.push(cell)
+        }
+        this.cells = next
+      }
+    } catch (e) {
+      this.message = e instanceof Error ? e.message : '选择媒体失败'
+    }
+    this.picking = false
   }
 
   private async loadFavorites(): Promise<void> {
@@ -2042,12 +2417,12 @@ struct OutingPage {
   }
 
   private async finish(): Promise<void> {
-    if (this.partIds.length === 0 && this.files.length === 0) {
+    if (this.cells.length === 0) {
       this.message = '先补上一张照片或一段视频'
       return
     }
     await this.run(async () => {
-      await this.vm.repository.saveOutingMemory(this.mediaId, this.caption, this.date, this.partIds, this.files)
+      await this.vm.repository.updateMediaOrdered(this.mediaId, this.caption.trim(), this.date, this.editSteps())
       const done = await this.vm.repository.completeOuting(this.inviteId)
       const placeId = done.placeId ?? ''
       if (done.favorited === true || placeId.length === 0) {
@@ -2064,6 +2439,107 @@ struct OutingPage {
       this.favoriteOffer = true
     }, '这次时光已完成')
   }
+
+  /** 只删时光草稿（media_item），邀约保留；外键 on delete set null 自动清 media_item_id。 */
+  private async deleteDraft(): Promise<void> {
+    const ok = await AppDialog.confirm(
+      '删除这次时光记录？',
+      '只会删除这条时光草稿，邀约本身会保留，之后可以重新补记。',
+      '删除',
+      '再想想',
+    )
+    if (!ok) {
+      return
+    }
+    await this.run(async () => {
+      await this.vm.deleteMedia(this.mediaId)
+      await this.vm.repository.refreshOutingState(true)
+      AppNav.back()
+    }, '已删除这次时光记录')
+  }
+
+  /** 历史卡整卡点击：已完成且有时光→详情；已完成无时光→幂等补记草稿后打开补记页。 */
+  private openHistoryItem(item: OutingHistoryItem): void {
+    if (!this.isCompleted(item) || this.busy) {
+      return
+    }
+    if (item.mediaItemId.length > 0) {
+      AppNav.pushMediaDetail(item.mediaItemId)
+      return
+    }
+    void this.makeupThenOpen(item)
+  }
+
+  private async makeupThenOpen(item: OutingHistoryItem): Promise<void> {
+    if (this.busy) {
+      return
+    }
+    this.busy = true
+    this.message = ''
+    try {
+      const memory = await this.vm.repository.makeupOutingMemory(item.id)
+      const params = new OutingPageParams()
+      params.mode = 'memory'
+      params.inviteId = item.id
+      params.mediaId = memory.mediaItemId
+      params.placeName = memory.placeName.length > 0 ? memory.placeName : item.placeName
+      params.area = memory.area.length > 0 ? memory.area : item.area
+      params.address = memory.address.length > 0 ? memory.address : item.address
+      params.mediaDate = memory.mediaDate
+      params.caption = memory.caption.length > 0 ? memory.caption : memory.placeName
+      params.imageUrl = memory.imageUrl.length > 0 ? memory.imageUrl : item.imageUrl
+      this.historyOpen = false
+      AppNav.push('pages/OutingPage', params)
+    } catch (e) {
+      this.message = e instanceof Error ? e.message : '补记打开失败'
+    }
+    this.busy = false
+  }
+
+  private confirmCancelHistory(item: OutingHistoryItem): void {
+    const detail = item.status === 'pending'
+      ? '取消后会通知对方，这条邀约不再等待回应。'
+      : '取消后会通知对方，这次邀约的时光草稿也会一并删除。'
+    void (async () => {
+      const ok = await AppDialog.confirm('取消这次邀约？', detail, '取消邀约', '再想想')
+      if (!ok) {
+        return
+      }
+      await this.run(async () => {
+        await this.vm.repository.abandonOuting(item.id)
+        await this.loadHistory()
+      }, '已取消这次邀约')
+    })()
+  }
+
+  /** 补遗憾：关记录页、展开新建面板并预选该地址，可直接邀请 TA。 */
+  private makeUpPlace(placeId: string): void {
+    if (placeId.length === 0) {
+      return
+    }
+    this.historyOpen = false
+    this.composing = true
+    this.drawnId = placeId
+    this.message = ''
+  }
+
+  /** 已约定卡「完成」：二次确认后标记完成，从待完成收起；对齐安卓 completeTarget 对话框。 */
+  private confirmCompletePlan(item: PendingOutingMemory): void {
+    void (async () => {
+      const ok = await AppDialog.confirm(
+        '完成这次约定',
+        `「${item.placeName}」标记完成后会从待完成里收起，双方都不再看到这条待办。`,
+        '完成',
+        '再想想',
+      )
+      if (!ok) {
+        return
+      }
+      await this.run(async () => {
+        await this.vm.repository.completeOuting(item.id)
+      }, '这次约定已完成')
+    })()
+  }
 }
 
 @Component
@@ -2075,6 +2551,9 @@ struct AgreedPlanCard {
   @Prop address: string = ''
   @Prop imageUrl: string = ''
   @Prop note: string = ''
+  @Prop canComplete: boolean = false
+  @Prop busy: boolean = false
+  onComplete: () => void = () => {}
 
   build() {
     Stack({ alignContent: Alignment.BottomStart }) {
@@ -2106,12 +2585,33 @@ struct AgreedPlanCard {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .margin({ top: 6 })
-        if (this.detail().length > 0) {
-          Text(this.detail())
-            .fontSize(FontSizes.bodyMedium)
-            .fontColor('rgba(255,255,255,0.9)')
-            .maxLines(1)
-            .margin({ top: 6 })
+        if (this.detail().length > 0 || this.canComplete) {
+          Row() {
+            Text(this.detail())
+              .fontSize(FontSizes.bodyMedium)
+              .fontColor('rgba(255,255,255,0.9)')
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+            if (this.canComplete) {
+              Text('完成')
+                .fontSize(FontSizes.bodyMedium)
+                .fontColor(Color.White)
+                .padding({ left: 14, right: 14, top: 2, bottom: 2 })
+                .borderRadius(14)
+                .border({ width: 1, color: 'rgba(255,255,255,0.65)' })
+                .margin({ left: 8 })
+                .opacity(this.busy ? 0.5 : 1)
+                .onClick(() => {
+                  if (!this.busy) {
+                    this.onComplete()
+                  }
+                })
+            }
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          .margin({ top: 6 })
         }
         if (this.address.length > 0) {
           Text(this.address)
@@ -2149,5 +2649,226 @@ struct AgreedPlanCard {
       return `${this.whenText} · ${this.area}`
     }
     return this.whenText.length > 0 ? this.whenText : this.area
+  }
+}
+
+/**
+ * 邀请记录卡——对齐安卓 OutingHistoryCard：
+ * 照片背景 + 暖暗渐变遮罩 + 白字，状态胶囊、尾行操作（取消邀约/补遗憾/查看或补记时光）、整卡可点击。
+ * 鸿蒙客户端暂无 unfavorite 接口，故本卡不做收藏心形 toggle（见跨端差异记录）。
+ */
+@Component
+struct HistoryCard {
+  @Prop mood: MoodPalette = CoupleMood
+  @Prop item: OutingHistoryItem = new OutingHistoryItem()
+  @Prop busy: boolean = false
+  onCancel: () => void = () => {}
+  onMakeUp: () => void = () => {}
+  onOpen: () => void = () => {}
+  @State photoLoaded: boolean = false
+
+  build() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      if (this.item.imageUrl.length > 0) {
+        Image(this.item.imageUrl)
+          .width('100%')
+          .height('100%')
+          .objectFit(ImageFit.Cover)
+          .onComplete(() => {
+            this.photoLoaded = true
+          })
+          .onError(() => {
+            this.photoLoaded = false
+          })
+        if (this.onPhoto()) {
+          Column()
+            .width('100%')
+            .height('100%')
+            .linearGradient({
+              angle: 180,
+              colors: [['rgba(0,0,0,0.22)', 0], ['rgba(74,42,50,0.55)', 1]],
+            })
+        }
+      }
+      Column() {
+        Row({ space: 8 }) {
+          Text(this.item.placeName)
+            .fontSize(FontSizes.titleLarge)
+            .fontColor(this.nameColor())
+            .layoutWeight(1)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(this.statusLine())
+            .fontSize(FontSizes.labelMedium)
+            .fontColor(this.chipFg())
+            .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+            .backgroundColor(this.chipBg())
+            .borderRadius(12)
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+        if (this.item.area.length > 0) {
+          Text(this.item.area)
+            .fontSize(FontSizes.bodySmall)
+            .fontColor(this.metaColor())
+            .margin({ top: 4 })
+        }
+        if (this.item.address.length > 0) {
+          Text(this.item.address)
+            .fontSize(FontSizes.labelSmall)
+            .fontColor(this.metaColor())
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .margin({ top: 2 })
+        }
+        if (this.formatMeet(this.item.meetAt).length > 0) {
+          Text(`见面 ${this.formatMeet(this.item.meetAt)}`)
+            .fontSize(FontSizes.bodyMedium)
+            .fontColor(this.meetColor())
+            .margin({ top: 8 })
+        }
+        Row() {
+          Text(this.formatMeet(this.item.createdAt).length > 0 ? `发起于 ${this.formatMeet(this.item.createdAt)}` : '')
+            .fontSize(FontSizes.labelSmall)
+            .fontColor(this.metaColor())
+            .layoutWeight(1)
+          if (this.canCancel()) {
+            Text('取消邀约')
+              .fontSize(FontSizes.bodyMedium)
+              .fontColor(this.actionColor())
+              .padding({ left: 8, right: 8 })
+              .onClick(() => {
+                if (!this.busy) {
+                  this.onCancel()
+                }
+              })
+          }
+          if (this.item.status === 'cancelled') {
+            Text('我们去把遗憾补上吧')
+              .fontSize(FontSizes.bodyMedium)
+              .fontColor(this.onPhoto() ? Colors.white : this.mood.accent)
+              .padding({ left: 8, right: 8 })
+              .onClick(() => {
+                if (!this.busy) {
+                  this.onMakeUp()
+                }
+              })
+          }
+          if (this.isCompleted()) {
+            Text(this.item.mediaItemId.length > 0 ? '查看时光 ›' : '补记时光 ›')
+              .fontSize(FontSizes.labelSmall)
+              .fontColor(this.actionColor())
+              .padding({ right: 4 })
+          }
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+        .margin({ top: 4 })
+        if (this.item.status === 'cancelled' && this.formatMeet(this.item.resolvedAt).length > 0) {
+          Text(`取消于 ${this.formatMeet(this.item.resolvedAt)}`)
+            .fontSize(FontSizes.labelSmall)
+            .fontColor(this.metaColor())
+            .margin({ top: 4 })
+        }
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+      .padding({ left: 18, right: 18, top: 16, bottom: 16 })
+    }
+    .width('100%')
+    .backgroundColor(Colors.white)
+    .borderRadius(28)
+    .clip(true)
+    .onClick(() => {
+      if (this.isCompleted() && !this.busy) {
+        this.onOpen()
+      }
+    })
+  }
+
+  private onPhoto(): boolean {
+    return this.item.imageUrl.length > 0 && this.photoLoaded
+  }
+
+  private isCompleted(): boolean {
+    return this.item.status === 'accepted' && this.item.completedAt.length > 0
+  }
+
+  private canCancel(): boolean {
+    return (this.item.status === 'accepted' && this.item.completedAt.length === 0) ||
+      (this.item.status === 'pending' && this.item.role === 'initiator')
+  }
+
+  private nameColor(): string {
+    return this.onPhoto() ? Colors.white : this.mood.accent
+  }
+
+  private actionColor(): string {
+    return this.onPhoto() ? 'rgba(255,255,255,0.78)' : this.mood.stone
+  }
+
+  private metaColor(): string {
+    return this.onPhoto() ? 'rgba(255,255,255,0.7)' : this.mood.stone
+  }
+
+  private meetColor(): string {
+    return this.onPhoto() ? 'rgba(255,255,255,0.9)' : this.mood.accent
+  }
+
+  private chipBg(): string {
+    if (this.item.status === 'accepted') {
+      return this.mood.soft
+    }
+    if (this.item.status === 'pending') {
+      return this.onPhoto() ? 'rgba(255,255,255,0.22)' : this.mood.blush
+    }
+    return this.onPhoto() ? 'rgba(0,0,0,0.28)' : '#EDE7E4'
+  }
+
+  private chipFg(): string {
+    if (this.item.status === 'accepted') {
+      return Colors.white
+    }
+    if (this.item.status === 'pending') {
+      return this.onPhoto() ? Colors.white : this.mood.accent
+    }
+    return this.onPhoto() ? 'rgba(255,255,255,0.85)' : this.mood.stone
+  }
+
+  private statusLine(): string {
+    if (this.item.status === 'pending') {
+      return this.item.role === 'initiator' ? '等对方回应' : '等你回应'
+    }
+    if (this.item.status === 'accepted') {
+      if (this.item.completedAt.length > 0) {
+        return '已完成'
+      }
+      return this.item.role === 'initiator' ? '对方答应了' : '你答应了'
+    }
+    if (this.item.status === 'declined') {
+      return this.item.role === 'initiator' ? '对方下次再说' : '你说了下次再说'
+    }
+    if (this.item.status === 'cancelled') {
+      return '很遗憾，我们这次没有成行'
+    }
+    return ''
+  }
+
+  private formatMeet(iso: string): string {
+    if (iso.length === 0) {
+      return ''
+    }
+    const time = Date.parse(iso)
+    if (Number.isNaN(time)) {
+      return ''
+    }
+    const shanghai = new Date(time + 8 * 60 * 60 * 1000)
+    const month = shanghai.getUTCMonth() + 1
+    const day = shanghai.getUTCDate()
+    const hour = shanghai.getUTCHours()
+    const minute = shanghai.getUTCMinutes()
+    const hh = hour < 10 ? `0${hour}` : `${hour}`
+    const mm = minute < 10 ? `0${minute}` : `${minute}`
+    return `${month}月${day}日 ${hh}:${mm}`
   }
 }

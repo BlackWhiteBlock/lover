@@ -227,6 +227,13 @@ export interface JsonObject {
   placeName?: string | null
   assetCount?: number | null
   placeIds?: string[] | null
+  placeId?: string | null
+  completedAt?: string | null
+
+  // Media item 邀约元数据
+  origin?: string | null
+  outingMeetAt?: string | null
+  outingCompletedAt?: string | null
 }
 
 // Alias for JsonObject — used in fromJson signatures and API response types
@@ -424,6 +431,10 @@ export class MediaItem {
   createdAt: string = ''
   updatedAt: string = ''
   assets: MediaAssetPart[] = []
+  /** upload=手动添加；outing=去哪玩邀约来源（双方均可编辑） */
+  origin: string = 'upload'
+  outingMeetAt: string = ''
+  outingCompletedAt: string = ''
 
   get cover(): MediaAssetPart | null {
     if (this.assets.length === 0) return null
@@ -532,6 +543,9 @@ export class MediaItem {
     m.uploaderId = (obj.uploaderId as string | null) ?? null
     m.createdAt = (obj.createdAt as string) ?? ''
     m.updatedAt = (obj.updatedAt as string) ?? ''
+    m.origin = (obj.origin as string | null) ?? 'upload'
+    m.outingMeetAt = (obj.outingMeetAt as string | null) ?? ''
+    m.outingCompletedAt = (obj.outingCompletedAt as string | null) ?? ''
     const assetsArr = (obj.assets as JsonMap[]) ?? []
     m.assets = assetsArr.map((a) => MediaAssetPart.fromJson(a))
     return m
@@ -831,11 +845,17 @@ export class OutingHistoryItem {
   id: string = ''
   status: string = ''
   role: string = ''
+  placeId: string = ''
   placeName: string = ''
   area: string = ''
+  address: string = ''
   meetAt: string = ''
   createdAt: string = ''
   resolvedAt: string = ''
+  completedAt: string = ''
+  /** 已发布时光的 id；未完成或只有未发布补记草稿时为空串 */
+  mediaItemId: string = ''
+  imageUrl: string = ''
 
   static fromJson(json: JsonMap): OutingHistoryItem {
     const obj = json as JsonObject
@@ -843,11 +863,16 @@ export class OutingHistoryItem {
     item.id = (obj.id as string) ?? ''
     item.status = (obj.status as string) ?? ''
     item.role = (obj.role as string) ?? ''
+    item.placeId = (obj.placeId as string | null) ?? ''
     item.placeName = (obj.placeName as string) ?? ''
     item.area = (obj.area as string) ?? ''
+    item.address = (obj.address as string | null) ?? ''
     item.meetAt = (obj.meetAt as string | null) ?? ''
     item.createdAt = (obj.createdAt as string) ?? ''
     item.resolvedAt = (obj.resolvedAt as string | null) ?? ''
+    item.completedAt = (obj.completedAt as string | null) ?? ''
+    item.mediaItemId = (obj.mediaItemId as string | null) ?? ''
+    item.imageUrl = (obj.imageUrl as string | null) ?? ''
     return item
   }
 }
