@@ -673,7 +673,6 @@ fun AnniversaryComposeScreen(
                     }
                     Column {
                         Text("纪念类型", fontWeight = FontWeight.SemiBold, color = mood.accent)
-                        Text("年度会循环倒数，里程碑指向那天", style = MaterialTheme.typography.bodySmall, color = LocalMood.current.stone)
                     }
                 }
             }
@@ -746,7 +745,6 @@ fun AnniversaryEditScreen(
                     }
                     Column {
                         Text("纪念类型", fontWeight = FontWeight.SemiBold, color = mood.accent)
-                        Text("年度会循环倒数，里程碑指向那天", style = MaterialTheme.typography.bodySmall, color = LocalMood.current.stone)
                     }
                 }
             }

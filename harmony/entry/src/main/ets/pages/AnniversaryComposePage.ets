@@ -97,10 +97,6 @@ struct AnniversaryComposePage {
                 .fontFamily(Fonts.LATO)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(this.mood.accent)
-              Text('年度会循环倒数，里程碑指向那天')
-                .fontSize(FontSizes.bodySmall)
-                .fontFamily(Fonts.LATO)
-                .fontColor(this.mood.stone)
             }
             .alignItems(HorizontalAlign.Start)
           }

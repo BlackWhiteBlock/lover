@@ -2323,7 +2323,6 @@ struct AnniversaryEditor: View {
                     .background(.white.opacity(0.7), in: Circle())
                 VStack(alignment: .leading, spacing: 4) {
                     Text("纪念类型").font(.system(size: 16, weight: .semibold)).foregroundStyle(mood.accent)
-                    Text("年度会循环倒数，里程碑指向那天").font(.system(size: 13)).foregroundStyle(mood.stone)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
