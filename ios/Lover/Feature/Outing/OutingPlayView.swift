@@ -1405,6 +1405,9 @@ private struct OutingHistoryView: View {
     @State private var notice = ""
     @State private var cancelTarget: OutingHistoryItem?
     @State private var showCancel = false
+    @State private var favoriteIds: Set<String> = []
+    @State private var unfavTarget: OutingHistoryItem?
+    @State private var showUnfavorite = false
     @State private var detailItem: MediaItem?
     @State private var makeup: PendingOutingMemory?
 
@@ -1488,7 +1491,9 @@ private struct OutingHistoryView: View {
                                 onCancel: { cancelTarget = item; showCancel = true },
                                 onMakeUp: { onMakeUp(item.placeId) },
                                 isOpenable: isCompleted(item),
-                                onOpen: { openHistoryItem(item) }
+                                onOpen: { openHistoryItem(item) },
+                                favorited: favoriteIds.contains(item.placeId),
+                                onToggleFavorite: { toggleFavorite(item) }
                             )
                         }
                     }
@@ -1519,6 +1524,14 @@ private struct OutingHistoryView: View {
             Text(target.status == "pending"
                  ? "取消后会通知对方，这条邀约不再等待回应。"
                  : "取消后会通知对方，这次邀约的时光草稿也会一并删除。")
+        }
+        .alert("取消喜欢这个地址？", isPresented: $showUnfavorite, presenting: unfavTarget) { target in
+            Button("先留着", role: .cancel) {}
+            Button("取消喜欢") {
+                Task { await dropFavorite(target.placeId) }
+            }
+        } message: { _ in
+            Text("取消后它会从我们喜欢的地址里移除，不影响已有的邀约记录。")
         }
         .fullScreenCover(item: $detailItem, onDismiss: { Task { await loadHistory() } }) { item in
             MediaDetailSheet(item: item)
@@ -1555,7 +1568,48 @@ private struct OutingHistoryView: View {
         } catch {
             failed = true
         }
+        // 收藏集合失败静默保留旧值（对齐安卓 refreshFavorites 的 runCatching）。
+        if let places = try? await repository.favoriteOutingPlaces() {
+            favoriteIds = Set(places.map(\.id))
+        }
         ready = true
+    }
+
+    /// 收藏心形：未收藏直接收进；已收藏先弹确认（对齐安卓 onToggleFavorite）。
+    private func toggleFavorite(_ item: OutingHistoryItem) {
+        guard !busy else { return }
+        if favoriteIds.contains(item.placeId) {
+            unfavTarget = item
+            showUnfavorite = true
+        } else {
+            Task { await keepFavorite(item.placeId) }
+        }
+    }
+
+    private func keepFavorite(_ placeId: String) async {
+        busy = true
+        notice = ""
+        defer { busy = false }
+        do {
+            try await repository.favoriteOutingPlace(placeId: placeId)
+            favoriteIds.insert(placeId)
+            notice = "已收进我们喜欢的地址"
+        } catch {
+            notice = (error as? LocalizedError)?.errorDescription ?? "操作失败"
+        }
+    }
+
+    private func dropFavorite(_ placeId: String) async {
+        busy = true
+        notice = ""
+        defer { busy = false }
+        do {
+            try await repository.unfavoriteOutingPlace(placeId: placeId)
+            favoriteIds.remove(placeId)
+            notice = "已移出我们喜欢的地址"
+        } catch {
+            notice = (error as? LocalizedError)?.errorDescription ?? "操作失败"
+        }
     }
 
     /// 整卡点击：已完成且有时光→详情；已完成无时光→幂等补记草稿后打开补记页（对齐安卓 onOpen）。
@@ -1593,8 +1647,7 @@ private struct OutingHistoryView: View {
 }
 
 /// 邀请记录卡——对齐安卓 OutingHistoryCard：照片背景 + 暖暗渐变遮罩 + 白字，
-/// 状态胶囊、尾行操作（取消邀约/补遗憾/查看或补记时光）、整卡可点击。
-/// iOS 客户端暂无 unfavorite 接口，故本卡不做收藏心形 toggle（见跨端差异记录）。
+/// 状态胶囊、尾行操作（取消邀约/补遗憾/查看或补记时光/收藏心形）、整卡可点击。
 private struct OutingHistoryCardView: View {
     @Environment(\.mood) private var mood
     let item: OutingHistoryItem
@@ -1603,6 +1656,8 @@ private struct OutingHistoryCardView: View {
     var onMakeUp: () -> Void
     var isOpenable: Bool = false
     var onOpen: () -> Void = {}
+    var favorited: Bool = false
+    var onToggleFavorite: () -> Void = {}
     @State private var photo: UIImage?
 
     private var hasPhoto: Bool {
@@ -1680,6 +1735,17 @@ private struct OutingHistoryCardView: View {
                         .font(.system(size: 11))
                         .foregroundStyle(actionColor)
                         .padding(.trailing, 4)
+                }
+                if completed && !item.placeId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button(action: onToggleFavorite) {
+                        Image(systemName: favorited ? "heart.fill" : "heart")
+                            .font(.system(size: 20))
+                            .foregroundStyle(favorited ? (onPhoto ? Color.white : mood.soft) : actionColor)
+                            .frame(width: 32, height: 32)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(busy)
+                    .accessibilityLabel(favorited ? "取消喜欢" : "收进喜欢")
                 }
             }
             .padding(.top, 4)

@@ -1017,18 +1017,30 @@ struct ProfilePage: View {
         .alert(confirmTitle, isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } })) {
             if confirm == "cancel" {
                 Button("先留着", role: .cancel) { confirm = nil }
-                Button("收回申请") { Task { await confirmAction() } }
+                Button("收回申请") {
+                    let action = confirm
+                    Task { await confirmAction(action) }
+                }
             } else if confirm == "confirm" {
                 Button("我们继续") { Task { await rejectUnbind() } }
-                Button("答应分开", role: .destructive) { Task { await confirmAction() } }
+                Button("答应分开", role: .destructive) {
+                    let action = confirm
+                    Task { await confirmAction(action) }
+                }
             } else if confirm == "delete" {
                 Button("取消", role: .cancel) { confirm = nil }
-                Button("注销", role: .destructive) { Task { await confirmAction() } }
+                Button("注销", role: .destructive) {
+                    let action = confirm
+                    Task { await confirmAction(action) }
+                }
             } else if confirm == "delete-blocked" {
                 Button("知道了", role: .cancel) { confirm = nil }
             } else {
                 Button("取消", role: .cancel) { confirm = nil }
-                Button("确认") { Task { await confirmAction() } }
+                Button("确认") {
+                    let action = confirm
+                    Task { await confirmAction(action) }
+                }
             }
         } message: {
             Text(confirmMessage)
@@ -1203,8 +1215,8 @@ struct ProfilePage: View {
         }
     }
 
-    private func confirmAction() async {
-        let action = confirm
+    /// action 必须在按钮闭包里同步捕获：alert 收起会先把 confirm 置 nil，Task 里再读就丢了。
+    private func confirmAction(_ action: String?) async {
         confirm = nil
         await run {
             switch action {
@@ -1339,18 +1351,30 @@ private struct AccountSettingsPage: View {
         .alert(confirmTitle, isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } })) {
             if confirm == "cancel" {
                 Button("先留着", role: .cancel) { confirm = nil }
-                Button("收回申请") { Task { await applyConfirm() } }
+                Button("收回申请") {
+                    let action = confirm
+                    Task { await applyConfirm(action) }
+                }
             } else if confirm == "confirm" {
                 Button("我们继续") { Task { await keepTogether() } }
-                Button("答应分开", role: .destructive) { Task { await applyConfirm() } }
+                Button("答应分开", role: .destructive) {
+                    let action = confirm
+                    Task { await applyConfirm(action) }
+                }
             } else if confirm == "delete" {
                 Button("取消", role: .cancel) { confirm = nil }
-                Button("注销", role: .destructive) { Task { await applyConfirm() } }
+                Button("注销", role: .destructive) {
+                    let action = confirm
+                    Task { await applyConfirm(action) }
+                }
             } else if confirm == "delete-blocked" {
                 Button("知道了", role: .cancel) { confirm = nil }
             } else {
                 Button("取消", role: .cancel) { confirm = nil }
-                Button("确认") { Task { await applyConfirm() } }
+                Button("确认") {
+                    let action = confirm
+                    Task { await applyConfirm(action) }
+                }
             }
         } message: {
             Text(confirmMessage)
@@ -1389,8 +1413,8 @@ private struct AccountSettingsPage: View {
         .background(mood.softSurface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
-    private func applyConfirm() async {
-        let action = confirm
+    /// action 必须在按钮闭包里同步捕获：alert 收起会先把 confirm 置 nil，Task 里再读就丢了。
+    private func applyConfirm(_ action: String?) async {
         confirm = nil
         do {
             switch action {

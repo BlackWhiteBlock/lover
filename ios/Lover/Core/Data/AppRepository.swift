@@ -69,8 +69,9 @@ final class AppRepository {
     var pendingMediaUploads: [PendingMediaUpload] = []
     var mediaUploadTasks: [UUID: Task<Void, Never>] = [:]
 
-    init() {
-        api = APIClient(sessionStore: session)
+    /// 默认自建 APIClient；测试可注入带 stub 会话的实例，行为不变。
+    init(api: APIClient? = nil) {
+        self.api = api ?? APIClient(sessionStore: session)
     }
 
     func bootstrap() async {

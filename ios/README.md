@@ -8,7 +8,7 @@ SwiftUI 工程，界面与交互对齐安卓 `android/app/src/main/java/com/love
 
 首次签名：Target → Signing & Capabilities 里选中你的 Team。只跑模拟器时，个人团队即可。
 
-最低系统 iOS 17。Bundle ID `com.lover.app`。
+最低系统 iOS 17。Bundle ID `com.loverlyy.app`。
 
 ## 后端地址
 

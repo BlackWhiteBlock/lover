@@ -77,4 +77,37 @@
 - 验收结果：启动按 6.8 秒花瓣合心。时光编辑可长按拖动排序并按这个顺序提交。封存信打开后先播信封掀开，再显示正文。已绑定用户的空间页有可拖动浮球，松手吸边。登录页先显示一键登录，短信收在「其他手机号 / 验证码登录」后面。
 - divergence：仓库里没有阿里云 iOS SDK 二进制。未把 `ATAuthSDK.framework` 加进 Xcode 时，按钮是「本机号码一键登录（暂不可用）」，短信表单会展开。后端已接受 `platform=ios` 和 `PNVS_IOS_SDK_SECRET`。绑定转场仍是玫瑰色遮罩。视频封面生成失败时，这条视频会按后端规则保存失败并提示。本机没有 Xcode，未编译。
 
+## 邀约记录卡收藏心形 + 对齐 fixture 测试 — 2026-12-07
+
+- 安卓参考：`OutingScreen.kt` 的 `OutingHistoryCard` 心形与取消喜欢弹层、`OutingViewModel.kt` keepFavorite/dropFavorite、`ApiService.kt` favorite/unfavorite、`MainScreen.kt` 信封角标兜底、`AssetUploader.kt` 上传文案、`AppRepository.addMediaBatch` 不重复创建
+- iOS 主要文件：`APIClient.swift`（unfavoriteOutingPlace，DELETE）、`ContentRepository.swift`、`OutingPlayView.swift`（OutingHistoryView/OutingHistoryCardView）、`AppRepository.swift`（可注入 api 的 init，行为不变）、`LoverTests/AlignmentFixtureTests.swift`
+- 验收结果：已完成邀约卡（accepted + completedAt + placeId 非空）显示 32pt 心形；未收藏点按 POST 收进并提示「已收进我们喜欢的地址」，已收藏先弹「取消喜欢这个地址？」确认（确认「取消喜欢」/取消「先留着」）再 DELETE 并提示「已移出我们喜欢的地址」。命令行 `xcodebuild build` 与 `build-for-testing`（Xcode 27.2，generic/platform=iOS Simulator，免签名）均通过。fixture 测试覆盖：信封角标本地未拆兜底、上传 413/size/mime 按图片视频区分文案、第二文件上传失败时 createMedia 从未发出且上传卡移除、favorite POST / unfavorite DELETE 合同。
+- 更正：此前多条切片记录的「本机没有 Xcode，未编译」已过时——工程已在用户本机 Xcode 编译并调试；本轮命令行回归编译亦通过。模拟器 runtime 尚未安装，测试执行与点按验收待后续。
+- divergence：无新增。心形用 SF Symbols `heart.fill`/`heart` 等价安卓 Material Favorite/FavoriteBorder；确认弹层用 SwiftUI alert，按钮着色随系统（文案与行为一致）。
+- 后续升级切片（本轮不做，按优先级）：
+  1. 极光 iOS SDK 集成（需 SDK 包与 AppKey；当前推送登记为空操作）
+  2. `FeedScreens.swift`（约 2800 行）按页面拆分重构
+  3. PR #3/#4/#5/#6/#7 的 iOS 模拟器/真机验收
+  4. 一键登录真机验收（需后端 `PNVS_IOS_SDK_SECRET`）
+  5. 纪念日封面创建/替换/移除（按规则先补安卓，再移植 iOS）
+  6. 安装模拟器 runtime 后运行 `AlignmentFixtureTests` 与 smoke
+
+## 修复退出登录/注销等确认弹层无动作 — 2026-12-07
+
+- 安卓参考：`MainScreen.kt` 账号页与「我们」页的 confirm 弹层（点击确认后执行 logout/delete/unbinding）
+- iOS 主要文件：`FeedScreens.swift`（ProfilePage.confirmAction、AccountSettingsPage.applyConfirm 及两处 alert 按钮）
+- 问题：用户报告「我们 → 账号 → 退出登录 → 确认」后没有退出。根因是 SwiftUI alert 按钮里 `Task { await applyConfirm() }` 异步读 `confirm`，而 alert 收起时绑定 setter 已先把 `confirm` 置 nil，Task 执行时读到 nil 走 default 分支，操作被静默吞掉。同模式影响注销账号、答应分开、收回申请。
+- 修复：在按钮闭包里同步捕获 `let action = confirm` 再传入 `confirmAction(_:)` / `applyConfirm(_:)`；弹层文案与行为不变。`OutingPlayView` 取消喜欢弹层用 `presenting:` 传值，不受此问题影响。
+- 验收结果：命令行 `xcodebuild build`（generic/platform=iOS Simulator，免签名）通过；退出后 `SessionStore.clearSession` 清空 token，`RootView` 切回登录页的逻辑已核对。真机点按验收待用户在 Xcode 运行确认。
+- divergence：无新增（纯 iOS 实现缺陷修复，行为向安卓对齐）。
+
+## 修复首页「玩」悬浮球拖动变形 — 2026-12-07
+
+- 安卓参考：`OutingScreen.kt` `OutingEntryBall`（offset 管位置、graphicsLayer 管缩放/旋转，两者分离）
+- iOS 主要文件：`OutingEntryBall.swift`（BallCanvas.pan / place）
+- 问题：用户报告拖动悬浮球时形状变成各种形状。根因是 transform（1.12 缩放 + ±8° 旋转）非 identity 时读写 `ball.frame`：读到的是随旋转角变化的外接矩形，写回又拉伸 bounds，每帧互相污染导致球体变形。
+- 修复：拖动与吸边定位全部改用 `ball.center`（不受 transform 影响），bounds 恒定 56×56；吸边判定与 yFraction 改从 center 推导逻辑原点，与安卓 dragX/dragY 语义一致。缩放、倾斜、吸边弹簧、发光呼吸等视觉行为不变。
+- 验收结果：命令行 `xcodebuild build`（generic/platform=iOS Simulator，免签名）通过；真机拖动验收待用户在 Xcode 运行确认。
+- divergence：无新增。
+
 

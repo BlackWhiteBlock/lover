@@ -95,23 +95,23 @@ final class BallCanvas: UIView {
         case .began:
             dragging = true
             refreshGlow()
-            dragOrigin = ball.frame.origin
+            // transform 非 identity 时 frame 是未定义的外接矩形，定位一律用 center（对齐安卓 offset 与 graphicsLayer 分离）。
+            dragOrigin = ball.center
             UIView.animate(withDuration: 0.15) { self.ball.transform = CGAffineTransform(scaleX: 1.12, y: 1.12) }
         case .changed:
             let translation = gesture.translation(in: self)
             let limits = limits()
-            var frame = ball.frame
-            frame.origin.x = min(limits.maxX, max(limits.minX, dragOrigin.x + translation.x))
-            frame.origin.y = min(limits.maxY, max(limits.minY, dragOrigin.y + translation.y))
-            ball.frame = frame
+            let x = min(limits.maxX, max(limits.minX, dragOrigin.x - 28 + translation.x))
+            let y = min(limits.maxY, max(limits.minY, dragOrigin.y - 28 + translation.y))
+            ball.center = CGPoint(x: x + 28, y: y + 28)
             syncGlowFrame()
             let angle = min(8, max(-8, translation.x / 28)) * .pi / 180
             ball.transform = CGAffineTransform(scaleX: 1.12, y: 1.12).rotated(by: angle)
         case .ended, .cancelled:
             let limits = limits()
-            anchorRight = ball.frame.minX >= (limits.minX + limits.maxX) / 2
+            anchorRight = ball.center.x - 28 >= (limits.minX + limits.maxX) / 2
             let span = max(1, limits.maxY - limits.minY)
-            yFraction = min(1, max(0, (ball.frame.minY - limits.minY) / span))
+            yFraction = min(1, max(0, (ball.center.y - 28 - limits.minY) / span))
             UserDefaults.standard.set(anchorRight, forKey: "lover.outing.anchorRight")
             UserDefaults.standard.set(Double(yFraction), forKey: "lover.outing.yFraction")
             dragging = false
@@ -137,9 +137,10 @@ final class BallCanvas: UIView {
     private func place(animated: Bool) {
         let limits = limits()
         let span = max(0, limits.maxY - limits.minY)
-        ball.frame.origin = CGPoint(
-            x: anchorRight ? limits.maxX : limits.minX,
-            y: limits.minY + span * min(1, max(0, yFraction))
+        // 用 center 定位：吸边动画期间 transform 正在归位，写 frame 会再次拉伸 bounds。
+        ball.center = CGPoint(
+            x: (anchorRight ? limits.maxX : limits.minX) + 28,
+            y: limits.minY + span * min(1, max(0, yFraction)) + 28
         )
         syncGlowFrame()
         _ = animated

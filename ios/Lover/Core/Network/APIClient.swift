@@ -210,6 +210,11 @@ final class APIClient {
         _ = try await sendJSON(DiscardBody.self, method: "POST", path: "api/outings/favorite-places", body: Body(placeId: placeId))
     }
 
+    /// 对齐安卓 `ApiService.unfavoriteOutingPlace`：DELETE 真实发出，不退化成其他方法。
+    func unfavoriteOutingPlace(placeId: String) async throws {
+        _ = try await sendJSON(DiscardBody.self, method: "DELETE", path: "api/outings/favorite-places/\(placeId)", body: Optional<String>.none)
+    }
+
     func abandonOuting(id: String) async throws {
         _ = try await sendJSON(DiscardBody.self, method: "DELETE", path: "api/outings/\(id)", body: Optional<String>.none)
     }

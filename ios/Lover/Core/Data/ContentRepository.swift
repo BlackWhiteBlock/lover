@@ -520,6 +520,10 @@ extension AppRepository {
         try await api.favoriteOutingPlace(placeId: placeId)
     }
 
+    func unfavoriteOutingPlace(placeId: String) async throws {
+        try await api.unfavoriteOutingPlace(placeId: placeId)
+    }
+
     private func signCovers(_ items: [MediaItem]) async -> [MediaItem] {
         var copy = items
         for index in copy.indices {
