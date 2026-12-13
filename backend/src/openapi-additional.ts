@@ -177,6 +177,17 @@ export const additionalOpenApiPaths = {
       responses: { '201': json },
     },
   },
+  '/api/qiniu/censor/callback/{token}': {
+    post: {
+      summary: '七牛增量审核回调',
+      parameters: [{ name: 'token', in: 'path', required: true, schema: { type: 'string' } }],
+      responses: { '200': json },
+    },
+  },
+  '/api/admin/censor-records': ok('图片审核记录'),
+  '/api/admin/censor-records/{id}': ok('图片审核详情'),
+  '/api/admin/censor-records/{id}/takedown': ok('确认违规并下架', 'post'),
+  '/api/admin/censor-records/{id}/dismiss': ok('把审核记录标为误报', 'post'),
   '/api/admin/feedback': ok('查询寄来的意见'),
   '/api/admin/feedback/{id}/status': withId('更新工单状态', ['post']),
   '/api/admin/quotes': {

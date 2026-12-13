@@ -44,3 +44,4 @@
 \ir migrations/036_push_ios.sql
 \ir migrations/037_outing_accepted_at.sql
 \ir migrations/038_outing_limits_and_completed.sql
+\ir migrations/039_qiniu_censor_records.sql

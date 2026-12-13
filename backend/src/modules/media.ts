@@ -664,11 +664,14 @@ async function hydrateMediaItems(context: AppContext, rows: MediaRow[]) {
   if (!rows.length) return [];
   const ids = rows.map((row) => row.id);
   const assets = await context.db.query<MediaAssetRow>(
-    `select id, media_item_id as "mediaItemId", sort_order as "sortOrder", type,
-            asset_id as "assetId", thumbnail_asset_id as "thumbnailAssetId"
-     from media_item_assets
-     where media_item_id = any($1::uuid[])
-     order by media_item_id, sort_order`,
+    `select mia.id, mia.media_item_id as "mediaItemId", mia.sort_order as "sortOrder", mia.type,
+            mia.asset_id as "assetId",
+            case when thumb.status = 'ready' then mia.thumbnail_asset_id else null end as "thumbnailAssetId"
+     from media_item_assets mia
+     join media_assets asset on asset.id = mia.asset_id and asset.status = 'ready'
+     left join media_assets thumb on thumb.id = mia.thumbnail_asset_id
+     where mia.media_item_id = any($1::uuid[])
+     order by mia.media_item_id, mia.sort_order`,
     [ids],
   );
   // 邀约来源与约定/完成时间：供时光卡展示与客户端解锁双方编辑

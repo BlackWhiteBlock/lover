@@ -42,6 +42,8 @@ const envSchema = z.object({
   QINIU_DOWNLOAD_DOMAIN: z.string().default(''),
   QINIU_DOWNLOAD_EXPIRES_SECONDS: z.coerce.number().int().min(60).max(86400).default(3600),
   QINIU_IMAGE_THUMB_FOP: z.string().default('imageMogr2/auto-orient/thumbnail/800x/format/webp/quality/75'),
+  // 七牛增量审核回调地址里的密钥。空着则回调接口关闭。
+  QINIU_CENSOR_CALLBACK_TOKEN: z.string().default(''),
   PUBLIC_BASE_URL: z.preprocess(normalizePublicBaseUrl, z.string().url()),
   CORS_ORIGIN: z.string().default('http://localhost:5173'),
   LOG_LEVEL: z.string().default('info'),
@@ -164,6 +166,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
         downloadDomain: normalizeDomain(value.QINIU_DOWNLOAD_DOMAIN),
         downloadExpiresSeconds: value.QINIU_DOWNLOAD_EXPIRES_SECONDS,
         imageThumbFop: value.QINIU_IMAGE_THUMB_FOP.replace(/^\?/, ''),
+        censorCallbackToken: value.QINIU_CENSOR_CALLBACK_TOKEN.trim(),
       },
     },
     publicBaseUrl: value.PUBLIC_BASE_URL.replace(/\/+$/, ''),

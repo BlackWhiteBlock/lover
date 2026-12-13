@@ -51,6 +51,12 @@ const routes: RouteRecordRaw[] = [
     path: '/feedback',
   },
   {
+    component: () => import('#/views/lover/censor/index.vue'),
+    meta: { icon: 'lucide:shield-alert', order: 57, title: '图片审核' },
+    name: 'CensorRecords',
+    path: '/censor-records',
+  },
+  {
     component: () => import('#/views/lover/review-login/index.vue'),
     meta: { icon: 'lucide:key-round', order: 56, title: '审核账号' },
     name: 'ReviewLogin',

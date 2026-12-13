@@ -45,6 +45,7 @@ TRUNCATE TABLE
   couple_bind_requests,
   couple_links,
   couple_members,
+  qiniu_censor_records,
   media_assets,
   auth_sessions,
   sms_codes,

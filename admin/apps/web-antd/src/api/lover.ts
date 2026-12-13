@@ -441,6 +441,50 @@ export function updateFeedbackStatus(id: string, status: FeedbackStatus) {
   return requestClient.post<FeedbackTicket>(`/admin/feedback/${id}/status`, { status });
 }
 
+export type CensorView = 'all' | 'block' | 'dismissed' | 'pass' | 'pending' | 'review' | 'taken_down';
+
+export interface CensorScene {
+  label: string | null;
+  scene: string;
+  score: number | null;
+  suggestion: string;
+}
+
+export interface CensorRecord {
+  assetId: string | null;
+  createdAt: string;
+  disabledByQiniu: boolean;
+  handleStatus: string;
+  id: string;
+  inputKey: string;
+  ownerId: string | null;
+  ownerNickname: string | null;
+  ownerPhone: string | null;
+  previewUrl: string | null;
+  scenes: CensorScene[];
+  suggestion: string;
+  usages: string[];
+  raw?: unknown;
+}
+
+export function listCensorRecords(view: CensorView = 'pending') {
+  return requestClient.get<{ items: CensorRecord[] }>('/admin/censor-records', {
+    params: { view },
+  });
+}
+
+export function getCensorRecord(id: string) {
+  return requestClient.get<CensorRecord>(`/admin/censor-records/${id}`);
+}
+
+export function takedownCensorRecord(id: string) {
+  return requestClient.post<CensorRecord>(`/admin/censor-records/${id}/takedown`);
+}
+
+export function dismissCensorRecord(id: string) {
+  return requestClient.post<CensorRecord>(`/admin/censor-records/${id}/dismiss`);
+}
+
 export function getLegalLinks() {
   return requestClient.get<LegalLinks>('/admin/legal-links');
 }
