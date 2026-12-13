@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
+import { readXlsxTable, writeXlsxTable } from './xlsx-table.js';
 import type { Database } from './db.js';
 import { badRequest } from './errors.js';
 import { ensureOutingCityArea } from './outing-cities.js';
@@ -55,16 +55,10 @@ type DraftRow = PlaceImportRow & {
 const ASPECT = 16 / 9;
 
 export async function buildPlaceImportTemplate() {
-  const workbook = new ExcelJS.Workbook();
-  const sheet = workbook.addWorksheet('地点');
-  sheet.addRow([...COLUMNS, NOTE_COLUMN]);
-  sheet.addRow(['南京', '玄武湖', '经典必游', '玄武区', '玄武巷1号', '沿湖走走', 1, '', '01_玄武湖.jpg', '景区周一闭馆，入园需要预约']);
-  sheet.getRow(1).font = { bold: true };
-  sheet.columns.forEach((column) => {
-    column.width = 18;
-  });
-  const buffer = await workbook.xlsx.writeBuffer();
-  return Buffer.from(buffer);
+  return writeXlsxTable([
+    [...COLUMNS, NOTE_COLUMN],
+    ['南京', '玄武湖', '经典必游', '玄武区', '玄武巷1号', '沿湖走走', '1', '', '01_玄武湖.jpg', '景区周一闭馆，入园需要预约'],
+  ]);
 }
 
 export async function previewPlaceImport(db: Database, zip: Buffer): Promise<PlaceImportReport> {
@@ -195,26 +189,28 @@ async function parsePlaceImportZip(zip: Buffer) {
     if (!base || base.startsWith('.') || base === 'Thumbs.db') continue;
     if (!images.has(base)) images.set(base, await file.async('nodebuffer'));
   }
-  const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(await workbookEntry.async('nodebuffer') as unknown as ExcelJS.Buffer);
-  const sheet = workbook.getWorksheet('地点') ?? workbook.worksheets[0];
-  if (!sheet) throw badRequest('BAD_TEMPLATE', '表格是空的');
+  const table = await readXlsxTable(await workbookEntry.async('nodebuffer'));
+  const headerRow = table[0] ?? [];
+  if (!headerRow.length) throw badRequest('BAD_TEMPLATE', '表格是空的');
   const header = new Map<string, number>();
-  sheet.getRow(1).eachCell((cell, column) => {
-    const name = cellText(cell);
-    if ((COLUMNS as readonly string[]).includes(name) || name === NOTE_COLUMN) header.set(name, column);
+  headerRow.forEach((name, column) => {
+    const title = name.trim();
+    if ((COLUMNS as readonly string[]).includes(title) || title === NOTE_COLUMN) header.set(title, column);
   });
   const missing = COLUMNS.filter((name) => !header.has(name));
   if (missing.length) throw badRequest('BAD_TEMPLATE', `表格缺少列：${missing.join('、')}`);
   const noteColumn = header.get(NOTE_COLUMN);
   const rows: DraftRow[] = [];
-  const last = Math.min(sheet.rowCount, MAX_ROWS + 50);
-  for (let index = 2; index <= last; index += 1) {
-    const line = sheet.getRow(index);
-    const values = Object.fromEntries(COLUMNS.map((name) => [name, cellText(line.getCell(header.get(name)!))])) as Record<(typeof COLUMNS)[number], string>;
-    const note = noteColumn ? cellText(line.getCell(noteColumn)) : '';
+  const last = Math.min(table.length, MAX_ROWS + 50);
+  for (let index = 1; index < last; index += 1) {
+    const line = table[index] ?? [];
+    const values = Object.fromEntries(COLUMNS.map((name) => {
+      const column = header.get(name)!;
+      return [name, (line[column] ?? '').trim()];
+    })) as Record<(typeof COLUMNS)[number], string>;
+    const note = noteColumn == null ? '' : (line[noteColumn] ?? '').trim();
     if (COLUMNS.every((name) => !values[name]) && !note) continue;
-    rows.push(readRow(index, values, images, note));
+    rows.push(readRow(index + 1, values, images, note));
     if (rows.length > MAX_ROWS) throw badRequest('TOO_MANY_ROWS', '一次最多导入 250 个地点');
   }
   return { rows };
@@ -472,25 +468,6 @@ function imageBaseName(value: string) {
   const base = value.replaceAll('\\', '/').split('/').pop()?.trim() ?? '';
   if (!base || base === '.' || base === '..') return '';
   return base;
-}
-
-function cellText(cell: ExcelJS.Cell) {
-  const value = cell.value;
-  if (value == null) return '';
-  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
-    return String(value).trim();
-  }
-  if (value instanceof Date) return '';
-  if (typeof value === 'object') {
-    if ('richText' in value && Array.isArray(value.richText)) {
-      return value.richText.map((part) => part.text ?? '').join('').trim();
-    }
-    if ('result' in value && value.result != null && typeof value.result !== 'object') {
-      return String(value.result).trim();
-    }
-    if ('text' in value && typeof value.text === 'string') return value.text.trim();
-  }
-  return cell.text?.trim() ?? '';
 }
 
 function zipPath(name: string) {
