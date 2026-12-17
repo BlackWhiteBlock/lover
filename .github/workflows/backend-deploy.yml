@@ -6,10 +6,24 @@ name: Backend Deploy
 # 手动部署保持全量行为；backend 核心部署不依赖 admin 结果。
 on:
   workflow_call:
+    inputs:
+      target:
+        description: test 部署到旧服务器，production 部署到新服务器
+        required: true
+        type: string
   workflow_dispatch:
+    inputs:
+      target:
+        description: 部署目标
+        required: true
+        type: choice
+        options:
+          - test
+          - production
+        default: test
 
 concurrency:
-  group: lover-backend-deploy-production
+  group: lover-backend-deploy-${{ inputs.target }}
   # Database migrations and process restarts must never be interrupted by a
   # newer push. Queue production deployments and let each one finish.
   cancel-in-progress: false
@@ -56,26 +70,31 @@ jobs:
     env:
       # Defaults are deliberately different from the co-hosted Family service
       # (typically /opt/family/backend, port 4000, PM2 name family-backend).
+      TARGET: ${{ inputs.target }}
       SSH_PORT: ${{ vars.BACKEND_DEPLOY_SSH_PORT || '22' }}
       DEPLOY_PATH: ${{ vars.BACKEND_DEPLOY_PATH || '/opt/lover/backend' }}
       DEPLOY_PORT: ${{ vars.BACKEND_DEPLOY_PORT || '4001' }}
       PM2_APP_NAME: ${{ vars.BACKEND_PM2_APP_NAME || 'lover-backend' }}
       NPM_REGISTRY: ${{ vars.BACKEND_NPM_REGISTRY || 'https://registry.npmmirror.com' }}
       ADMIN_DEPLOY_PATH: ${{ vars.ADMIN_DEPLOY_PATH || '/opt/lover/admin' }}
-      BACKEND_ENV_FILE: ${{ secrets.BACKEND_ENV_FILE }}
+      # 生产密钥缺失时保持为空，避免退回测试机的主机和 .env。
+      DEPLOY_HOST: ${{ inputs.target == 'production' && secrets.PRODUCTION_BACKEND_DEPLOY_HOST || (inputs.target != 'production' && secrets.BACKEND_DEPLOY_HOST) || '' }}
+      DEPLOY_USER: ${{ inputs.target == 'production' && secrets.PRODUCTION_BACKEND_DEPLOY_USER || (inputs.target != 'production' && secrets.BACKEND_DEPLOY_USER) || '' }}
+      DEPLOY_SSH_KEY: ${{ inputs.target == 'production' && secrets.PRODUCTION_BACKEND_DEPLOY_SSH_KEY || (inputs.target != 'production' && secrets.BACKEND_DEPLOY_SSH_KEY) || '' }}
+      BACKEND_ENV_FILE: ${{ inputs.target == 'production' && secrets.PRODUCTION_BACKEND_ENV_FILE || (inputs.target != 'production' && secrets.BACKEND_ENV_FILE) || '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Check deployment configuration
         id: deployment-config
-        env:
-          DEPLOY_HOST: ${{ secrets.BACKEND_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.BACKEND_DEPLOY_USER }}
-          DEPLOY_SSH_KEY: ${{ secrets.BACKEND_DEPLOY_SSH_KEY }}
         run: |
+          echo "Deploy target: $TARGET"
           if [ -n "$DEPLOY_HOST" ] && [ -n "$DEPLOY_USER" ] && [ -n "$DEPLOY_SSH_KEY" ]; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
+          elif [ "$TARGET" = "production" ]; then
+            echo "::error::Production deploy secrets are missing. Set PRODUCTION_BACKEND_DEPLOY_HOST, PRODUCTION_BACKEND_DEPLOY_USER and PRODUCTION_BACKEND_DEPLOY_SSH_KEY."
+            exit 1
           else
             echo "::notice::Backend deployment skipped because one or more deployment secrets are missing."
             echo "enabled=false" >> "$GITHUB_OUTPUT"
@@ -119,9 +138,6 @@ jobs:
 
       - name: Configure SSH
         if: steps.deployment-config.outputs.enabled == 'true'
-        env:
-          DEPLOY_HOST: ${{ secrets.BACKEND_DEPLOY_HOST }}
-          DEPLOY_SSH_KEY: ${{ secrets.BACKEND_DEPLOY_SSH_KEY }}
         run: |
           mkdir -p ~/.ssh
           printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
@@ -138,9 +154,6 @@ jobs:
 
       - name: Bootstrap server runtime
         if: steps.deployment-config.outputs.enabled == 'true'
-        env:
-          DEPLOY_HOST: ${{ secrets.BACKEND_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.BACKEND_DEPLOY_USER }}
         run: |
           ssh -i ~/.ssh/deploy_key -p "$SSH_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
             "DEPLOY_PATH='$DEPLOY_PATH' NPM_REGISTRY='$NPM_REGISTRY' bash -s" <<'REMOTE'
@@ -240,9 +253,6 @@ jobs:
 
       - name: Sync backend source
         if: steps.deployment-config.outputs.enabled == 'true'
-        env:
-          DEPLOY_HOST: ${{ secrets.BACKEND_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.BACKEND_DEPLOY_USER }}
         run: |
           rsync -az --delete \
             -e "ssh -i ~/.ssh/deploy_key -p $SSH_PORT" \
@@ -260,9 +270,6 @@ jobs:
 
       - name: Install, migrate, and restart PM2 service
         if: steps.deployment-config.outputs.enabled == 'true'
-        env:
-          DEPLOY_HOST: ${{ secrets.BACKEND_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.BACKEND_DEPLOY_USER }}
         run: |
           ssh -i ~/.ssh/deploy_key -p "$SSH_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
             "DEPLOY_PATH='$DEPLOY_PATH' DEPLOY_PORT='$DEPLOY_PORT' PM2_APP_NAME='$PM2_APP_NAME' NPM_REGISTRY='$NPM_REGISTRY' bash -s" <<'REMOTE'
@@ -373,9 +380,6 @@ jobs:
 
       - name: Publish admin static files
         if: steps.deployment-config.outputs.enabled == 'true' && needs.gate.outputs.admin_changed == 'true'
-        env:
-          DEPLOY_HOST: ${{ secrets.BACKEND_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.BACKEND_DEPLOY_USER }}
         run: |
           ssh -i ~/.ssh/deploy_key -p "$SSH_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
             "mkdir -p '$ADMIN_DEPLOY_PATH'"
