@@ -198,6 +198,8 @@ async function sendHonor(config: Config, token: string, title: string, alert: st
       },
     },
     'honor',
+    // 缺这个头时荣耀返回 10001 timestamp is null，手机上不会出现通知。
+    { timestamp: String(Date.now()) },
   );
 }
 
