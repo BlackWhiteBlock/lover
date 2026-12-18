@@ -46,3 +46,4 @@
 \ir migrations/038_outing_limits_and_completed.sql
 \ir migrations/039_qiniu_censor_records.sql
 \ir migrations/040_push_vendors.sql
+\ir migrations/041_media_updated_activity.sql

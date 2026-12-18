@@ -43,6 +43,7 @@ export const additionalOpenApiPaths = {
     },
   },
   '/api/media/years': ok('媒体年份列表'),
+  '/api/media/same-day': ok('对方在选定日期已发布的时光'),
   '/api/media/unread-summary': ok('媒体未读摘要'),
   '/api/media/unread': ok('未读媒体列表'),
   '/api/media/{id}/read': withId('标记单条媒体已读', ['post']),
