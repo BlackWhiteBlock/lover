@@ -568,8 +568,9 @@ fun MediaEditScreen(
     onDelete: () -> Unit,
 ) {
     val isOwner = !currentUserId.isNullOrBlank() && item.uploaderId == currentUserId
-    // 邀约时光：后端允许双方编辑（canEditOuting），客户端同步解锁媒体增删/排序
-    val canEditMedia = isOwner || item.origin == "outing"
+    // 照片、日期双方都能改。删除整条只有创建者可以；未完成的去哪玩草稿双方都能删。
+    val canEditMedia = true
+    val canDelete = isOwner || item.origin == "outing"
     var caption by rememberSaveable(item.id) { mutableStateOf(item.caption) }
     var date by rememberSaveable(item.id) { mutableStateOf(item.mediaDate) }
     val initialCells = remember(item.id) {
@@ -698,7 +699,7 @@ fun MediaEditScreen(
                     label = "记录日期",
                     maxDate = LocalDate.now(),
                     modifier = Modifier.fillMaxWidth(),
-                    supportingText = "仅创建者可修改记录日期",
+                    supportingText = "双方都可以修改记录日期",
                 )
             } else {
                 Surface(
@@ -716,7 +717,7 @@ fun MediaEditScreen(
                 }
             }
 
-            if (canEditMedia) {
+            if (canDelete) {
                 OutlinedButton(
                     onClick = { confirmDelete = true },
                     modifier = Modifier.fillMaxWidth(),

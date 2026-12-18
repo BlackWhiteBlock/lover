@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { AppContext, AuthHandler } from '../types.js';
-import { badRequest, forbidden, notFound } from '../errors.js';
+import { badRequest, notFound } from '../errors.js';
 import { notifyUser } from '../push.js';
 import { emitPartnerActivity } from './activity.js';
 import { getActiveCoupleLink, partnerIdFromLink, readableSpaceIds, writeSpaceId } from './spaces.js';
@@ -329,15 +329,6 @@ export function registerMedia(app: FastifyInstance, context: AppContext, auth: A
     const input = mediaUpdate.parse(request.body);
     const current = await findMediaMeta(context, spaceIds, id);
     if (!current) throw notFound('媒体记录不存在');
-    const isUploader = current.uploaderId === request.user.id;
-    const coupleEditable = await canEditOuting(context, request.user.id, current);
-    const mutatesAssets = (input.addAssets?.length ?? 0) > 0
-      || (input.removeAssetPartIds?.length ?? 0) > 0
-      || (input.assetOrder?.length ?? 0) > 0;
-    const needsUploader = input.mediaDate !== undefined || mutatesAssets;
-    if (needsUploader && !isUploader && !coupleEditable) {
-      throw forbidden('仅创建者可修改日期或增删照片/视频');
-    }
     const pendingOuting = current.origin === 'outing' && current.outingCompletedAt == null;
 
     const target = await writeSpaceId(context, request.user.id);
@@ -351,9 +342,8 @@ export function registerMedia(app: FastifyInstance, context: AppContext, auth: A
       }
       if (input.mediaDate !== undefined) {
         await client.query(
-          `update media_items set media_date = $2, updated_at = now()
-           where id = $1 and ($3::boolean or uploader_id = $4)`,
-          [id, input.mediaDate, coupleEditable, request.user.id],
+          `update media_items set media_date = $2, updated_at = now() where id = $1`,
+          [id, input.mediaDate],
         );
       }
 

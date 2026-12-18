@@ -31,7 +31,8 @@ struct MediaEditPage {
   @State deleting: boolean = false
   @State errorMsg: string = ''
   @State isOwner: boolean = false
-  @State canEditMedia: boolean = false
+  @State canEditMedia: boolean = true
+  @State canDelete: boolean = false
   @State ready: boolean = false
   @State picking: boolean = false
   private vm: AppViewModel = AppViewModel.getInstance()
@@ -68,8 +69,8 @@ struct MediaEditPage {
     this.originalDate = item.mediaDate
     const uid = this.vm.data.user?.id ?? ''
     this.isOwner = uid.length > 0 && !!item.uploaderId && item.uploaderId === uid
-    // 邀约时光：后端允许双方编辑（canEditOuting），客户端同步解锁媒体增删/排序
-    this.canEditMedia = this.isOwner || item.origin === 'outing'
+    this.canEditMedia = true
+    this.canDelete = this.isOwner || item.origin === 'outing'
     this.cells = this.buildCells(item)
     this.originalOrder = this.orderKey()
     this.ready = true
@@ -294,7 +295,7 @@ struct MediaEditPage {
                 value: $date,
                 maxDate: DateUtils.formatDate(new Date()),
               })
-              Text('仅创建者可修改记录日期')
+              Text('双方都可以修改记录日期')
                 .fontSize(FontSizes.bodySmall)
                 .fontFamily(Fonts.LATO)
                 .fontColor(this.mood.stone)
@@ -334,7 +335,7 @@ struct MediaEditPage {
               },
             })
 
-            if (this.canEditMedia) {
+            if (this.canDelete) {
               Button(this.deleting ? '删除中…' : '删除这段时光')
                 .width('100%')
                 .height(48)

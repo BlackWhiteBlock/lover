@@ -1895,8 +1895,10 @@ struct MediaComposeSheet: View {
         return existing.uploaderId == repository.session.user?.id
     }
 
-    /// 邀约时光：后端允许双方编辑，客户端同步解锁媒体增删/排序（对齐安卓 canEditMedia）。
-    private var canEditMedia: Bool {
+    /// 照片和日期双方都能改。删除整条只有创建者可以；未完成的去哪玩草稿双方都能删。
+    private var canEditMedia: Bool { true }
+
+    private var canDelete: Bool {
         isOwner || existing?.origin == "outing"
     }
 
@@ -1993,7 +1995,7 @@ struct MediaComposeSheet: View {
                         label: "记录日期",
                         selection: $date,
                         maxDate: Date(),
-                        supportingText: "仅创建者可修改记录日期"
+                        supportingText: "双方都可以修改记录日期"
                     )
                 } else {
                     HStack {
@@ -2009,7 +2011,7 @@ struct MediaComposeSheet: View {
                     .padding(.vertical, 16)
                     .background(mood.softSurface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                 }
-                if canEditMedia {
+                if canDelete {
                     LoverDangerOutlineButton(
                         label: "删除这段时光",
                         systemImage: nil,
@@ -2142,7 +2144,7 @@ struct MediaComposeSheet: View {
     }
 
     private func deleteExisting() async {
-        guard let id = existing?.id, canEditMedia, !busy else { return }
+        guard let id = existing?.id, canDelete, !busy else { return }
         busy = true
         defer { busy = false }
         do {
