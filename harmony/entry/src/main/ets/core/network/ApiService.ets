@@ -204,6 +204,12 @@ export class ApiService {
     return this.http.get<MediaYearsResponse>('api/media/years')
   }
 
+  async mediaSameDay(date: string): Promise<Object> {
+    const params = new Map<string, string>()
+    params.set('date', date)
+    return this.http.get<Object>('api/media/same-day', params)
+  }
+
   async mediaUnreadSummary(): Promise<MediaUnreadSummary> {
     return this.http.get<MediaUnreadSummary>('api/media/unread-summary')
   }

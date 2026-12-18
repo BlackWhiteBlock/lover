@@ -124,6 +124,9 @@ interface ApiService {
     @GET("api/media/years")
     suspend fun mediaYears(): MediaYearsResponse
 
+    @GET("api/media/same-day")
+    suspend fun mediaSameDay(@Query("date") date: String): SameDayMediaPage
+
     @GET("api/media/unread-summary")
     suspend fun mediaUnreadSummary(): MediaUnreadSummary
 

@@ -93,6 +93,10 @@ export class AppNav {
     AppNav.push('pages/MediaDetailPage', new MediaDetailParams(mediaId))
   }
 
+  static replaceMediaDetail(mediaId: string): void {
+    AppNav.replace('pages/MediaDetailPage', new MediaDetailParams(mediaId))
+  }
+
   static pushMediaEdit(mediaId: string): void {
     AppNav.push('pages/MediaEditPage', new MediaDetailParams(mediaId))
   }

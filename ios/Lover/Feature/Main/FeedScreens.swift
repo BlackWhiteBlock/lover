@@ -1868,6 +1868,82 @@ struct MediaDetailSheet: View {
     }
 }
 
+private struct SameDayPromptModel: Equatable {
+    var id: String
+    var caption: String
+    var count: Int
+}
+
+private struct SameDayLovePrompt: View {
+    let prompt: SameDayPromptModel
+    let onBrowse: () -> Void
+    let onCreate: () -> Void
+    let onStay: () -> Void
+    @Environment(\.mood) private var mood
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.45)
+                .ignoresSafeArea()
+                .onTapGesture(perform: onStay)
+            VStack(alignment: .leading, spacing: 12) {
+                Text("这一天，已经有 TA 的时光")
+                    .font(mood.solo ? LoverFont.garamond(22) : .system(size: 22, weight: .regular, design: .serif))
+                    .foregroundStyle(mood.accent)
+                Text(sameDayMessage(prompt))
+                    .font(.system(size: 14))
+                    .foregroundStyle(mood.stone)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(action: onBrowse) {
+                    Text("去 TA 的时光里")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                        .background(mood.accent, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                Button(action: onCreate) {
+                    Text("仍然新建一条")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(mood.accent)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                        .background(mood.blush, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                Button(action: onStay) {
+                    Text("先留在这里")
+                        .font(.system(size: 14))
+                        .foregroundStyle(mood.stone)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 36)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(22)
+            .frame(maxWidth: 360)
+            .background(mood.background, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .padding(.horizontal, 28)
+        }
+    }
+}
+
+private func sameDayMessage(_ prompt: SameDayPromptModel) -> String {
+    let lead = prompt.count > 1
+        ? "这一天，TA 一共轻轻留下了 \(prompt.count) 段时光。先带你去最近的一段。"
+        : "这一天，TA 已经轻轻留下了一段时光。"
+    let raw = prompt.caption.trimmingCharacters(in: .whitespacesAndNewlines)
+    let quote: String
+    if raw.isEmpty {
+        quote = ""
+    } else {
+        let shown = raw.count <= 36 ? raw : String(raw.prefix(36)) + "…"
+        quote = "\n「\(shown)」"
+    }
+    return lead + quote + "\n可以直接走进那一段，把你的照片和想说的话补进去。也可以另起一条，把这一天再写一遍。"
+}
+
 struct MediaComposeSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.mood) private var mood
@@ -1875,6 +1951,7 @@ struct MediaComposeSheet: View {
     @Environment(NoticeCenter.self) private var notices
     var existing: MediaItem?
     var onDeleted: () -> Void = {}
+    var onOpenPartner: (String) -> Void = { _ in }
     @State private var caption = ""
     @State private var date = Date()
     @State private var cells: [MediaDraftCell] = []
@@ -1882,6 +1959,7 @@ struct MediaComposeSheet: View {
     @State private var busy = false
     @State private var confirmDelete = false
     @State private var confirmAbandon = false
+    @State private var sameDayPrompt: SameDayPromptModel?
     @State private var draftDropped = false
     @State private var resumedDraft = false
     @State private var problemIndex: Int? = nil
@@ -2060,6 +2138,24 @@ struct MediaComposeSheet: View {
         } message: {
             Text("将删除整条时光及其中的全部照片/视频，确认删除吗？")
         }
+        .overlay {
+            if let prompt = sameDayPrompt {
+                SameDayLovePrompt(
+                    prompt: prompt,
+                    onBrowse: {
+                        let id = prompt.id
+                        sameDayPrompt = nil
+                        onOpenPartner(id)
+                        dismiss()
+                    },
+                    onCreate: {
+                        sameDayPrompt = nil
+                        Task { await save(forceNew: true) }
+                    },
+                    onStay: { sameDayPrompt = nil }
+                )
+            }
+        }
     }
 
     private var draftUserId: String { repository.session.user?.id ?? "local" }
@@ -2100,8 +2196,8 @@ struct MediaComposeSheet: View {
         dismiss()
     }
 
-    private func save() async {
-        guard actionEnabled else { return }
+    private func save(forceNew: Bool = false) async {
+        guard actionEnabled || forceNew else { return }
         if existing == nil {
             let picks = cells.compactMap { cell -> PickedMedia? in
                 if case .local(let pick) = cell { return pick }
@@ -2120,6 +2216,15 @@ struct MediaComposeSheet: View {
             }
             formError = nil
             problemIndex = nil
+            if !forceNew && repository.session.linked {
+                busy = true
+                let same = await repository.partnerMediaOnDate(dayString(date))
+                busy = false
+                if let first = same.first(where: { !$0.id.isEmpty }) {
+                    sameDayPrompt = SameDayPromptModel(id: first.id, caption: first.caption, count: same.count)
+                    return
+                }
+            }
             persistDraft()
             draftDropped = true
             repository.enqueueMedia(picks: picks, caption: caption, date: dayString(date))

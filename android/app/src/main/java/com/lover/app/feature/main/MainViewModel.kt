@@ -309,6 +309,9 @@ class MainViewModel @Inject constructor(
             }
     }
 
+    suspend fun partnerMediaOnDate(date: String): List<SameDayMediaHint> =
+        repository.partnerMediaOnDate(date)
+
     /** 邀约记录卡入口：按 id 加载时光后复用详情打开链路 */
     fun openMediaDetailById(id: String, onReady: (MediaItem) -> Unit) = viewModelScope.launch {
         runCatching { repository.loadMedia(id) }

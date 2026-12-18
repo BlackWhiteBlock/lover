@@ -7,6 +7,7 @@ export type PartnerActivityType =
   | 'letter_instant'
   | 'letter_capsule'
   | 'media_created'
+  | 'media_updated'
   | 'anniversary_created'
   | 'outing_invited'
   | 'outing_accepted'
@@ -22,6 +23,8 @@ type EmitInput = {
   title: string;
   payload?: Record<string, unknown>;
   link?: CoupleLinkRow | null;
+  /** 同一条时光再次被修改时，重新打开已读提醒。 */
+  reopen?: boolean;
 };
 
 /** Write one inbox row for the bound partner. No-op when unlinked. */
@@ -31,11 +34,20 @@ export async function emitPartnerActivity(context: AppContext, input: EmitInput)
     : input.link;
   if (!link) return;
   const recipientId = partnerIdFromLink(link, input.actorId);
+  const conflict = input.reopen
+    ? `on conflict (recipient_id, type, entity_id) do update
+       set couple_link_id = excluded.couple_link_id,
+           actor_id = excluded.actor_id,
+           title = excluded.title,
+           payload = excluded.payload,
+           created_at = now(),
+           read_at = null`
+    : `on conflict (recipient_id, type, entity_id) do nothing`;
   await context.db.query(
     `insert into partner_activity_events(
        couple_link_id, actor_id, recipient_id, type, entity_type, entity_id, title, payload
      ) values ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
-     on conflict (recipient_id, type, entity_id) do nothing`,
+     ${conflict}`,
     [
       link.id,
       input.actorId,

@@ -119,6 +119,17 @@ data class MediaItem(
 }
 
 @Serializable
+data class SameDayMediaHint(
+    val id: String,
+    val caption: String = "",
+)
+
+@Serializable
+data class SameDayMediaPage(
+    val items: List<SameDayMediaHint> = emptyList(),
+)
+
+@Serializable
 enum class AnniversaryType {
     @SerialName("milestone") MILESTONE,
     @SerialName("yearly") YEARLY,

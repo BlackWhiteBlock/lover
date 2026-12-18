@@ -284,6 +284,11 @@ final class APIClient {
         try await send(MediaYearsResponse.self, method: "GET", path: "api/media/years")
     }
 
+    func mediaSameDay(date: String) async throws -> SameDayMediaPage {
+        let encoded = date.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? date
+        return try await send(SameDayMediaPage.self, method: "GET", path: "api/media/same-day?date=\(encoded)")
+    }
+
     func mediaUnreadSummary() async throws -> UnreadSummary {
         try await send(UnreadSummary.self, method: "GET", path: "api/media/unread-summary")
     }

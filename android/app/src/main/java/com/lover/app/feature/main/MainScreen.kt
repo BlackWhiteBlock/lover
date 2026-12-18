@@ -352,6 +352,11 @@ fun MainScreen(
                     onDismiss = { editor = null },
                     onCheckMedia = viewModel::mediaRejection,
                     onPublishMedia = viewModel::enqueueTimeline,
+                    onLookupSameDay = viewModel::partnerMediaOnDate,
+                    onBrowsePartner = { id ->
+                        editor = null
+                        viewModel.openMediaDetailById(id) { mediaDetail = it }
+                    },
                     onIssue = viewModel::reportIssue,
                     onSaveAnniversary = { title, date, type ->
                         viewModel.addAnniversary(title, date, type)

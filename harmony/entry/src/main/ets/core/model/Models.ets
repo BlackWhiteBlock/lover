@@ -695,6 +695,31 @@ export class LovingJourney {
   }
 }
 
+export class SameDayMediaHint {
+  id: string = ''
+  caption: string = ''
+
+  static fromJson(json: JsonObject): SameDayMediaHint {
+    const hint = new SameDayMediaHint()
+    hint.id = json.id ?? ''
+    hint.caption = json.caption ?? ''
+    return hint
+  }
+
+  static listFrom(json: Object): SameDayMediaHint[] {
+    const page = json as JsonObject
+    const raw = page.items ?? []
+    const items: SameDayMediaHint[] = []
+    for (let i = 0; i < raw.length; i++) {
+      const hint = SameDayMediaHint.fromJson(raw[i])
+      if (hint.id.length > 0) {
+        items.push(hint)
+      }
+    }
+    return items
+  }
+}
+
 export class PartnerActivityEvent {
   id: string = ''
   type: string = ''

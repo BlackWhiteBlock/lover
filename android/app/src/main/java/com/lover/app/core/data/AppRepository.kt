@@ -443,6 +443,12 @@ class AppRepository @Inject constructor(
         _mediaYears.value = years
     }
 
+    /** 这一天对方已经发布的时光。未绑定或查询失败时由调用方决定是否继续新建。 */
+    suspend fun partnerMediaOnDate(date: String): List<SameDayMediaHint> {
+        if (!tokenStore.snapshot.linked) return emptyList()
+        return call { api.mediaSameDay(date).items }
+    }
+
     suspend fun refreshMediaUnreadSummary() {
         if (!tokenStore.snapshot.linked) {
             _mediaUnreadCount.value = 0

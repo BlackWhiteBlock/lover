@@ -117,6 +117,11 @@ extension AppRepository {
         return page
     }
 
+    func partnerMediaOnDate(_ date: String) async -> [SameDayMediaHint] {
+        guard session.linked else { return [] }
+        return (try? await api.mediaSameDay(date: date))?.items ?? []
+    }
+
     func markMediaRead(id: String) async {
         if let summary = try? await api.markMediaRead(id: id) {
             session.mediaUnread = summary.count ?? 0

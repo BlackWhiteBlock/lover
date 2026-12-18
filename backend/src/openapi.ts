@@ -406,7 +406,7 @@ export const openApiDocument = {
         type: 'object',
         properties: {
           id: { type: 'string', format: 'uuid' },
-          type: { type: 'string', enum: ['letter_instant', 'letter_capsule', 'media_created', 'anniversary_created', 'outing_invited', 'outing_accepted', 'outing_declined', 'outing_cancelled'] },
+          type: { type: 'string', enum: ['letter_instant', 'letter_capsule', 'media_created', 'media_updated', 'anniversary_created', 'outing_invited', 'outing_accepted', 'outing_declined', 'outing_cancelled'] },
           payload: { type: 'object' },
           entityType: { type: 'string' },
           actorNickname: { type: 'string' },

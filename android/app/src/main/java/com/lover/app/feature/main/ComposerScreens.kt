@@ -10,6 +10,7 @@ import com.lover.app.core.media.PickGalleryImageOrVideo
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -80,6 +81,7 @@ import com.lover.app.core.model.LetterType
 import com.lover.app.core.model.MediaAssetPart
 import com.lover.app.core.model.MediaItem
 import com.lover.app.core.model.MediaType
+import com.lover.app.core.model.SameDayMediaHint
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -95,6 +97,8 @@ fun ComposerHost(
     onDismiss: () -> Unit,
     onCheckMedia: (Uri) -> String?,
     onPublishMedia: (List<Uri>, String, String) -> Unit,
+    onLookupSameDay: suspend (String) -> List<SameDayMediaHint> = { emptyList() },
+    onBrowsePartner: (String) -> Unit = {},
     onIssue: (String) -> Unit,
     onSaveAnniversary: (String, String, AnniversaryType) -> Unit,
     onSaveLetter: (String, String, LetterType, String?, Boolean) -> Unit,
@@ -113,6 +117,9 @@ fun ComposerHost(
                 onClose = onDismiss,
                 onCheck = onCheckMedia,
                 onPublish = onPublishMedia,
+                linked = linked,
+                onLookupSameDay = onLookupSameDay,
+                onBrowsePartner = onBrowsePartner,
                 onIssue = onIssue,
             )
             Editor.ANNIVERSARY -> AnniversaryComposeScreen(
@@ -262,6 +269,25 @@ private fun SoftEditorChip(
     )
 }
 
+private data class SameDayPrompt(val id: String, val caption: String, val count: Int)
+
+private fun sameDayMessage(prompt: SameDayPrompt): String {
+    val lead = if (prompt.count > 1) {
+        "这一天，TA 一共轻轻留下了 ${prompt.count} 段时光。先带你去最近的一段。"
+    } else {
+        "这一天，TA 已经轻轻留下了一段时光。"
+    }
+    val quote = prompt.caption.trim().let { raw ->
+        if (raw.isEmpty()) {
+            ""
+        } else {
+            val shown = if (raw.length <= 36) raw else raw.take(36) + "…"
+            "\n「$shown」"
+        }
+    }
+    return lead + quote + "\n可以直接走进那一段，把你的照片和想说的话补进去。也可以另起一条，把这一天再写一遍。"
+}
+
 private fun mediaProblemSummary(messages: List<String>): String {
     val images = messages.any { it.contains("图片") && it.contains("不能超过") }
     val videos = messages.any { it.contains("视频") && it.contains("不能超过") }
@@ -281,6 +307,9 @@ fun MediaComposeScreen(
     onClose: () -> Unit,
     onCheck: (Uri) -> String?,
     onPublish: (List<Uri>, String, String) -> Unit,
+    linked: Boolean,
+    onLookupSameDay: suspend (String) -> List<SameDayMediaHint>,
+    onBrowsePartner: (String) -> Unit,
     onIssue: (String) -> Unit,
 ) {
     var caption by remember { mutableStateOf("") }
@@ -292,6 +321,8 @@ fun MediaComposeScreen(
     var publishing by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
     var confirmAbandon by remember { mutableStateOf(false) }
+    var sameDay by remember { mutableStateOf<SameDayPrompt?>(null) }
+    var skipSameDay by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
     var flagged by remember { mutableStateOf(setOf<Int>()) }
     val context = LocalContext.current
@@ -372,6 +403,19 @@ fun MediaComposeScreen(
                 publishing = false
                 return@launch
             }
+            val forceNew = skipSameDay
+            skipSameDay = false
+            if (linked && !forceNew) {
+                val hits = withContext(Dispatchers.IO) {
+                    runCatching { onLookupSameDay(snapshotDate) }.getOrDefault(emptyList())
+                }
+                val first = hits.firstOrNull { it.id.isNotBlank() }
+                if (first != null) {
+                    sameDay = SameDayPrompt(first.id, first.caption, hits.size)
+                    publishing = false
+                    return@launch
+                }
+            }
             val failure = withContext(Dispatchers.IO) {
                 runCatching { onPublish(snapshotUris, snapshotCaption, snapshotDate) }.exceptionOrNull()
             }
@@ -398,8 +442,9 @@ fun MediaComposeScreen(
         if (remaining == 1) pickSingle.launch(Unit) else pickMultiple.launch(Unit)
     }
 
+    BackHandler(enabled = sameDay != null) { sameDay = null }
     BackHandler(enabled = confirmAbandon) { confirmAbandon = false }
-    BackHandler(enabled = !confirmAbandon, onBack = ::leave)
+    BackHandler(enabled = sameDay == null && !confirmAbandon, onBack = ::leave)
 
     val mood = LocalMood.current
     ComposerScaffold(
@@ -532,6 +577,82 @@ fun MediaComposeScreen(
                 TextButton(onClick = { confirmAbandon = false }) { Text("继续编辑") }
             },
         )
+    }
+
+    sameDay?.let { prompt ->
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.45f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = { sameDay = null },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Surface(
+                onClick = {},
+                shape = RoundedCornerShape(24.dp),
+                color = mood.background,
+                modifier = Modifier.fillMaxWidth(0.86f),
+            ) {
+                Column(
+                    Modifier.padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        "这一天，已经有 TA 的时光",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = mood.accent,
+                    )
+                    Text(
+                        sameDayMessage(prompt),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = mood.stone,
+                    )
+                    Surface(
+                        onClick = {
+                            val id = prompt.id
+                            sameDay = null
+                            closing = true
+                            scope.launch {
+                                withContext(Dispatchers.IO) { draftStore.save(userId, caption, date, uris) }
+                                onBrowsePartner(id)
+                                onClose()
+                            }
+                        },
+                        shape = RoundedCornerShape(22.dp),
+                        color = mood.accent,
+                        modifier = Modifier.fillMaxWidth().height(44.dp),
+                    ) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("去 TA 的时光里", color = Color.White)
+                        }
+                    }
+                    Surface(
+                        onClick = {
+                            sameDay = null
+                            skipSameDay = true
+                            publish()
+                        },
+                        shape = RoundedCornerShape(22.dp),
+                        color = mood.blush,
+                        modifier = Modifier.fillMaxWidth().height(44.dp),
+                    ) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("仍然新建一条", color = mood.accent)
+                        }
+                    }
+                    TextButton(
+                        onClick = { sameDay = null },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("先留在这里", color = mood.stone)
+                    }
+                }
+            }
+        }
     }
 
     previewIndex?.let { index ->

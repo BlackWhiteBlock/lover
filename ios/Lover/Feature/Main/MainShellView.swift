@@ -37,6 +37,7 @@ struct MainShellView: View {
     @State private var showUnread = false
     @State private var unreadSelection: MediaItem?
     @State private var showMediaCompose = false
+    @State private var pendingPartnerMediaId: String?
     @State private var showLetterCompose = false
     @State private var openAnniversary = false
     @State private var showOuting = false
@@ -168,7 +169,9 @@ struct MainShellView: View {
                 mediaDetail = selected
             }
         }) { UnreadMediaSheet { unreadSelection = $0 } }
-        .fullScreenCover(isPresented: $showMediaCompose) { MediaComposeSheet(existing: nil) }
+        .fullScreenCover(isPresented: $showMediaCompose, onDismiss: openPartnerTimelineIfNeeded) {
+            MediaComposeSheet(existing: nil, onOpenPartner: { pendingPartnerMediaId = $0 })
+        }
         .fullScreenCover(isPresented: $showLetterCompose) { LetterComposeSheet() }
         }
     }
@@ -201,6 +204,18 @@ struct MainShellView: View {
     private func postponeIncomingBind() {
         guard let incomingBind else { return }
         postponedBindIds.insert(incomingBind.id)
+    }
+
+    private func openPartnerTimelineIfNeeded() {
+        guard let id = pendingPartnerMediaId else { return }
+        pendingPartnerMediaId = nil
+        Task {
+            do {
+                mediaDetail = try await repository.mediaDetail(id: id)
+            } catch {
+                notices.error("时光加载失败")
+            }
+        }
     }
 
     private var togetherDatePrompt: some View {

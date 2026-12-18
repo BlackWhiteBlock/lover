@@ -16,7 +16,7 @@ import {
   UserLookupResponse, AcceptBindResponse, BootstrapResponse,
   CreateMediaAssetRequest, MediaAssetOrderItem,
   IncomingBindRequest, OutgoingBindRequest,
-  PartnerActivityEvent, JsonMap, DailyQuote,
+  PartnerActivityEvent, JsonMap, DailyQuote, SameDayMediaHint,
   MediaUnreadPage, MediaUnreadSummary,
   PendingBindsResponse,
   OutingPlace, OutingPlaceCategory, OutingInvite, OutingHistoryItem, PendingOutingMemory, MediaFileInput, MediaEditStep, HereAddress, OutingCompleteResult,
@@ -783,6 +783,14 @@ export class AppRepository {
       return
     }
     await this.refreshMedia(year)
+  }
+
+  async partnerMediaOnDate(date: string): Promise<SameDayMediaHint[]> {
+    if (!this.tokenStore.snapshot.linked) {
+      return []
+    }
+    const raw = await this.call(() => this.api.mediaSameDay(date))
+    return SameDayMediaHint.listFrom(raw)
   }
 
   async refreshMediaYears(): Promise<void> {

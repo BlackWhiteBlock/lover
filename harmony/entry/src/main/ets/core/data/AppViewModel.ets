@@ -10,7 +10,7 @@ import { isUnauthorized } from '../network/NetworkErrors'
 import { MediaPicker, PickedMediaFile } from '../media/MediaPicker'
 import { TimelineDraftStore } from '../media/TimelineDraftStore'
 import {
-  AppState, AnniversaryType, Letter, LetterType, MediaItem, MediaFileInput, PartnerActivityEvent,
+  AppState, AnniversaryType, Letter, LetterType, MediaItem, MediaFileInput, PartnerActivityEvent, SameDayMediaHint,
   UserLookupResponse, MediaAssetOrderItem, MediaEditStep, MediaUnreadPage,
 } from '../model/Models'
 import { common } from '@kit.AbilityKit'
@@ -374,6 +374,14 @@ export class AppViewModel {
         this.armNoticeAutoDismiss()
         this.bumpUi()
       }
+    }
+  }
+
+  async partnerTimelinesOnDate(date: string): Promise<SameDayMediaHint[]> {
+    try {
+      return await this.repository.partnerMediaOnDate(date)
+    } catch (_e) {
+      return []
     }
   }
 

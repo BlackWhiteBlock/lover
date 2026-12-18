@@ -143,6 +143,15 @@ struct MediaItem: Decodable, Equatable, Identifiable {
     }
 }
 
+struct SameDayMediaHint: Decodable, Identifiable, Equatable {
+    var id: String
+    var caption: String
+}
+
+struct SameDayMediaPage: Decodable {
+    var items: [SameDayMediaHint]
+}
+
 struct Countdown: Decodable, Equatable {
     var days: Int
     var nextDate: String?

@@ -147,6 +147,31 @@ export function registerMedia(app: FastifyInstance, context: AppContext, auth: A
     return { years: result.rows.map((row) => row.year) };
   });
 
+  /** 选定记录日里，对方已经发布的时光。创建前用来问要不要补进同一段。 */
+  app.get('/api/media/same-day', { preHandler: auth }, async (request) => {
+    const query = z.object({ date: dateSchema }).strict().parse(request.query);
+    const link = await getActiveCoupleLink(context, request.user.id);
+    if (!link) return { items: [] };
+    const spaceIds = await readableSpaceIds(context, request.user.id);
+    const result = await db.query<{ id: string; caption: string }>(
+      `select id, caption
+       from media_items
+       where space_id = any($1::uuid[])
+         and media_date = $2::date
+         and uploader_id <> $3
+         and ${publishedMedia}
+       order by created_at desc
+       limit 20`,
+      [spaceIds, query.date, request.user.id],
+    );
+    return {
+      items: result.rows.map((row) => ({
+        id: row.id,
+        caption: row.caption ?? '',
+      })),
+    };
+  });
+
   /** 未读摘要：首次访问建立基线（历史不算未读） */
   app.get('/api/media/unread-summary', { preHandler: auth }, async (request) => {
     await ensureMediaUnreadBaseline(context, request.user.id);
@@ -323,7 +348,7 @@ export function registerMedia(app: FastifyInstance, context: AppContext, auth: A
     return reply.code(201).send(hydrated[0]);
   });
 
-  const patchMediaHandler = async (request: { user: { id: string }; params: unknown; body: unknown }) => {
+  const patchMediaHandler = async (request: { user: { id: string; nickname?: string }; params: unknown; body: unknown }) => {
     const spaceIds = await readableSpaceIds(context, request.user.id);
     const { id } = idParams.parse(request.params);
     const input = mediaUpdate.parse(request.body);
@@ -422,6 +447,30 @@ export function registerMedia(app: FastifyInstance, context: AppContext, auth: A
     const refreshed = await findMediaRow(context, spaceIds, id);
     if (!refreshed) throw notFound('媒体记录不存在');
     const hydrated = await hydrateMediaItems(context, [refreshed]);
+    const published = current.origin === 'upload' || current.outingCompletedAt != null;
+    const touched = input.caption !== undefined
+      || input.mediaDate !== undefined
+      || (input.addAssets?.length ?? 0) > 0
+      || (input.removeAssetPartIds?.length ?? 0) > 0
+      || input.assetOrder !== undefined;
+    if (published && touched) {
+      const link = await getActiveCoupleLink(context, request.user.id);
+      if (link) {
+        const nickname = request.user.nickname?.trim() || '对方';
+        await emitPartnerActivity(context, {
+          actorId: request.user.id,
+          actorNickname: nickname,
+          type: 'media_updated',
+          entityType: 'media',
+          entityId: id,
+          title: `${nickname} 又改了一段时光`,
+          payload: { mediaDate: refreshed.mediaDate },
+          link,
+          reopen: true,
+        });
+        await notifyUser(context, partnerIdFromLink(link, request.user.id), '新消息', '对方改好了一段时光');
+      }
+    }
     return hydrated[0];
   };
   app.patch('/api/media/:id', { preHandler: auth }, patchMediaHandler);

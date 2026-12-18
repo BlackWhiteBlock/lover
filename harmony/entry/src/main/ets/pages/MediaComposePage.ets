@@ -29,6 +29,10 @@ struct MediaComposePage {
   @State drafts: MediaFileInput[] = []
   @State resumed: boolean = false
   @State confirmAbandon: boolean = false
+  @State sameDayOpen: boolean = false
+  @State sameDayId: string = ''
+  @State sameDayCaption: string = ''
+  @State sameDayCount: number = 0
   @State problemId: string = ''
   private dropped: boolean = false
   private vm: AppViewModel = AppViewModel.getInstance()
@@ -395,6 +399,56 @@ struct MediaComposePage {
       .alignItems(HorizontalAlign.Center)
       .backgroundColor('rgba(0,0,0,0.45)')
     }
+
+    if (this.sameDayOpen) {
+      Column() {
+        Column({ space: 12 }) {
+          Text('这一天，已经有 TA 的时光')
+            .fontSize(FontSizes.titleMedium)
+            .fontFamily(Fonts.GARAMOND)
+            .fontColor(this.mood.accent)
+          Text(this.sameDayMessage())
+            .fontSize(FontSizes.bodySmall)
+            .fontFamily(Fonts.LATO)
+            .fontColor(this.mood.stone)
+          Button('去 TA 的时光里')
+            .fontSize(FontSizes.bodyMedium)
+            .fontColor(Colors.white)
+            .width('100%')
+            .height(44)
+            .borderRadius(22)
+            .backgroundColor(this.mood.accent)
+            .onClick(() => { this.browsePartner() })
+          Button('仍然新建一条')
+            .fontSize(FontSizes.bodyMedium)
+            .fontColor(this.mood.accent)
+            .width('100%')
+            .height(44)
+            .borderRadius(22)
+            .backgroundColor(this.mood.blush)
+            .onClick(() => { this.createAnyway() })
+          Text('先留在这里')
+            .fontSize(FontSizes.bodySmall)
+            .fontFamily(Fonts.LATO)
+            .fontColor(this.mood.stone)
+            .width('100%')
+            .height(36)
+            .textAlign(TextAlign.Center)
+            .onClick(() => { this.sameDayOpen = false })
+        }
+        .width('86%')
+        .padding(22)
+        .borderRadius(24)
+        .backgroundColor(this.mood.background)
+        .hitTestBehavior(HitTestMode.Block)
+      }
+      .width('100%')
+      .height('100%')
+      .justifyContent(FlexAlign.Center)
+      .alignItems(HorizontalAlign.Center)
+      .backgroundColor('rgba(0,0,0,0.45)')
+      .onClick(() => { this.sameDayOpen = false })
+    }
     }
     .width('100%')
     .height('100%')
@@ -512,11 +566,12 @@ struct MediaComposePage {
     return '有照片尺寸过大，请上传 30MB 以下的图片'
   }
 
-  save(): void {
+  async save(): Promise<void> {
     if (this.drafts.length === 0 || this.saving) {
       return
     }
     const files = [...this.vm.pendingComposeFiles]
+    const caption = this.caption
     const date = this.date.length > 0 ? this.date : this.vm.todayIso()
     const parsedDate = DateUtils.parseDate(date)
     if (Number.isNaN(parsedDate.getTime())) {
@@ -546,17 +601,68 @@ struct MediaComposePage {
       AppDialog.toast(summary)
       return
     }
+    if (this.vm.data.linked) {
+      this.saving = true
+      const items = await this.vm.partnerTimelinesOnDate(date)
+      if (items.length > 0 && items[0].id.length > 0) {
+        this.sameDayId = items[0].id
+        this.sameDayCaption = items[0].caption
+        this.sameDayCount = items.length
+        this.sameDayOpen = true
+        this.saving = false
+        return
+      }
+      this.saving = false
+    }
+    this.commitSave(files, caption, date)
+  }
+
+  private commitSave(files: MediaFileInput[], caption: string, date: string): void {
     this.problemId = ''
     this.errorMsg = ''
+    this.sameDayOpen = false
     this.persist()
     const before = this.vm.pendingMediaUploads.length
-    this.vm.addMedia(files, this.caption, date)
+    this.vm.addMedia(files, caption, date)
     if (this.vm.pendingMediaUploads.length === before) {
       this.errorMsg = this.vm.errorMessage ?? '上传失败'
       return
     }
     this.dropped = true
     AppNav.back()
+  }
+
+  private createAnyway(): void {
+    const files = [...this.vm.pendingComposeFiles]
+    const caption = this.caption
+    const date = this.date.length > 0 ? this.date : this.vm.todayIso()
+    this.sameDayOpen = false
+    this.commitSave(files, caption, date)
+  }
+
+  private browsePartner(): void {
+    const id = this.sameDayId
+    if (id.length === 0) {
+      this.sameDayOpen = false
+      return
+    }
+    this.persist()
+    this.dropped = true
+    this.sameDayOpen = false
+    AppNav.replaceMediaDetail(id)
+  }
+
+  private sameDayMessage(): string {
+    const lead = this.sameDayCount > 1
+      ? `这一天，TA 一共轻轻留下了 ${this.sameDayCount} 段时光。先带你去最近的一段。`
+      : '这一天，TA 已经轻轻留下了一段时光。'
+    const raw = this.sameDayCaption.trim()
+    let quote = ''
+    if (raw.length > 0) {
+      const shown = raw.length <= 36 ? raw : `${raw.substring(0, 36)}…`
+      quote = `\n「${shown}」`
+    }
+    return `${lead}${quote}\n可以直接走进那一段，把你的照片和想说的话补进去。也可以另起一条，把这一天再写一遍。`
   }
 
   private draftPreview(item: MediaFileInput): string {
