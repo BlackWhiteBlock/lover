@@ -110,11 +110,9 @@ struct MainPage {
   onPageShow(): void {
     this.syncFromVm()
     this.startSyncTimer()
-    // 再 bump 一次，确保 ProfileTabContent @Watch(onEpoch) 一定会 reload
-    if (this.currentIndex === (MainTab.PROFILE as number)) {
-      this.vm.bumpUi()
-      this.syncFromVm()
-    }
+    // 从去哪玩返回时刷新邀约列表，首页才能轮播到刚发出或刚取消的卡
+    this.vm.bumpUi()
+    this.syncFromVm()
   }
 
   aboutToDisappear(): void {
@@ -683,30 +681,20 @@ struct HomeTabContent {
   // 首页邀约轮播（对齐安卓 MainScreen）：多条待回应 5s 自动翻页 + 圆点；acceptedFlash 停留 2.5s
   @State invites: OutingInvite[] = []
   @State renderedInvites: OutingInvite[] = []
+  @State shownInvites: OutingInvite[] = []
   @State acceptedFlash: OutingInvite | null = null
   @State page: number = 0
   @State inviteSlot: number = 0
   @State outingBusy: boolean = false
   private lastOutingStatus: string = ''
-  private rotateTimer: number = -1
   private flashTimer: number = -1
-  private swiperController: SwiperController = new SwiperController()
   private vm: AppViewModel = AppViewModel.getInstance()
 
   aboutToAppear(): void {
     this.reload()
-    this.rotateTimer = setInterval(() => {
-      if (this.displayInvites().length > 1) {
-        this.swiperController.showNext()
-      }
-    }, 5000)
   }
 
   aboutToDisappear(): void {
-    if (this.rotateTimer >= 0) {
-      clearInterval(this.rotateTimer)
-      this.rotateTimer = -1
-    }
     if (this.flashTimer >= 0) {
       clearTimeout(this.flashTimer)
       this.flashTimer = -1
@@ -727,7 +715,7 @@ struct HomeTabContent {
     if (this.page >= shown) {
       this.page = Math.max(0, shown - 1)
     }
-    this.inviteSlot = 0
+    this.shownInvites = this.displayInvites()
     this.syncFlash()
   }
 
@@ -784,6 +772,7 @@ struct HomeTabContent {
     this.outingBusy = true
     work().then(() => {
       this.outingBusy = false
+      this.vm.bumpUi()
     }).catch(() => {
       this.outingBusy = false
     })
@@ -823,37 +812,36 @@ struct HomeTabContent {
           onSetTogetherDate: () => this.onGoProfile(),
         })
         // 对齐安卓：邀约卡移到天数卡下方，多条待回应轮播 + 双角色 + acceptedFlash
-        if (this.displayInvites().length > 0 || this.acceptedFlash !== null) {
+        if (this.shownInvites.length > 0 || this.acceptedFlash !== null) {
           Column({ space: 8 }) {
-            if (this.displayInvites().length === 1) {
-              this.inviteCard(this.displayInvites()[0])
-            } else if (this.displayInvites().length > 1) {
-              // Swiper 必须有高度。先给足 300，量到文字高度后再收成卡片本身，避免底部被裁掉。
-              Swiper(this.swiperController) {
-                ForEach(this.displayInvites(), (invite: OutingInvite) => {
+            if (this.shownInvites.length === 1) {
+              this.inviteCard(this.shownInvites[0])
+            } else if (this.shownInvites.length > 1) {
+              // 用状态数组驱动 Swiper，并交给组件自己每 5 秒翻页。不要用 index 把页码钉在 0。
+              Swiper() {
+                ForEach(this.shownInvites, (invite: OutingInvite) => {
                   this.inviteCard(invite)
                 }, (invite: OutingInvite) => invite.id)
               }
-              .index(this.page)
-              .autoPlay(false)
+              .autoPlay(true)
+              .interval(5000)
+              .duration(900)
               .loop(true)
               .indicator(false)
               .itemSpace(12)
               .height(this.swiperHeight())
               .onChange((index: number) => { this.page = index })
-              if (this.displayInvites().length > 1) {
-                Row({ space: 6 }) {
-                  ForEach(this.displayInvites(), (invite: OutingInvite, index: number) => {
-                    Column()
-                      .width(6)
-                      .height(6)
-                      .borderRadius(3)
-                      .backgroundColor(index === this.page ? this.mood.soft : this.mood.softOutline)
-                  }, (invite: OutingInvite, index: number) => `${index}_${invite.id}`)
-                }
-                .width('100%')
-                .justifyContent(FlexAlign.Center)
+              Row({ space: 6 }) {
+                ForEach(this.shownInvites, (invite: OutingInvite, index: number) => {
+                  Column()
+                    .width(6)
+                    .height(6)
+                    .borderRadius(3)
+                    .backgroundColor(index === this.page ? this.mood.soft : this.mood.softOutline)
+                }, (invite: OutingInvite, index: number) => `${index}_${invite.id}`)
               }
+              .width('100%')
+              .justifyContent(FlexAlign.Center)
             } else if (this.acceptedFlash !== null) {
               this.inviteCard(this.acceptedFlash)
             }

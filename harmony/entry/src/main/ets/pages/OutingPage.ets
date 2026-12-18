@@ -122,6 +122,9 @@ struct OutingPage {
   @State historyFilter: string = 'all'
   @State busy: boolean = false
   @State message: string = ''
+  @State myInvites: OutingInvite[] = []
+  @State theirInvites: OutingInvite[] = []
+  @State agreedPlans: PendingOutingMemory[] = []
   @State placeName: string = ''
   @State area: string = ''
   @State address: string = ''
@@ -320,6 +323,7 @@ struct OutingPage {
     if (!this.canPickFavorites()) {
       this.fromFavorites = false
     }
+    this.syncOutingCards()
   }
 
   private async loadMemory(): Promise<void> {
@@ -743,8 +747,9 @@ struct OutingPage {
     this.message = ''
     try {
       await action()
+      this.syncOutingCards()
+      this.vm.bumpUi()
       this.message = success
-      // 邀约操作内部已刷新待回应列表与已约定卡（refreshOutingState）
       if (onDone) {
         onDone()
       }
@@ -1117,7 +1122,7 @@ struct OutingPage {
           .alignItems(VerticalAlign.Bottom)
           .margin({ top: 4 })
         // 对齐安卓：新建/收起按钮置顶，有任一待回应或已约定卡时可见
-        if (this.theirPending().length > 0 || this.myPending().length > 0 || this.upcomingPlans().length > 0) {
+        if (this.theirInvites.length > 0 || this.myInvites.length > 0 || this.agreedPlans.length > 0) {
           Text(this.composing ? '收起' : '新建要约')
             .fontSize(FontSizes.titleMedium)
             .fontColor(this.mood.accent)
@@ -1250,9 +1255,9 @@ struct OutingPage {
           }
         }
         // 卡片顺序对齐安卓：对方发来的 → 我发出的 → 已约定
-        if (this.theirPending().length > 0 || this.myPending().length > 0 || this.upcomingPlans().length > 0) {
+        if (this.theirInvites.length > 0 || this.myInvites.length > 0 || this.agreedPlans.length > 0) {
           Column({ space: 12 }) {
-            ForEach(this.theirPending(), (pending: OutingInvite) => {
+            ForEach(this.theirInvites, (pending: OutingInvite) => {
               OutingInviteCard({
                 mood: this.mood,
                 invite: pending,
@@ -1267,7 +1272,7 @@ struct OutingPage {
                 },
               })
             }, (pending: OutingInvite) => pending.id)
-            ForEach(this.myPending(), (pending: OutingInvite) => {
+            ForEach(this.myInvites, (pending: OutingInvite) => {
               OutingInviteCard({
                 mood: this.mood,
                 invite: pending,
@@ -1279,7 +1284,7 @@ struct OutingPage {
                 },
               })
             }, (pending: OutingInvite) => pending.id)
-            ForEach(this.upcomingPlans(), (item: PendingOutingMemory) => {
+            ForEach(this.agreedPlans, (item: PendingOutingMemory) => {
               AgreedPlanCard({
                 mood: this.mood,
                 name: item.placeName,
@@ -2149,7 +2154,14 @@ struct OutingPage {
 
   /** 待回应邀约不再阻塞抽签：无卡或展开新建面板时都可抽（对齐安卓）。 */
   private showDraw(): boolean {
-    return (this.upcomingPlans().length === 0 && this.myPending().length === 0 && this.theirPending().length === 0) || this.composing
+    return (this.agreedPlans.length === 0 && this.myInvites.length === 0 && this.theirInvites.length === 0) || this.composing
+  }
+
+  /** 邀约数据在仓库里，ArkUI 的 ForEach 只认状态数组，所以每次刷新后抄一份到页面上。 */
+  private syncOutingCards(): void {
+    this.myInvites = this.myPending()
+    this.theirInvites = this.theirPending()
+    this.agreedPlans = this.upcomingPlans()
   }
 
   /** 按角色拆分的待回应邀约（对齐安卓 myPending/theirPending），列表来自 /api/outings/pending。 */
