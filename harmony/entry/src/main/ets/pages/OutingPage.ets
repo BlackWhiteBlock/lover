@@ -1616,23 +1616,24 @@ struct OutingPage {
       .padding(28)
       .alignItems(HorizontalAlign.Center)
       if (this.placeNote(this.drawnId).length > 0) {
-        Text('i')
-          .fontSize(16)
-          .fontWeight(FontWeight.Medium)
-          .fontColor('#B84F66')
-          .width(32)
-          .height(32)
-          .textAlign(TextAlign.Center)
-          .borderRadius(16)
-          .backgroundColor('#FFFCFB')
-          .align(Alignment.TopEnd)
-          .margin({ top: 14, right: 14 })
-          .onClick(() => {
-            const note = this.placeNote(this.drawnId)
-            if (note.length > 0) {
-              AppDialog.notice('注意事项', note)
-            }
-          })
+        Stack({ alignContent: Alignment.Center }) {
+          Image($r('app.media.ic_info'))
+            .width(18)
+            .height(18)
+            .fillColor('#B84F66')
+        }
+        .width(32)
+        .height(32)
+        .borderRadius(16)
+        .backgroundColor('#EBFFFCFB')
+        .margin({ top: 14, right: 14 })
+        .align(Alignment.TopEnd)
+        .onClick(() => {
+          const note = this.placeNote(this.drawnId)
+          if (note.length > 0) {
+            AppDialog.notice('注意事项', note)
+          }
+        })
       }
     }
     .width('100%')
@@ -2615,6 +2616,15 @@ export struct OutingInviteCard {
     return this.invite.place.imageUrl.length > 0
   }
 
+  private scrimColors(): Array<[string, number]> {
+    if (this.onPhoto()) {
+      const colors: Array<[string, number]> = [['#38000000', 0], ['#8C4A2A32', 1]]
+      return colors
+    }
+    const colors: Array<[string, number]> = [['#00000000', 0], ['#00000000', 1]]
+    return colors
+  }
+
   private nameColor(): string {
     return this.onPhoto() ? '#FFFFFF' : this.mood.accent
   }
@@ -2706,40 +2716,50 @@ export struct OutingInviteCard {
       .borderRadius(28)
       .border({ width: 1, color: this.mood.softOutline })
       .onClick(() => { this.onOpen() })
+    } else if (this.onPhoto()) {
+      Column() {
+        this.inviteBody()
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+      .backgroundImage(this.invite.place.imageUrl)
+      .backgroundImageSize(ImageSize.Cover)
+      .borderRadius(28)
+      .clip(true)
+      .onClick(() => { this.onOpen() })
     } else {
-      Stack({ alignContent: Alignment.TopStart }) {
-        Column()
-          .width('100%')
-          .height('100%')
-          .linearGradient({
-            angle: 135,
-            colors: [[this.mood.blush, 0], [this.withAlpha(this.mood.peach, 0.55), 1]],
-          })
-        if (this.onPhoto()) {
-          Image(this.invite.place.imageUrl)
-            .width('100%')
-            .height('100%')
-            .objectFit(ImageFit.Cover)
-          Column()
-            .width('100%')
-            .height('100%')
-            .linearGradient({
-              angle: 180,
-              colors: [['#38000000', 0], ['#8C4A2A32', 1]],
-            })
-        } else {
-          Image($r('app.media.lover_logo_full'))
-            .width(64)
-            .height(64)
-            .objectFit(ImageFit.Contain)
-            .opacity(0.14)
-            .rotate({ angle: 12, centerX: '50%', centerY: '50%' })
-            .position({ x: '100%', y: 0 })
-            .markAnchor({ x: '100%', y: 0 })
-            .offset({ x: -10, y: 10 })
-        }
-        Column() {
-          Row() {
+      Column() {
+        this.inviteBody()
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+      .linearGradient({
+        angle: 135,
+        colors: [[this.mood.blush, 0], [this.withAlpha(this.mood.peach, 0.55), 1]],
+      })
+      .borderRadius(28)
+      .clip(true)
+      .onClick(() => { this.onOpen() })
+    }
+  }
+
+  @Builder
+  inviteBody() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      if (!this.onPhoto()) {
+        Image($r('app.media.lover_logo_full'))
+          .width(64)
+          .height(64)
+          .objectFit(ImageFit.Contain)
+          .opacity(0.14)
+          .rotate({ angle: 12 })
+          .position({ x: '100%', y: 10 })
+          .markAnchor({ x: '100%', y: 0 })
+          .offset({ x: -10, y: 0 })
+          .hitTestBehavior(HitTestMode.None)
+      }
+      Column() {
+      Row() {
             InviteAvatar({ mood: this.mood, nickname: this.nickname(), avatarUrl: this.inviterAvatarUrl })
             Column() {
               Text(this.nickname())
@@ -2837,12 +2857,12 @@ export struct OutingInviteCard {
         .alignItems(HorizontalAlign.Start)
         .width('100%')
         .padding({ left: 18, right: 18, top: 16, bottom: 16 })
-      }
-      .width('100%')
-      .borderRadius(28)
-      .clip(true)
-      .onClick(() => { this.onOpen() })
+        .linearGradient({
+          angle: 180,
+          colors: this.scrimColors(),
+        })
     }
+    .width('100%')
   }
 }
 
@@ -2993,17 +3013,19 @@ struct AgreedPlanCard {
       .alignItems(HorizontalAlign.Start)
       .padding({ left: 22, right: 22, bottom: 20 })
       if (this.note.trim().length > 0) {
-        Text('i')
-          .fontSize(15)
-          .fontColor('#B84F66')
-          .width(32)
-          .height(32)
-          .textAlign(TextAlign.Center)
-          .borderRadius(16)
-          .backgroundColor('#EBFFFCFB')
-          .align(Alignment.TopEnd)
-          .margin({ top: 14, right: 14 })
-          .onClick(() => { AppDialog.notice('注意事项', this.note) })
+        Stack({ alignContent: Alignment.Center }) {
+          Image($r('app.media.ic_info'))
+            .width(18)
+            .height(18)
+            .fillColor('#B84F66')
+        }
+        .width(32)
+        .height(32)
+        .borderRadius(16)
+        .backgroundColor('#EBFFFCFB')
+        .margin({ top: 14, right: 14 })
+        .align(Alignment.TopEnd)
+        .onClick(() => { AppDialog.notice('注意事项', this.note) })
       }
     }
     .width('100%')

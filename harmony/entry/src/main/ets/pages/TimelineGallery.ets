@@ -236,8 +236,7 @@ export struct TimelineGalleryContent {
                 onRetry: () => this.onRetryUpload(u.id),
                 onAbandon: () => this.onAbandonUpload(u.id),
               })
-            }, (u: PendingMediaUpload) =>
-              `${u.id}_${u.completed}_${Math.floor(u.fileFraction * 100)}_${u.failed ? 1 : 0}`)
+            }, (u: PendingMediaUpload) => u.id)
           }
           .width('100%')
         }
@@ -781,14 +780,34 @@ struct CardStrip {
  * Uploading placeholder card — full-width timeline card with progress.
  */
 @Component
-struct UploadingMediaCard {
-  @Prop mood: MoodPalette
-  @Prop pending: PendingMediaUpload = new PendingMediaUpload()
-  onRetry: () => void = () => {}
-  onAbandon: () => void = () => {}
+struct UploadWash {
+  @Prop @Watch('onTarget') target: number = 0.04
+  @State lead: number = 0.04
+  private shown: number = -1
+
+  aboutToAppear(): void {
+    const lead = this.clamp(this.target)
+    this.shown = lead
+    this.lead = lead
+  }
+
+  onTarget(): void {
+    const lead = this.clamp(this.target)
+    if (Math.abs(lead - this.shown) < 0.008) {
+      return
+    }
+    this.shown = lead
+    animateTo({ duration: 480, curve: Curve.FastOutSlowIn }, () => {
+      this.lead = lead
+    })
+  }
+
+  private clamp(value: number): number {
+    return Math.min(1, Math.max(0.04, value))
+  }
 
   private washColors(): Array<[string, number]> {
-    const lead = Math.min(1, Math.max(0.04, uploadProgress(this.pending)))
+    const lead = this.lead
     const before = Math.max(0, lead - 0.16)
     const after = Math.min(1, lead + 0.08)
     const colors: Array<[string, number]> = []
@@ -806,6 +825,25 @@ struct UploadingMediaCard {
     add(1, 'rgba(74,42,50,0.42)')
     return colors
   }
+
+  build() {
+    Column()
+      .width('100%')
+      .height('100%')
+      .linearGradient({
+        angle: 90,
+        colors: this.washColors(),
+      })
+      .hitTestBehavior(HitTestMode.None)
+  }
+}
+
+@Component
+struct UploadingMediaCard {
+  @Prop mood: MoodPalette
+  @Prop pending: PendingMediaUpload = new PendingMediaUpload()
+  onRetry: () => void = () => {}
+  onAbandon: () => void = () => {}
 
   private previewSrc(): string {
     const p = this.pending.previewUri
@@ -882,13 +920,7 @@ struct UploadingMediaCard {
         .alignItems(HorizontalAlign.Center)
         .align(Alignment.Center)
       } else {
-        Column()
-          .width('100%')
-          .height('100%')
-          .linearGradient({
-            angle: 90,
-            colors: this.washColors(),
-          })
+        UploadWash({ target: Math.min(1, Math.max(0.04, uploadProgress(this.pending))) })
       }
 
       Column() {

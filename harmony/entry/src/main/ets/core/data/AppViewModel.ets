@@ -78,6 +78,8 @@ export class AppViewModel {
   coupleRevealEvent: string | null = null
   /** Bumped after data mutations so UI can @Watch and refresh. */
   uiEpoch: number = 0
+  /** 上传进度单独计数，避免每次进度都刷新整页时光。 */
+  uploadEpoch: number = 0
   /** Files waiting for MediaComposePage. */
   pendingComposeFiles: MediaFileInput[] = []
   /** Unread sheet / cross-list open: detail page may not be in current media cache. */
@@ -672,7 +674,7 @@ export class AppViewModel {
             next.push(updated)
           }
           this.pendingMediaUploads = next
-          this.bumpUi()
+          this.uploadEpoch = this.uploadEpoch + 1
         }
       )
       const context = this.context

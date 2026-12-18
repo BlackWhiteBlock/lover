@@ -69,6 +69,7 @@ struct MainPage {
   @State currentIndex: number = 0
   @State mood: MoodPalette = CoupleMood
   @State uiEpoch: number = 0
+  @State uploadEpoch: number = 0
   @State fontEpoch: number = 0
   @State errorMessage: string | null = null
   @State successMessage: string | null = null
@@ -137,6 +138,7 @@ struct MainPage {
     }
     this.syncTimer = setInterval(() => {
       if (this.uiEpoch !== this.vm.uiEpoch ||
+        this.uploadEpoch !== this.vm.uploadEpoch ||
         this.errorMessage !== this.vm.errorMessage ||
         this.successMessage !== this.vm.successMessage ||
         this.noticeMessage !== this.vm.noticeMessage ||
@@ -155,6 +157,7 @@ struct MainPage {
 
   syncFromVm(): void {
     this.uiEpoch = this.vm.uiEpoch
+    this.uploadEpoch = this.vm.uploadEpoch
     const uid = this.vm.data.user?.id ?? ''
     if (uid !== this.sessionUserId) {
       this.sessionUserId = uid
@@ -357,7 +360,7 @@ struct MainPage {
               onGoProfile: () => this.selectTab(MainTab.PROFILE),
             })
           } else if (this.currentIndex === (MainTab.TIMELINE as number)) {
-            TimelineTabContent({ mood: this.mood, uiEpoch: this.uiEpoch })
+            TimelineTabContent({ mood: this.mood, uiEpoch: this.uiEpoch, uploadEpoch: this.uploadEpoch })
           } else if (this.currentIndex === (MainTab.ANNIVERSARY as number)) {
             AnniversaryTabContent({ mood: this.mood, uiEpoch: this.uiEpoch })
           } else if (this.currentIndex === (MainTab.LETTERS as number)) {
@@ -866,6 +869,7 @@ struct HomeTabContent {
 struct TimelineTabContent {
   @Prop mood: MoodPalette
   @Prop @Watch('onEpoch') uiEpoch: number
+  @Prop @Watch('onUploadEpoch') uploadEpoch: number = 0
   @State mediaItems: MediaItem[] = []
   @State pendingUploads: PendingMediaUpload[] = []
   @State unreadCount: number = 0
@@ -878,6 +882,9 @@ struct TimelineTabContent {
 
   aboutToAppear(): void { this.reload() }
   onEpoch(): void { this.reload() }
+  onUploadEpoch(): void {
+    this.pendingUploads = [...this.vm.pendingMediaUploads]
+  }
 
   reload(): void {
     this.mediaItems = [...this.vm.data.media]
