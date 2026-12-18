@@ -87,6 +87,8 @@ export class AppViewModel {
   private static readonly NOTICE_DISMISS_MS: number = 3600
   /** null = 还没见过本次登录的绑定状态；false→true 才播揭幕。 */
   private previousLinked: boolean | null = null
+  /** 冷启动要等会话恢复后才采样。恢复前 linked 默认是 false，不能当成「刚刚解绑」。 */
+  private revealBaselineReady: boolean = false
   private bindPollTimer: number = -1
   private bindPollInFlight: boolean = false
   private static readonly BIND_POLL_MS: number = 4000
@@ -174,22 +176,33 @@ export class AppViewModel {
   /**
    * 对齐安卓 MainViewModel：冷启动已经是情侣则静默记下 linkId；
    * 本次会话里从未绑定变为已绑定才发出 coupleRevealEvent。
+   * 鸿蒙不把绑定状态落盘，恢复完成前 linked 一直是 false，不能拿来触发揭幕。
    */
   private noteCoupleTransition(): void {
     const state = this.data
     if (!state.accessToken) {
       this.previousLinked = null
+      this.revealBaselineReady = false
       this.coupleRevealEvent = null
       this.selectedTab = MainTab.HOME
       return
     }
+    if (!this.restoreComplete) {
+      return
+    }
     const linkId = this.currentLinkId()
+    const shown = state.coupleThemeRevealShownLinkId ?? ''
+    if (!this.revealBaselineReady) {
+      this.revealBaselineReady = true
+      this.previousLinked = state.linked
+      if (state.linked && linkId.length > 0 && shown !== linkId) {
+        this.repository.markCoupleThemeRevealShown(linkId)
+      }
+      return
+    }
     const prev = this.previousLinked
     this.previousLinked = state.linked
-    const shown = state.coupleThemeRevealShownLinkId ?? ''
-    if (prev === null && state.linked && linkId.length > 0 && shown !== linkId) {
-      this.repository.markCoupleThemeRevealShown(linkId)
-    } else if (prev === false && state.linked && linkId.length > 0 && shown !== linkId) {
+    if (prev === false && state.linked && linkId.length > 0 && shown !== linkId) {
       this.coupleRevealEvent = linkId
     }
   }
@@ -264,8 +277,6 @@ export class AppViewModel {
       this.bumpUi()
       return
     }
-    // 先记下本地会话的绑定状态，刷新后若 false→true 才会揭幕（冷启动已绑定则静默）
-    this.noteCoupleTransition()
     try {
       await this.repository.restoreSession()
       await this.refreshMediaUnreadBadge()

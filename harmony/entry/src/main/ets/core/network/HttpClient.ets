@@ -107,7 +107,10 @@ export class HttpClient {
           if (refreshError instanceof BackendException && refreshError.code === 'REFRESH_REJECTED') {
             throw new BackendException('UNAUTHORIZED', '会话已失效，请重新登录')
           }
-          throw refreshError
+          if (refreshError instanceof BackendException) {
+            throw refreshError
+          }
+          throw new BackendException('NETWORK_ERROR', '暂时无法刷新会话，请稍后再试')
         }
         if (newToken) {
           return this.doRequest(url, method, body, extraHeaders, authRetry + 1, withJsonContentType)

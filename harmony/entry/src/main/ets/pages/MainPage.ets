@@ -974,11 +974,11 @@ struct TimelineTabContent {
           onLoadMore: () => this.vm.loadMoreMedia(),
           onRetryUpload: (id: string) => {
             this.vm.retryTimelineUpload(id)
-            this.syncFromVm()
+            this.reload()
           },
           onAbandonUpload: (id: string) => {
             this.vm.abandonTimelineUpload(id)
-            this.syncFromVm()
+            this.reload()
           },
           onOpenOuting: (item: PendingOutingMemory) => {
             const params = new OutingPageParams()
@@ -1706,10 +1706,15 @@ struct ProfileTabContent {
   @State feedbackOpen: boolean = false
   @State accountOpen: boolean = false
   @State phoneEditor: boolean = false
+  @State phoneStep: number = 0
+  @State phoneProof: string = ''
+  @State currentCode: string = ''
+  @State currentCooldown: number = 0
   @State nextPhone: string = ''
   @State phoneCode: string = ''
   @State phoneCooldown: number = 0
   private phoneTimer: number = -1
+  private currentTimer: number = -1
   private vm: AppViewModel = AppViewModel.getInstance()
 
   private openIcp(): void {
@@ -2690,3 +2695,7 @@ struct ProfileTabContent {
       const message = error instanceof Error ? error.message : '更换失败'
       this.phoneProofExpired(message)
       this.vm.errorMessage = message
+      this.vm.bumpUi()
+    }
+  }
+}

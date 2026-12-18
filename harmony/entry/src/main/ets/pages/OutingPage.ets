@@ -1048,7 +1048,7 @@ struct OutingPage {
                 mood: this.mood,
                 place: place,
                 busy: this.busy,
-                onDrop: () => {
+                onUnlike: () => {
                   this.confirmDropFavorite(place)
                 },
                 onAgain: () => {
@@ -2768,9 +2768,10 @@ export struct OutingInviteCard {
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           Row() {
-            SymbolGlyph($r('sys.symbol.location_fill'))
-              .fontSize(12)
-              .fontColor([this.metaColor()])
+            Image($r('app.media.ic_place'))
+              .width(12)
+              .height(12)
+              .fillColor(this.metaColor())
             Text(this.metaText())
               .fontSize(FontSizes.bodySmall)
               .fontColor(this.metaColor())
@@ -3028,7 +3029,7 @@ struct FavoritePlaceCard {
   @Prop mood: MoodPalette = CoupleMood
   @Prop place: OutingPlace = new OutingPlace()
   @Prop busy: boolean = false
-  onDrop: () => void = () => {}
+  onUnlike: () => void = () => {}
   onAgain: () => void = () => {}
   @State photoLoaded: boolean = false
 
@@ -3097,7 +3098,7 @@ struct FavoritePlaceCard {
             .padding({ left: 8, right: 8 })
             .onClick(() => {
               if (!this.busy) {
-                this.onDrop()
+                this.onUnlike()
               }
             })
           Text('再去一次')

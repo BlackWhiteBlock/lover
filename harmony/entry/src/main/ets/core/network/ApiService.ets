@@ -28,6 +28,10 @@ import type {
   RegisterPushRequest, UnregisterPushRequest,
 } from '../model/Models'
 
+interface AccountDeletionBody {
+  confirm: boolean
+}
+
 export class ApiService {
   private http: HttpClient
 
@@ -70,11 +74,12 @@ export class ApiService {
   }
 
   async deleteAccount(): Promise<OkResponse> {
-    return this.http.post<OkResponse>('api/account/deletion', { confirm: true })
+    const body: AccountDeletionBody = { confirm: true }
+    return this.http.post<OkResponse>('api/account/deletion', body as Object)
   }
 
   async sendCurrentPhoneCode(): Promise<SendSmsResponse> {
-    return this.http.post<SendSmsResponse>('api/account/phone/current/code', {})
+    return this.http.post<SendSmsResponse>('api/account/phone/current/code')
   }
 
   async verifyCurrentPhone(request: VerifyCurrentPhoneRequest): Promise<PhoneChangeProofResponse> {

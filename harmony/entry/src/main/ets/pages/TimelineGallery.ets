@@ -246,7 +246,7 @@ export struct TimelineGalleryContent {
             PendingOutingCard({
               mood: this.mood,
               outing: outing,
-              onClick: () => this.onOpenOuting(outing),
+              onOpen: () => this.onOpenOuting(outing),
             })
           }, (outing: PendingOutingMemory) => outing.id)
         }
@@ -333,7 +333,7 @@ struct TimelineVariantCard {
 struct PendingOutingCard {
   @Prop mood: MoodPalette
   @Prop outing: PendingOutingMemory = new PendingOutingMemory()
-  onClick: () => void = () => {}
+  onOpen: () => void = () => {}
   @State photoLoaded: boolean = false
 
   private onPhoto(): boolean {
@@ -393,7 +393,7 @@ struct PendingOutingCard {
     .borderRadius(34)
     .clip(true)
     .backgroundColor(this.outing.imageUrl.length > 0 ? Colors.white : this.mood.blush)
-    .onClick(() => this.onClick())
+    .onClick(() => this.onOpen())
   }
 }
 
