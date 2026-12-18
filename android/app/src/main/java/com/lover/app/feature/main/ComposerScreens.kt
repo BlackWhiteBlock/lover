@@ -351,17 +351,6 @@ fun MediaComposeScreen(
 
     fun publish() {
         if (publishing || uris.isEmpty()) return
-        val problems = uris.mapIndexedNotNull { index, uri -> onCheck(uri)?.let { index to it } }
-        if (problems.isNotEmpty()) {
-            flagged = problems
-                .filter { (_, message) -> message.contains("不能超过") }
-                .map { it.first }
-                .toSet()
-            val summary = mediaProblemSummary(problems.map { it.second })
-            errorText = summary
-            onIssue(summary)
-            return
-        }
         publishing = true
         errorText = null
         flagged = emptySet()
@@ -369,6 +358,20 @@ fun MediaComposeScreen(
         val snapshotCaption = caption
         val snapshotDate = date
         scope.launch {
+            val problems = withContext(Dispatchers.IO) {
+                snapshotUris.mapIndexedNotNull { index, uri -> onCheck(uri)?.let { index to it } }
+            }
+            if (problems.isNotEmpty()) {
+                flagged = problems
+                    .filter { (_, message) -> message.contains("不能超过") }
+                    .map { it.first }
+                    .toSet()
+                val summary = mediaProblemSummary(problems.map { it.second })
+                errorText = summary
+                onIssue(summary)
+                publishing = false
+                return@launch
+            }
             val failure = withContext(Dispatchers.IO) {
                 runCatching { onPublish(snapshotUris, snapshotCaption, snapshotDate) }.exceptionOrNull()
             }

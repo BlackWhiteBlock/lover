@@ -3099,14 +3099,15 @@ struct GalleryFile: Transferable {
             let videoInfo = video ? await videoMetadata(file.data) : (thumbnail: nil, takenAt: nil)
             let takenAt = accessibleAssetDate(item.itemIdentifier)
                 ?? (video ? videoInfo.takenAt : imageTakenDate(file.data))
+            let bytes = video ? file.data : DisplayImageFit.fit(file.data)
             result.append(PickedMedia(
-                data: file.data,
+                data: bytes,
                 filename: video ? "clip.mp4" : "photo.jpg",
                 mime: video ? "video/mp4" : "image/jpeg",
                 isVideo: video,
                 thumbnailJPEG: videoInfo.thumbnail,
                 sourceIdentifier: item.itemIdentifier,
-                contentDigest: SHA256.hash(data: file.data).map { String(format: "%02x", $0) }.joined(),
+                contentDigest: SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined(),
                 takenAt: takenAt
             ))
         }

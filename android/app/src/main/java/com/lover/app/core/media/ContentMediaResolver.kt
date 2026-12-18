@@ -64,6 +64,25 @@ class ContentMediaResolver @Inject constructor(
                 else -> throw IllegalArgumentException("无法可靠获取媒体文件大小")
             }
         }
+        if (!policy.isVideo) {
+            when (val normalized = ImageUploadNormalizer.normalize(context, uri, size)) {
+                is ImageUploadNormalizer.Result.Replaced -> {
+                    val file = normalized.file
+                    val jpeg = "image/jpeg".toMediaType()
+                    return ResolvedMedia(
+                        uri = Uri.fromFile(file),
+                        fileName = displayName?.substringBeforeLast('.')?.takeIf { it.isNotBlank() }
+                            ?.let { "$it.jpg" }
+                            ?: "photo.jpg",
+                        mimeType = "image/jpeg",
+                        sizeBytes = file.length(),
+                        isVideo = false,
+                        body = StreamingRequestBody(jpeg, file.length()) { FileInputStream(file) },
+                    )
+                }
+                ImageUploadNormalizer.Result.Keep -> Unit
+            }
+        }
         require(size <= policy.maxBytes) {
             if (policy.isVideo) "视频不能超过 200 MB" else "图片不能超过 30 MB"
         }

@@ -9,6 +9,7 @@ import { fileIo as fs } from '@kit.CoreFileKit'
 import type { common } from '@kit.AbilityKit'
 import { MediaFileInput } from '../model/Models'
 import { VideoThumb } from './VideoThumb'
+import { ImageNormalizer } from './ImageNormalizer'
 
 export interface PickedMediaFile {
   data: ArrayBuffer
@@ -204,11 +205,26 @@ export class MediaPicker {
           fileName.toLowerCase().endsWith('.mov')
         fileName = ensureExtension(fileName, mimeType, isVideo)
 
-        const cachePath = copyUriToCache(this.context, uri, fileName)
+        const copiedPath = copyUriToCache(this.context, uri, fileName)
+        let cachePath = copiedPath
+        if (!isVideo) {
+          cachePath = await ImageNormalizer.fit(copiedPath)
+        }
         const data = readFileData(cachePath)
-        const resolvedMime = isVideo && !mimeType.startsWith(VIDEO_MIME_PREFIX)
+        let resolvedMime = isVideo && !mimeType.startsWith(VIDEO_MIME_PREFIX)
           ? 'video/mp4'
           : (!isVideo && mimeType === 'application/octet-stream' ? 'image/jpeg' : mimeType)
+        if (!isVideo && cachePath !== copiedPath) {
+          resolvedMime = 'image/jpeg'
+          const dot = fileName.lastIndexOf('.')
+          const stem = dot > 0 ? fileName.substring(0, dot) : fileName
+          fileName = `${stem}.jpg`
+          try {
+            fs.unlinkSync(copiedPath)
+          } catch (_e) {
+            // 原图副本删不掉不影响上传压缩后的文件
+          }
+        }
 
         let previewPath = cachePath
         let thumbData: ArrayBuffer | null = null
