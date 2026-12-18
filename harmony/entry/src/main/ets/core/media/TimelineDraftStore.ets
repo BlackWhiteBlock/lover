@@ -101,7 +101,7 @@ export class TimelineDraftStore {
       return
     }
     const dir = TimelineDraftStore.directory(context, userId)
-    fs.mkdirSync(dir, true)
+    TimelineDraftStore.ensureDir(dir)
     const items: DraftItemJson[] = []
     const keep: string[] = ['manifest.json']
     for (let i = 0; i < files.length; i++) {
@@ -110,7 +110,7 @@ export class TimelineDraftStore {
       const dest = `${dir}/${storedName}`
       if (source.cachePath !== dest) {
         if (source.cachePath.length > 0 && fs.accessSync(source.cachePath)) {
-          fs.copyFileSync(source.cachePath, dest)
+          TimelineDraftStore.copyOver(source.cachePath, dest)
           source.cachePath = dest
         }
       }
@@ -120,7 +120,7 @@ export class TimelineDraftStore {
         previewName = `preview_${storedName}.jpg`
         const previewDest = `${dir}/${previewName}`
         if (source.previewPath !== previewDest) {
-          fs.copyFileSync(source.previewPath, previewDest)
+          TimelineDraftStore.copyOver(source.previewPath, previewDest)
           source.previewPath = previewDest
         }
         keep.push(previewName)
@@ -162,7 +162,7 @@ export class TimelineDraftStore {
     }
     const dest = TimelineDraftStore.jobDirectory(context, userId, jobId)
     const parent = dest.substring(0, dest.lastIndexOf('/'))
-    fs.mkdirSync(parent, true)
+    TimelineDraftStore.ensureDir(parent)
     fs.renameSync(src, dest)
     for (let i = 0; i < files.length; i++) {
       files[i].cachePath = TimelineDraftStore.retarget(files[i].cachePath, src, dest)
@@ -216,7 +216,7 @@ export class TimelineDraftStore {
     if (newest.length === 0) {
       return
     }
-    fs.mkdirSync(draft.substring(0, draft.lastIndexOf('/')), true)
+    TimelineDraftStore.ensureDir(draft.substring(0, draft.lastIndexOf('/')))
     fs.renameSync(newest, draft)
   }
 
@@ -251,6 +251,32 @@ export class TimelineDraftStore {
     const safe = id.replace(/[^\w.\-]/g, '_').slice(0, 80)
     const ext = file.isVideo ? 'mp4' : 'jpg'
     return `${safe}.${ext}`
+  }
+
+  /** mkdirSync 在目录已存在时抛 13900015，选图后再次保存会因此崩溃。 */
+  private static ensureDir(dir: string): void {
+    if (fs.accessSync(dir)) {
+      return
+    }
+    try {
+      fs.mkdirSync(dir, true)
+    } catch (e) {
+      if (!fs.accessSync(dir)) {
+        const message = e instanceof Error ? e.message : '无法创建草稿目录'
+        throw new Error(message)
+      }
+    }
+  }
+
+  /** 目标已存在时先删再拷，避免第二次保存撞上 File exists。 */
+  private static copyOver(src: string, dest: string): void {
+    if (src === dest) {
+      return
+    }
+    if (fs.accessSync(dest)) {
+      fs.unlinkSync(dest)
+    }
+    fs.copyFileSync(src, dest)
   }
 
   private static directory(context: common.UIAbilityContext, userId: string): string {
