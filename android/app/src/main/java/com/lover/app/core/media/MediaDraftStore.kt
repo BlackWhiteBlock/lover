@@ -28,26 +28,37 @@ class MediaDraftStore @Inject constructor(
 
     @Synchronized
     fun load(userId: String): Draft? {
+        reclaimIdle(userId)
         val dir = directory(userId)
-        val manifest = File(dir, MANIFEST)
-        if (!manifest.isFile) return null
-        val json = runCatching { JSONObject(manifest.readText()) }.getOrNull() ?: return null
-        val caption = json.optString("caption")
-        val date = json.optString("date")
-        val items = json.optJSONArray("items") ?: JSONArray()
-        val uris = buildList {
-            for (index in 0 until items.length()) {
-                val name = items.optJSONObject(index)?.optString("name").orEmpty()
-                if (name.isBlank() || name.contains('/') || name.contains('\\')) continue
-                val file = File(dir, name)
-                if (file.isFile) add(Uri.fromFile(file))
-            }
+        val draft = read(dir)
+        if (draft == null && File(dir, MANIFEST).isFile) discard(userId)
+        return draft
+    }
+
+    /**
+     * 把当前草稿目录交给一份上传任务。创建页之后不再恢复这批照片；
+     * 任务还在时不会被 load 领回去。进程结束后，空闲任务会回到草稿。
+     */
+    @Synchronized
+    fun adopt(userId: String, jobId: String): Draft? {
+        val src = directory(userId)
+        if (!File(src, MANIFEST).isFile) return null
+        val dest = jobDirectory(userId, jobId)
+        dest.parentFile?.mkdirs()
+        if (dest.exists()) dest.deleteRecursively()
+        if (!src.renameTo(dest)) {
+            src.copyRecursively(dest, overwrite = true)
+            src.deleteRecursively()
         }
-        if (caption.isBlank() && uris.isEmpty()) {
-            discard(userId)
-            return null
-        }
-        return Draft(caption, date, uris)
+        busyJobIds += sanitize(jobId)
+        return read(dest)
+    }
+
+    @Synchronized
+    fun release(userId: String, jobId: String) {
+        val safe = sanitize(jobId)
+        busyJobIds -= safe
+        jobDirectory(userId, jobId).deleteRecursively()
     }
 
     /** 把当前编辑写进草稿。没有文字也没有媒体时删掉草稿并返回 null。 */
@@ -153,10 +164,59 @@ class MediaDraftStore @Inject constructor(
         return raw
     }
 
-    private fun directory(userId: String): File {
-        val safe = userId.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "local" }.take(80)
-        return File(context.filesDir, "timeline-draft/$safe")
+    private fun read(dir: File): Draft? {
+        val manifest = File(dir, MANIFEST)
+        if (!manifest.isFile) return null
+        val json = runCatching { JSONObject(manifest.readText()) }.getOrNull() ?: return null
+        val caption = json.optString("caption")
+        val date = json.optString("date")
+        val items = json.optJSONArray("items") ?: JSONArray()
+        val uris = buildList {
+            for (index in 0 until items.length()) {
+                val name = items.optJSONObject(index)?.optString("name").orEmpty()
+                if (name.isBlank() || name.contains('/') || name.contains('\\')) continue
+                val file = File(dir, name)
+                if (file.isFile) add(Uri.fromFile(file))
+            }
+        }
+        if (caption.isBlank() && uris.isEmpty()) return null
+        return Draft(caption, date, uris)
     }
+
+    private fun reclaimIdle(userId: String) {
+        val draft = directory(userId)
+        if (File(draft, MANIFEST).isFile) return
+        val idle = uploadsRoot(userId).listFiles()
+            ?.filter { file ->
+                file.isDirectory && file.name !in busyJobIds && File(file, MANIFEST).isFile
+            }
+            ?.maxByOrNull { it.lastModified() }
+            ?: return
+        draft.parentFile?.mkdirs()
+        if (draft.exists()) draft.deleteRecursively()
+        if (!idle.renameTo(draft)) {
+            idle.copyRecursively(draft, overwrite = true)
+            idle.deleteRecursively()
+        }
+    }
+
+    private fun directory(userId: String): File {
+        return File(context.filesDir, "timeline-draft/${sanitize(userId)}")
+    }
+
+    private fun jobDirectory(userId: String, jobId: String): File {
+        return File(uploadsRoot(userId), sanitize(jobId))
+    }
+
+    private fun uploadsRoot(userId: String): File {
+        return File(context.filesDir, "timeline-upload/${sanitize(userId)}")
+    }
+
+    private fun sanitize(value: String): String {
+        return value.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "local" }.take(80)
+    }
+
+    private val busyJobIds = mutableSetOf<String>()
 
     private companion object {
         const val MANIFEST = "manifest.json"

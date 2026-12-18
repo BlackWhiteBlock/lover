@@ -11,6 +11,50 @@ protocol SessionStoring: AnyObject {
 
 extension SessionStore: SessionStoring {}
 
+private final class UploadBodyDelegate: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate {
+    private let onFraction: (Double) -> Void
+    private var received = Data()
+    private var continuation: CheckedContinuation<(Data, URLResponse), Error>?
+
+    init(onFraction: @escaping (Double) -> Void) {
+        self.onFraction = onFraction
+    }
+
+    func result(for task: URLSessionTask) async throws -> (Data, URLResponse) {
+        try await withCheckedThrowingContinuation { continuation in
+            self.continuation = continuation
+            task.resume()
+        }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didSendBodyData bytesSent: Int64,
+        totalBytesSent: Int64,
+        totalBytesExpectedToSend: Int64
+    ) {
+        guard totalBytesExpectedToSend > 0 else { return }
+        onFraction(Double(totalBytesSent) / Double(totalBytesExpectedToSend))
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        received.append(data)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        defer { session.finishTasksAndInvalidate() }
+        if let error {
+            continuation?.resume(throwing: error)
+        } else if let response = task.response {
+            continuation?.resume(returning: (received, response))
+        } else {
+            continuation?.resume(throwing: BackendError(code: "UPLOAD_FAILED", message: "上传没有响应"))
+        }
+        continuation = nil
+    }
+}
+
 private struct MarkAllReadBody: Encodable {
     var all: Bool
 }
@@ -428,7 +472,13 @@ final class APIClient {
         _ = try await sendJSON(DiscardBody.self, method: "POST", path: "api/media-assets/complete", body: AssetComplete(assetId: id))
     }
 
-    func upload(grant: UploadGrant, data: Data, fileName: String, mime: String) async throws {
+    func upload(
+        grant: UploadGrant,
+        data: Data,
+        fileName: String,
+        mime: String,
+        onFraction: (@MainActor (Double) -> Void)? = nil
+    ) async throws {
         let boundary = "LoverBoundary\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
         var body = Data()
         func append(_ string: String) { body.append(Data(string.utf8)) }
@@ -455,7 +505,7 @@ final class APIClient {
             request.setValue("Bearer \(grant.uploadToken)", forHTTPHeaderField: "Authorization")
         }
         request.httpBody = body
-        let (responseData, response) = try await urlSession.data(for: request)
+        let (responseData, response) = try await sendUpload(request, body: body, onFraction: onFraction)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             throw BackendError(
@@ -467,6 +517,25 @@ final class APIClient {
                 )
             )
         }
+    }
+
+    private func sendUpload(
+        _ request: URLRequest,
+        body: Data,
+        onFraction: (@MainActor (Double) -> Void)?
+    ) async throws -> (Data, URLResponse) {
+        let stubbed = !(urlSession.configuration.protocolClasses ?? []).isEmpty
+        if stubbed || onFraction == nil {
+            return try await urlSession.data(for: request)
+        }
+        var uploading = request
+        uploading.httpBody = nil
+        let delegate = UploadBodyDelegate { fraction in
+            Task { @MainActor in onFraction?(fraction) }
+        }
+        let session = URLSession(configuration: urlSession.configuration, delegate: delegate, delegateQueue: nil)
+        let task = session.uploadTask(with: uploading, from: body)
+        return try await delegate.result(for: task)
     }
 
     /// 对齐安卓 `AssetUploader.uploadError`：把存储直传的校验错误翻译成友好文案，并按图片/视频区分。

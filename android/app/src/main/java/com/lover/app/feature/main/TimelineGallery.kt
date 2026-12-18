@@ -15,8 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -139,29 +138,35 @@ internal fun TimelineGalleryContent(
     }
     val leftPlans = restPlans.filterIndexed { index, _ -> index % 2 == 0 }
     val rightPlans = restPlans.filterIndexed { index, _ -> index % 2 == 1 }
+    val listState = rememberLazyListState()
+    val leadUploadId = pendingUploads.firstOrNull()?.id
+    LaunchedEffect(leadUploadId) {
+        if (leadUploadId != null) {
+            listState.animateScrollToItem(0)
+        }
+    }
 
     LazyColumn(
+        state = listState,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
-        if (pendingOutings.isNotEmpty()) {
-            item(key = "outing-pending") {
+        if (pendingUploads.isNotEmpty()) {
+            item(key = "pending-stack") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    pendingOutings.forEach { outing ->
-                        PendingOutingCard(outing = outing, onClick = { onOpenOuting(outing) })
+                    pendingUploads.forEach { pending ->
+                        uploadingCard(pending)
                     }
                 }
             }
         }
 
-        if (pendingUploads.isNotEmpty()) {
-            item(key = "pending-row") {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(pendingUploads, key = { "pending-${it.id}" }) { pending ->
-                        Box(modifier = Modifier.width(148.dp)) {
-                            uploadingCard(pending)
-                        }
+        if (pendingOutings.isNotEmpty()) {
+            item(key = "outing-pending") {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    pendingOutings.forEach { outing ->
+                        PendingOutingCard(outing = outing, onClick = { onOpenOuting(outing) })
                     }
                 }
             }

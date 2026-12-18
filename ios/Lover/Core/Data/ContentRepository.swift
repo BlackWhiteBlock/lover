@@ -155,7 +155,7 @@ extension AppRepository {
         caption: String,
         date: String,
         expectedUserId: String? = nil,
-        onProgress: ((Int, Int, String) -> Void)? = nil
+        onProgress: ((Int, Int, Double, String) -> Void)? = nil
     ) async throws {
         guard !picks.isEmpty else { throw BackendError(code: "EMPTY", message: "请选择至少一张照片或视频") }
         var assets: [CreateAssetBody] = []
@@ -164,9 +164,11 @@ extension AppRepository {
             if let expectedUserId, session.user?.id != expectedUserId {
                 throw CancellationError()
             }
-            onProgress?(index, picks.count, pick.isVideo ? "正在上传视频" : "正在上传照片")
-            assets.append(try await uploadPart(pick))
-            onProgress?(index + 1, picks.count, "正在整理时光")
+            onProgress?(index, picks.count, 0, "正在存下")
+            assets.append(try await uploadPart(pick) { fraction in
+                onProgress?(index, picks.count, fraction, "正在存下")
+            })
+            onProgress?(index + 1, picks.count, 1, "正在存下")
         }
         _ = try await api.createMedia(CreateMediaBody(caption: caption.trimmingCharacters(in: .whitespacesAndNewlines), mediaDate: date, assets: assets))
         await refreshMedia(year: mediaYear)
@@ -183,36 +185,73 @@ extension AppRepository {
             mediaDate: date,
             previewData: picks[0].thumbnailJPEG ?? picks[0].data,
             assetCount: picks.count,
+            picks: picks,
             completed: 0,
             total: picks.count,
-            phase: "准备上传"
+            phase: "正在存下"
         )
+        let userId = session.user?.id ?? "local"
+        TimelineDraftStore.adopt(userId: userId, jobId: job.id.uuidString)
         pendingMediaUploads.insert(job, at: 0)
+        startMediaUpload(job.id)
+    }
+
+    func retryMediaUpload(id: UUID) {
+        guard let index = pendingMediaUploads.firstIndex(where: { $0.id == id && $0.failed }) else { return }
+        pendingMediaUploads[index].failed = false
+        pendingMediaUploads[index].errorText = ""
+        pendingMediaUploads[index].phase = "正在存下"
+        pendingMediaUploads[index].completed = 0
+        pendingMediaUploads[index].fileFraction = 0
+        startMediaUpload(id)
+    }
+
+    func abandonMediaUpload(id: UUID) {
+        mediaUploadTasks[id]?.cancel()
+        mediaUploadTasks[id] = nil
+        TimelineDraftStore.release(userId: session.user?.id ?? "local", jobId: id.uuidString)
+        pendingMediaUploads.removeAll { $0.id == id }
+    }
+
+    private func startMediaUpload(_ id: UUID) {
+        if mediaUploadTasks[id] != nil { return }
+        guard let job = pendingMediaUploads.first(where: { $0.id == id }) else { return }
+        let picks = job.picks
+        let caption = job.caption
+        let date = job.mediaDate
         let expectedUserId = session.user?.id
         let task = Task {
-            defer { mediaUploadTasks.removeValue(forKey: job.id) }
+            defer { mediaUploadTasks.removeValue(forKey: id) }
             do {
                 try await addMedia(
                     picks: picks,
                     caption: caption,
                     date: date,
                     expectedUserId: expectedUserId
-                ) { completed, total, phase in
-                    guard let index = self.pendingMediaUploads.firstIndex(where: { $0.id == job.id }) else { return }
+                ) { completed, total, fraction, phase in
+                    guard let index = self.pendingMediaUploads.firstIndex(where: { $0.id == id }) else { return }
                     self.pendingMediaUploads[index].completed = completed
                     self.pendingMediaUploads[index].total = total
+                    self.pendingMediaUploads[index].fileFraction = fraction
                     self.pendingMediaUploads[index].phase = phase
+                    self.pendingMediaUploads[index].failed = false
                 }
-                pendingMediaUploads.removeAll { $0.id == job.id }
+                guard pendingMediaUploads.contains(where: { $0.id == id }) else { return }
+                TimelineDraftStore.release(userId: self.session.user?.id ?? "local", jobId: id.uuidString)
+                pendingMediaUploads.removeAll { $0.id == id }
                 notices.success("已保存")
+            } catch is CancellationError {
+                return
             } catch {
-                pendingMediaUploads.removeAll { $0.id == job.id }
-                if !(error is CancellationError) {
-                    notices.error((error as? BackendError)?.message ?? "上传失败")
-                }
+                guard let index = pendingMediaUploads.firstIndex(where: { $0.id == id }) else { return }
+                let message = (error as? BackendError)?.message ?? "上传失败"
+                pendingMediaUploads[index].failed = true
+                pendingMediaUploads[index].phase = "没有存下"
+                pendingMediaUploads[index].errorText = message
+                notices.error(message)
             }
         }
-        mediaUploadTasks[job.id] = task
+        mediaUploadTasks[id] = task
     }
 
     func saveMedia(
@@ -564,12 +603,21 @@ extension AppRepository {
         return copy
     }
 
-    private func uploadPart(_ pick: PickedMedia) async throws -> CreateAssetBody {
+    private func uploadPart(
+        _ pick: PickedMedia,
+        onFraction: (@MainActor (Double) -> Void)? = nil
+    ) async throws -> CreateAssetBody {
         var thumbId: String?
         if pick.isVideo, let jpeg = pick.thumbnailJPEG ?? videoThumbnail(pick.data) {
             thumbId = try await uploadImage(jpeg, filename: "thumb.jpg", purpose: "media")
         }
-        let assetId = try await uploadBytes(pick.data, filename: pick.filename, mime: pick.mime, purpose: "media")
+        let assetId = try await uploadBytes(
+            pick.data,
+            filename: pick.filename,
+            mime: pick.mime,
+            purpose: "media",
+            onFraction: onFraction
+        )
         return CreateAssetBody(type: pick.isVideo ? "video" : "image", assetId: assetId, thumbnailAssetId: thumbId)
     }
 
@@ -577,9 +625,15 @@ extension AppRepository {
         try await uploadBytes(data, filename: filename, mime: "image/jpeg", purpose: purpose)
     }
 
-    private func uploadBytes(_ data: Data, filename: String, mime: String, purpose: String) async throws -> String {
+    private func uploadBytes(
+        _ data: Data,
+        filename: String,
+        mime: String,
+        purpose: String,
+        onFraction: (@MainActor (Double) -> Void)? = nil
+    ) async throws -> String {
         let grant = try await api.assetToken(fileName: filename, mimeType: mime, sizeBytes: data.count, purpose: purpose)
-        try await api.upload(grant: grant, data: data, fileName: filename, mime: mime)
+        try await api.upload(grant: grant, data: data, fileName: filename, mime: mime, onFraction: onFraction)
         try await api.completeAsset(id: grant.assetId)
         return grant.assetId
     }

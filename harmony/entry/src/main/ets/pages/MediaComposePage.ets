@@ -548,25 +548,15 @@ struct MediaComposePage {
     }
     this.problemId = ''
     this.errorMsg = ''
-    this.saving = true
     this.persist()
-    void this.finishSave(files, this.caption, date)
-  }
-
-  private async finishSave(files: MediaFileInput[], caption: string, date: string): Promise<void> {
-    try {
-      await this.vm.publishTimeline(files, caption, date)
-      this.dropped = true
-      const context = getContext(this) as common.UIAbilityContext
-      TimelineDraftStore.discard(context, this.userId())
-      this.vm.clearComposePending()
-      AppNav.back()
-    } catch (e) {
-      const message = e instanceof Error ? e.message : '上传失败'
-      this.errorMsg = message
-      AppDialog.toast(message)
-      this.saving = false
+    const before = this.vm.pendingMediaUploads.length
+    this.vm.addMedia(files, this.caption, date)
+    if (this.vm.pendingMediaUploads.length === before) {
+      this.errorMsg = this.vm.errorMessage ?? '上传失败'
+      return
     }
+    this.dropped = true
+    AppNav.back()
   }
 
   private draftPreview(item: MediaFileInput): string {

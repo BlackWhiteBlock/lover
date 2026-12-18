@@ -7,13 +7,18 @@ struct PendingMediaUpload: Identifiable {
     let mediaDate: String
     let previewData: Data
     let assetCount: Int
+    var picks: [PickedMedia]
     var completed: Int
     var total: Int
+    var fileFraction: Double = 0
     var phase: String
+    var failed: Bool = false
+    var errorText: String = ""
 
     var progress: Double {
         guard total > 0 else { return 0 }
-        return min(max(Double(completed) / Double(total), 0), 1)
+        let current = min(max(fileFraction, 0), 1)
+        return min(max((Double(completed) + current) / Double(total), 0), 1)
     }
 }
 

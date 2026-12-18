@@ -15,7 +15,9 @@ import com.lover.app.core.push.PushAlerts
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.time.LocalDate
+import java.util.UUID
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -43,11 +45,14 @@ data class PendingMediaUpload(
     val caption: String,
     val mediaDate: String,
     val previewUri: Uri,
+    val uris: List<Uri>,
     val assetCount: Int,
     val completed: Int = 0,
     val total: Int,
     val fileFraction: Float = 0f,
-    val phase: String = "准备上传",
+    val phase: String = "正在存下",
+    val failed: Boolean = false,
+    val errorText: String? = null,
 ) {
     val progress: Float
         get() {
@@ -74,6 +79,7 @@ class MainViewModel @Inject constructor(
     val promptTogetherDate = _promptTogetherDate.asStateFlow()
     private val _pendingMediaUploads = MutableStateFlow<List<PendingMediaUpload>>(emptyList())
     val pendingMediaUploads = _pendingMediaUploads.asStateFlow()
+    private val uploadJobs = mutableMapOf<String, Job>()
     private val _letterHistoryFilter = MutableStateFlow(LetterHistoryFilter.ALL)
     val letterHistoryFilter = _letterHistoryFilter.asStateFlow()
     private val _coupleRevealEvent = MutableSharedFlow<String>(extraBufferCapacity = 1)
@@ -397,22 +403,91 @@ class MainViewModel @Inject constructor(
         noticeStore.error(message)
     }
 
-    suspend fun publishTimeline(uris: List<Uri>, caption: String, date: String) {
+    /** 大小检查通过后调用。立刻入队并返回，上传在时光页顶部继续。 */
+    fun enqueueTimeline(uris: List<Uri>, caption: String, date: String) {
         if (!repository.state.value.profileCompleted || repository.state.value.personalSpaceId == null) {
             error("请先完成空间创建")
         }
         if (uris.isEmpty()) error("请选择至少一张照片或视频")
         runCatching { LocalDate.parse(date) }.getOrElse { error("日期无效") }
-        try {
-            repository.addMediaBatch(uris, caption, date)
-        } catch (error: Throwable) {
-            if (error.isUnauthorized() || repository.state.value.accessToken == null) {
-                noticeStore.clear()
-            }
-            throw error
+        val userId = timelineDraftUserId()
+        val jobId = UUID.randomUUID().toString()
+        val adopted = mediaDraftStore.save(userId, caption, date, uris)
+            ?.let { mediaDraftStore.adopt(userId, jobId) }
+            ?: error("无法开始上传")
+        val pending = PendingMediaUpload(
+            id = jobId,
+            caption = adopted.caption,
+            mediaDate = adopted.date.ifBlank { date },
+            previewUri = adopted.uris.first(),
+            uris = adopted.uris,
+            assetCount = adopted.uris.size,
+            total = adopted.uris.size,
+        )
+        _pendingMediaUploads.value = listOf(pending) + _pendingMediaUploads.value
+        startTimelineUpload(jobId)
+    }
+
+    fun retryTimelineUpload(jobId: String) {
+        val current = _pendingMediaUploads.value.firstOrNull { it.id == jobId && it.failed } ?: return
+        _pendingMediaUploads.value = _pendingMediaUploads.value.map { item ->
+            if (item.id != jobId) item else item.copy(
+                failed = false,
+                errorText = null,
+                phase = "正在存下",
+                completed = 0,
+                fileFraction = 0f,
+            )
         }
-        mediaDraftStore.discard(timelineDraftUserId())
-        noticeStore.success("已保存")
+        startTimelineUpload(current.id)
+    }
+
+    fun abandonTimelineUpload(jobId: String) {
+        uploadJobs.remove(jobId)?.cancel()
+        mediaDraftStore.release(timelineDraftUserId(), jobId)
+        _pendingMediaUploads.value = _pendingMediaUploads.value.filter { it.id != jobId }
+    }
+
+    private fun startTimelineUpload(jobId: String) {
+        if (uploadJobs[jobId]?.isActive == true) return
+        val snapshot = _pendingMediaUploads.value.firstOrNull { it.id == jobId } ?: return
+        uploadJobs[jobId] = viewModelScope.launch {
+            try {
+                repository.addMediaBatch(snapshot.uris, snapshot.caption, snapshot.mediaDate) { progress ->
+                    _pendingMediaUploads.value = _pendingMediaUploads.value.map { item ->
+                        if (item.id != jobId) item else item.copy(
+                            completed = progress.completedFiles,
+                            total = progress.totalFiles.coerceAtLeast(1),
+                            fileFraction = progress.fileFraction,
+                            phase = "正在存下",
+                            failed = false,
+                            errorText = null,
+                        )
+                    }
+                }
+                mediaDraftStore.release(timelineDraftUserId(), jobId)
+                _pendingMediaUploads.value = _pendingMediaUploads.value.filter { it.id != jobId }
+                noticeStore.success("已保存")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                if (error.isUnauthorized() || repository.state.value.accessToken == null) {
+                    noticeStore.clear()
+                }
+                val message = error.message ?: "上传失败"
+                val stillThere = _pendingMediaUploads.value.any { it.id == jobId }
+                if (stillThere) {
+                    _pendingMediaUploads.value = _pendingMediaUploads.value.map { item ->
+                        if (item.id != jobId) item else item.copy(
+                            failed = true,
+                            phase = "没有存下",
+                            errorText = message,
+                        )
+                    }
+                    noticeStore.error(message)
+                }
+            }
+        }
     }
 
     fun updateMedia(

@@ -18,7 +18,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -285,6 +284,8 @@ fun MainScreen(
                             onYearSelected = viewModel::setMediaYearFilter,
                             onOpenUnread = { showUnreadMedia = true },
                             onMedia = { item -> viewModel.openMediaDetail(item) { mediaDetail = it } },
+                            onRetryUpload = viewModel::retryTimelineUpload,
+                            onAbandonUpload = viewModel::abandonTimelineUpload,
                             onLoadMore = { viewModel.loadMoreMedia() },
                         )
                         MainTab.ANNIVERSARY -> AnniversaryPage(
@@ -350,7 +351,7 @@ fun MainScreen(
                     draftStore = viewModel.timelineDraftStore(),
                     onDismiss = { editor = null },
                     onCheckMedia = viewModel::mediaRejection,
-                    onPublishMedia = viewModel::publishTimeline,
+                    onPublishMedia = viewModel::enqueueTimeline,
                     onIssue = viewModel::reportIssue,
                     onSaveAnniversary = { title, date, type ->
                         viewModel.addAnniversary(title, date, type)
@@ -1063,6 +1064,8 @@ private fun TimelinePage(
     onYearSelected: (Int?) -> Unit,
     onOpenUnread: () -> Unit,
     onMedia: (MediaItem) -> Unit,
+    onRetryUpload: (String) -> Unit,
+    onAbandonUpload: (String) -> Unit,
     onLoadMore: () -> Unit = {},
 ) {
     val mood = LocalMood.current
@@ -1101,7 +1104,13 @@ private fun TimelinePage(
                 onMedia = onMedia,
                 onLoadMore = onLoadMore,
                 hasMore = hasMore,
-                uploadingCard = { pending -> UploadingMediaCard(pending) },
+                uploadingCard = { pending ->
+                    UploadingMediaCard(
+                        pending = pending,
+                        onRetry = { onRetryUpload(pending.id) },
+                        onAbandon = { onAbandonUpload(pending.id) },
+                    )
+                },
             )
         }
     }
@@ -1351,32 +1360,16 @@ private fun UnreadMediaRow(item: MediaItem, onClick: () -> Unit) {
 }
 
 @Composable
-private fun UploadingMediaCard(pending: PendingMediaUpload) {
-    val pulse = rememberInfiniteTransition(label = "uploadPulse")
-    val glow by pulse.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 0.7f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1100, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "uploadGlow",
-    )
-    val spin by pulse.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "uploadSpin",
-    )
-    val percent = (pending.progress * 100).toInt().coerceIn(0, 99)
-
+private fun UploadingMediaCard(
+    pending: PendingMediaUpload,
+    onRetry: () -> Unit,
+    onAbandon: () -> Unit,
+) {
     Box(
         Modifier
-            .aspectRatio(.8f)
-            .clip(RoundedCornerShape(26.dp))
+            .fillMaxWidth()
+            .height(188.dp)
+            .clip(RoundedCornerShape(32.dp))
             .background(LocalMood.current.blush),
     ) {
         LocalMediaThumb(
@@ -1384,89 +1377,118 @@ private fun UploadingMediaCard(pending: PendingMediaUpload) {
             modifier = Modifier.fillMaxSize(),
             showVideoBadge = false,
         )
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.42f + glow * 0.18f)),
-        )
-        Column(
-            Modifier
-                .align(Alignment.Center)
-                .padding(horizontal = 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(
-                    progress = { pending.progress.coerceAtLeast(0.04f) },
-                    modifier = Modifier
-                        .size(54.dp)
-                        .graphicsLayer { rotationZ = if (pending.progress < 0.05f) spin else 0f },
-                    color = Color.White,
-                    trackColor = Color.White.copy(alpha = 0.25f),
-                    strokeWidth = 3.dp,
-                )
+        if (pending.failed) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.46f)))
+            Column(
+                Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text(
-                    "$percent%",
+                    "没有存下",
                     color = Color.White,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
+                pending.errorText?.takeIf { it.isNotBlank() }?.let { message ->
+                    Text(
+                        message,
+                        color = Color.White.copy(alpha = 0.86f),
+                        style = MaterialTheme.typography.bodySmall,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    Text(
+                        "重试",
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color.White.copy(alpha = 0.18f))
+                            .clickable(onClick = onRetry)
+                            .padding(horizontal = 18.dp, vertical = 8.dp),
+                    )
+                    Text(
+                        "放弃",
+                        color = Color.White.copy(alpha = 0.9f),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable(onClick = onAbandon)
+                            .padding(horizontal = 18.dp, vertical = 8.dp),
+                    )
+                }
             }
-            Text(
-                pending.phase.ifBlank { "正在上传" },
-                color = Color.White,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-            )
-            LinearProgressIndicator(
-                progress = { pending.progress.coerceAtLeast(0.04f) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(4.dp)),
-                color = LocalMood.current.soft,
-                trackColor = Color.White.copy(alpha = 0.35f),
-            )
-            Text(
-                if (pending.total > 1) {
-                    "${pending.completed.coerceAtMost(pending.total)}/${pending.total} · 后台上传中"
-                } else {
-                    "后台上传中，可继续浏览"
-                },
-                color = Color.White.copy(alpha = 0.85f),
-                style = MaterialTheme.typography.labelSmall,
-                textAlign = TextAlign.Center,
-            )
+        } else {
+            UploadWash(progress = pending.progress)
         }
-        Box(
+        Column(
             Modifier
-                .align(Alignment.BottomCenter)
+                .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .5f))))
-                .padding(12.dp),
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.45f)),
+                    ),
+                )
+                .padding(horizontal = 18.dp, vertical = 12.dp),
         ) {
             Text(
                 pending.caption.ifBlank { pending.mediaDate },
                 color = Color.White,
+                style = MaterialTheme.typography.titleMedium,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-        }
-        if (pending.assetCount > 1) {
-            Text(
-                "${pending.assetCount}",
-                color = Color.White,
-                style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(10.dp)
-                    .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-            )
+            if (pending.caption.isNotBlank()) {
+                Text(
+                    pending.mediaDate,
+                    color = Color.White.copy(alpha = 0.78f),
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
         }
     }
+}
+
+/** 整张卡片就是进度：左侧露出照片，一道浅粉渐变往右推，右侧仍蒙着一层。 */
+@Composable
+private fun UploadWash(progress: Float) {
+    val fraction by animateFloatAsState(
+        targetValue = progress.coerceIn(0.04f, 1f),
+        animationSpec = tween(520, easing = FastOutSlowInEasing),
+        label = "uploadWash",
+    )
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Brush.horizontalGradient(colorStops = uploadWashStops(fraction))),
+    )
+}
+
+private fun uploadWashStops(progress: Float): Array<Pair<Float, Color>> {
+    val lead = progress.coerceIn(0.04f, 1f)
+    val glow = Color(0xFFFFD6DE).copy(alpha = 0.78f)
+    val dim = Color(0xFF4A2A32).copy(alpha = 0.42f)
+    val before = (lead - 0.16f).coerceAtLeast(0f)
+    val after = (lead + 0.08f).coerceAtMost(1f)
+    val stops = ArrayList<Pair<Float, Color>>(5)
+    fun add(at: Float, color: Color) {
+        val pos = at.coerceIn(0f, 1f)
+        if (stops.isEmpty() || pos > stops.last().first + 0.001f) {
+            stops.add(pos to color)
+        }
+    }
+    add(0f, Color.Transparent)
+    add(before, Color.Transparent)
+    add(lead, glow)
+    add(after, dim)
+    add(1f, dim)
+    return stops.toTypedArray()
 }
 
 @Composable

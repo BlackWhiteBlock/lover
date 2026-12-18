@@ -89,7 +89,7 @@ final class AlignmentFixtureTests: XCTestCase {
 
     // MARK: - 上传失败不重复创建（对齐安卓 addMediaBatch：全部上传成功才 createMedia）
 
-    func testUploadFailureNeverCreatesMediaAndRemovesCard() async throws {
+    func testUploadFailureNeverCreatesMediaAndKeepsCard() async throws {
         let session = FixtureSessionStub(accessTokens: ["access"])
         var requests: [URLRequest] = []
         var uploadCalls = 0
@@ -125,8 +125,9 @@ final class AlignmentFixtureTests: XCTestCase {
         let jobId = repository.pendingMediaUploads[0].id
         await repository.mediaUploadTasks[jobId]?.value
 
-        // 失败后上传卡被移除，错误文案按图片区分。
-        XCTAssertTrue(repository.pendingMediaUploads.isEmpty)
+        // 失败后卡片留在时光页，可以重试；错误文案按图片区分。
+        XCTAssertEqual(repository.pendingMediaUploads.count, 1)
+        XCTAssertTrue(repository.pendingMediaUploads[0].failed)
         XCTAssertEqual(repository.notices.current?.isError, true)
         XCTAssertEqual(repository.notices.current?.text, "图片大小校验失败，请重试或换一张图片")
         // 第二个文件失败后 createMedia 从未发出，不会重复创建时光。

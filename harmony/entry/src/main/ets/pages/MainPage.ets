@@ -972,6 +972,14 @@ struct TimelineTabContent {
           pendingOutings: this.pendingOutings,
           hasMore: this.hasMore,
           onLoadMore: () => this.vm.loadMoreMedia(),
+          onRetryUpload: (id: string) => {
+            this.vm.retryTimelineUpload(id)
+            this.syncFromVm()
+          },
+          onAbandonUpload: (id: string) => {
+            this.vm.abandonTimelineUpload(id)
+            this.syncFromVm()
+          },
           onOpenOuting: (item: PendingOutingMemory) => {
             const params = new OutingPageParams()
             params.mode = 'memory'

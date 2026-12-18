@@ -94,7 +94,7 @@ fun ComposerHost(
     draftStore: MediaDraftStore,
     onDismiss: () -> Unit,
     onCheckMedia: (Uri) -> String?,
-    onPublishMedia: suspend (List<Uri>, String, String) -> Unit,
+    onPublishMedia: (List<Uri>, String, String) -> Unit,
     onIssue: (String) -> Unit,
     onSaveAnniversary: (String, String, AnniversaryType) -> Unit,
     onSaveLetter: (String, String, LetterType, String?, Boolean) -> Unit,
@@ -280,7 +280,7 @@ fun MediaComposeScreen(
     initialUris: List<Uri>,
     onClose: () -> Unit,
     onCheck: (Uri) -> String?,
-    onPublish: suspend (List<Uri>, String, String) -> Unit,
+    onPublish: (List<Uri>, String, String) -> Unit,
     onIssue: (String) -> Unit,
 ) {
     var caption by remember { mutableStateOf("") }
@@ -365,18 +365,22 @@ fun MediaComposeScreen(
         publishing = true
         errorText = null
         flagged = emptySet()
+        val snapshotUris = uris
+        val snapshotCaption = caption
+        val snapshotDate = date
         scope.launch {
-            runCatching { onPublish(uris, caption, date) }
-                .onSuccess {
-                    closing = true
-                    onClose()
-                }
-                .onFailure { error ->
-                    val message = error.message ?: "上传失败"
-                    errorText = message
-                    onIssue(message)
-                    publishing = false
-                }
+            val failure = withContext(Dispatchers.IO) {
+                runCatching { onPublish(snapshotUris, snapshotCaption, snapshotDate) }.exceptionOrNull()
+            }
+            if (failure != null) {
+                val message = failure.message ?: "上传失败"
+                errorText = message
+                onIssue(message)
+                publishing = false
+                return@launch
+            }
+            closing = true
+            onClose()
         }
     }
 

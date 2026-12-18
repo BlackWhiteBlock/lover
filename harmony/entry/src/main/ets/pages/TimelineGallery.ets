@@ -163,18 +163,39 @@ function planTimelineCards(items: MediaItem[]): TimelineCardPlan[] {
 export struct TimelineGalleryContent {
   @Prop mood: MoodPalette
   @Prop @Watch('onMediaChange') media: MediaItem[] = []
-  @Prop pendingUploads: PendingMediaUpload[] = []
+  @Prop @Watch('onPendingUploads') pendingUploads: PendingMediaUpload[] = []
   @Prop pendingOutings: PendingOutingMemory[] = []
   @Prop hasMore: boolean = false
   onLoadMore: () => void = () => {}
   onOpenOuting: (item: PendingOutingMemory) => void = (_item: PendingOutingMemory) => {}
+  onRetryUpload: (id: string) => void = (_id: string) => {}
+  onAbandonUpload: (id: string) => void = (_id: string) => {}
 
   @State private featured: MediaItem | null = null
   @State private leftPlans: TimelineCardPlan[] = []
   @State private rightPlans: TimelineCardPlan[] = []
+  private galleryScroller: Scroller = new Scroller()
+  private pinnedUploadId: string = ''
 
   aboutToAppear(): void {
     this.rebuild()
+    this.pinUpload()
+  }
+
+  onPendingUploads(): void {
+    this.pinUpload()
+  }
+
+  private pinUpload(): void {
+    if (this.pendingUploads.length === 0) {
+      return
+    }
+    const id = this.pendingUploads[0].id
+    if (id.length === 0 || id === this.pinnedUploadId) {
+      return
+    }
+    this.pinnedUploadId = id
+    this.galleryScroller.scrollTo({ xOffset: 0, yOffset: 0, animation: true })
   }
 
   onMediaChange(): void {
@@ -204,8 +225,22 @@ export struct TimelineGalleryContent {
   }
 
   build() {
-    Scroll() {
+    Scroll(this.galleryScroller) {
       Column({ space: 20 }) {
+        if (this.pendingUploads.length > 0) {
+          Column({ space: 12 }) {
+            ForEach(this.pendingUploads, (u: PendingMediaUpload) => {
+              UploadingMediaCard({
+                mood: this.mood,
+                pending: u,
+                onRetry: () => this.onRetryUpload(u.id),
+                onAbandon: () => this.onAbandonUpload(u.id),
+              })
+            }, (u: PendingMediaUpload) =>
+              `${u.id}_${u.completed}_${Math.floor(u.fileFraction * 100)}_${u.failed ? 1 : 0}`)
+          }
+          .width('100%')
+        }
         if (this.pendingOutings.length > 0) {
           ForEach(this.pendingOutings, (outing: PendingOutingMemory) => {
             PendingOutingCard({
@@ -214,22 +249,6 @@ export struct TimelineGalleryContent {
               onClick: () => this.onOpenOuting(outing),
             })
           }, (outing: PendingOutingMemory) => outing.id)
-        }
-        if (this.pendingUploads.length > 0) {
-          // Android LazyRow of UploadingMediaCard — width ~148, aspect 0.8
-          Scroll() {
-            Row({ space: 12 }) {
-              ForEach(this.pendingUploads, (u: PendingMediaUpload) => {
-                UploadingMediaCard({ mood: this.mood, pending: u })
-              }, (u: PendingMediaUpload) =>
-                `${u.id}_${u.completed}_${Math.floor(u.fileFraction * 100)}_${u.phase}`)
-            }
-            .padding({ left: 2, right: 2 })
-          }
-          .scrollable(ScrollDirection.Horizontal)
-          .scrollBar(BarState.Off)
-          .edgeEffect(EdgeEffect.Spring)
-          .width('100%')
         }
 
         if (this.featured !== null) {
@@ -759,46 +778,33 @@ struct CardStrip {
 }
 
 /**
- * Uploading placeholder card — mirrors Android UploadingMediaCard
- * (thumb + pulse dim + ring % + phase + linear bar + footer caption).
+ * Uploading placeholder card — full-width timeline card with progress.
  */
 @Component
 struct UploadingMediaCard {
   @Prop mood: MoodPalette
   @Prop pending: PendingMediaUpload = new PendingMediaUpload()
-  @State private glow: number = 0.48
-  private pulseTimer: number = -1
+  onRetry: () => void = () => {}
+  onAbandon: () => void = () => {}
 
-  aboutToAppear(): void {
-    this.startPulse()
-  }
-
-  aboutToDisappear(): void {
-    if (this.pulseTimer >= 0) {
-      clearInterval(this.pulseTimer)
-      this.pulseTimer = -1
+  private washColors(): Array<[string, number]> {
+    const lead = Math.min(1, Math.max(0.04, uploadProgress(this.pending)))
+    const before = Math.max(0, lead - 0.16)
+    const after = Math.min(1, lead + 0.08)
+    const colors: Array<[string, number]> = []
+    const add = (at: number, color: string): void => {
+      const pos = Math.min(1, Math.max(0, at))
+      if (colors.length > 0 && pos <= colors[colors.length - 1][1] + 0.001) {
+        return
+      }
+      colors.push([color, pos])
     }
-  }
-
-  private startPulse(): void {
-    if (this.pulseTimer >= 0) {
-      return
-    }
-    // Android: alpha = 0.42 + glow(0.35..0.7) * 0.18 → ~0.48..0.55
-    let t = 0
-    this.pulseTimer = setInterval(() => {
-      t = (t + 1) % 24
-      const wave = Math.sin((t / 24) * Math.PI * 2)
-      this.glow = 0.515 + wave * 0.035
-    }, 90)
-  }
-
-  private progress(): number {
-    return Math.max(0.04, uploadProgress(this.pending))
-  }
-
-  private percent(): number {
-    return Math.min(99, Math.max(0, Math.floor(uploadProgress(this.pending) * 100)))
+    add(0, 'rgba(255,255,255,0)')
+    add(before, 'rgba(255,255,255,0)')
+    add(lead, 'rgba(255,214,222,0.78)')
+    add(after, 'rgba(74,42,50,0.42)')
+    add(1, 'rgba(74,42,50,0.42)')
+    return colors
   }
 
   private previewSrc(): string {
@@ -820,18 +826,6 @@ struct UploadingMediaCard {
     return this.pending.mediaDate
   }
 
-  private statusLine(): string {
-    if (this.pending.total > 1) {
-      const done = Math.min(this.pending.completed, this.pending.total)
-      return `${done}/${this.pending.total} · 后台上传中`
-    }
-    return '后台上传中，可继续浏览'
-  }
-
-  private phaseText(): string {
-    return this.pending.phase.length > 0 ? this.pending.phase : '正在上传'
-  }
-
   build() {
     Stack() {
       if (this.previewSrc().length > 0) {
@@ -846,64 +840,56 @@ struct UploadingMediaCard {
           .backgroundColor(this.mood.blush)
       }
 
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor(`rgba(0,0,0,${this.glow})`)
-
-      Column({ space: 10 }) {
-        Stack({ alignContent: Alignment.Center }) {
-          Progress({
-            value: Math.floor(this.progress() * 100),
-            total: 100,
-            type: ProgressType.Ring,
-          })
-            .width(54)
-            .height(54)
-            .color(Colors.white)
-            .backgroundColor('rgba(255,255,255,0.25)')
-            .style({ strokeWidth: 3 })
-          Text(`${this.percent()}%`)
-            .fontSize(FontSizes.labelMedium)
+      if (this.pending.failed) {
+        Column()
+          .width('100%')
+          .height('100%')
+          .backgroundColor('rgba(0,0,0,0.46)')
+        Column({ space: 8 }) {
+          Text('没有存下')
+            .fontSize(FontSizes.titleMedium)
             .fontFamily(Fonts.LATO)
             .fontWeight(FontWeight.Medium)
             .fontColor(Colors.white)
+          if (this.pending.errorText.length > 0) {
+            Text(this.pending.errorText)
+              .fontSize(FontSizes.bodySmall)
+              .fontFamily(Fonts.LATO)
+              .fontColor('rgba(255,255,255,0.86)')
+              .textAlign(TextAlign.Center)
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
+          }
+          Row({ space: 18 }) {
+            Text('重试')
+              .fontSize(FontSizes.bodyMedium)
+              .fontColor(Colors.white)
+              .fontWeight(FontWeight.Medium)
+              .padding({ left: 18, right: 18, top: 8, bottom: 8 })
+              .borderRadius(18)
+              .backgroundColor('rgba(255,255,255,0.18)')
+              .onClick(() => this.onRetry())
+            Text('放弃')
+              .fontSize(FontSizes.bodyMedium)
+              .fontColor('rgba(255,255,255,0.9)')
+              .padding({ left: 18, right: 18, top: 8, bottom: 8 })
+              .onClick(() => this.onAbandon())
+          }
         }
-        .width(54)
-        .height(54)
-
-        Text(this.phaseText())
-          .fontSize(FontSizes.bodyMedium)
-          .fontFamily(Fonts.LATO)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(Colors.white)
-          .textAlign(TextAlign.Center)
-          .maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('100%')
+        .padding({ left: 28, right: 28 })
+        .alignItems(HorizontalAlign.Center)
+        .align(Alignment.Center)
+      } else {
+        Column()
           .width('100%')
-
-        Progress({
-          value: Math.floor(this.progress() * 100),
-          total: 100,
-          type: ProgressType.Linear,
-        })
-          .width('100%')
-          .height(6)
-          .borderRadius(4)
-          .color(this.mood.soft)
-          .backgroundColor('rgba(255,255,255,0.35)')
-
-        Text(this.statusLine())
-          .fontSize(FontSizes.labelSmall)
-          .fontFamily(Fonts.LATO)
-          .fontColor('rgba(255,255,255,0.85)')
-          .textAlign(TextAlign.Center)
-          .width('100%')
+          .height('100%')
+          .linearGradient({
+            angle: 90,
+            colors: this.washColors(),
+          })
       }
-      .width('100%')
-      .padding({ left: 14, right: 14 })
-      .alignItems(HorizontalAlign.Center)
-      .align(Alignment.Center)
 
       Column() {
         Text(this.footerText())
@@ -934,9 +920,9 @@ struct UploadingMediaCard {
           .align(Alignment.TopEnd)
       }
     }
-    .width(148)
-    .aspectRatio(0.8)
-    .borderRadius(26)
+    .width('100%')
+    .height(188)
+    .borderRadius(32)
     .clip(true)
     .backgroundColor(this.mood.blush)
   }

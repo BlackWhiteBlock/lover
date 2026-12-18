@@ -500,24 +500,24 @@ struct TimelinePage: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .zIndex(2)
                 }
+            ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                if !repository.pendingMediaUploads.isEmpty {
+                    VStack(spacing: 12) {
+                        ForEach(repository.pendingMediaUploads) { upload in
+                            PendingMediaUploadCard(upload: upload)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .id("timeline-uploads")
+                }
                 ForEach(repository.session.pendingOutingMemories.filter { !$0.mediaItemId.isEmpty }) { item in
                     Button { memory = item } label: {
                         PendingOutingCardView(item: item)
                     }
                     .buttonStyle(.plain)
                     .padding(.horizontal, 16)
-                }
-                if !repository.pendingMediaUploads.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 12) {
-                            ForEach(repository.pendingMediaUploads) { upload in
-                                PendingMediaUploadCard(upload: upload)
-                            }
-                        }
-                        .padding(.horizontal, 18)
-                    }
                 }
                 if repository.session.media.isEmpty &&
                     repository.session.pendingOutingMemories.isEmpty &&
@@ -562,6 +562,13 @@ struct TimelinePage: View {
                 }
             }
             .padding(.bottom, 24)
+            }
+            .onChange(of: repository.pendingMediaUploads.first?.id) { _, id in
+                guard id != nil else { return }
+                withAnimation(.easeOut(duration: 0.35)) {
+                    proxy.scrollTo("timeline-uploads", anchor: .top)
+                }
+            }
             }
         }
         .fullScreenCover(item: $memory) { item in
@@ -634,79 +641,92 @@ private struct PendingOutingCardView: View {
 
 private struct PendingMediaUploadCard: View {
     @Environment(\.mood) private var mood
+    @Environment(AppRepository.self) private var repository
     let upload: PendingMediaUpload
 
     var body: some View {
-        let fraction = max(upload.progress, 0.04)
-        let percent = min(Int(upload.progress * 100), 99)
-        TimelineView(.animation) { context in
-            let glow = 0.35 + 0.35 * abs(sin(context.date.timeIntervalSinceReferenceDate * .pi / 1.1))
-            let spin = upload.progress < 0.05
-                ? Angle.degrees(context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.4) / 1.4 * 360)
-                : .zero
-            ZStack {
-                if let image = UIImage(data: upload.previewData) {
-                    Image(uiImage: image).resizable().scaledToFill()
-                } else {
-                    mood.blush
-                }
-                Color.black.opacity(0.42 + glow * 0.18)
-                VStack(spacing: 10) {
-                    ZStack {
-                        Circle().stroke(.white.opacity(0.25), lineWidth: 3)
-                        Circle()
-                            .trim(from: 0, to: fraction)
-                            .stroke(.white, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                            .rotationEffect(.degrees(-90) + spin)
-                        Text("\(percent)%")
-                            .font(.system(size: 12, weight: .semibold))
+        let fraction = min(max(upload.progress, 0.06), 1)
+        ZStack {
+            if let image = UIImage(data: upload.previewData) {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                mood.blush
+            }
+            if upload.failed {
+                Color.black.opacity(0.46)
+                VStack(spacing: 8) {
+                    Text("没有存下")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(.white)
+                    if !upload.errorText.isEmpty {
+                        Text(upload.errorText)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.white.opacity(0.86))
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                    }
+                    HStack(spacing: 18) {
+                        Button("重试") { repository.retryMediaUpload(id: upload.id) }
+                            .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(.white)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 8)
+                            .background(.white.opacity(0.18), in: Capsule())
+                        Button("放弃") { repository.abandonMediaUpload(id: upload.id) }
+                            .font(.system(size: 15))
+                            .foregroundStyle(.white.opacity(0.9))
                     }
-                    .frame(width: 54, height: 54)
-                    Text(upload.phase.isEmpty ? "正在上传" : upload.phase)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(2)
-                    ProgressView(value: fraction)
-                        .tint(mood.soft)
-                        .frame(height: 6)
-                    Text(upload.total > 1 ? "\(min(upload.completed, upload.total))/\(upload.total) · 后台上传中" : "后台上传中，可继续浏览")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.white.opacity(0.85))
-                        .multilineTextAlignment(.center)
+                    .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 14)
-                VStack {
-                    Spacer()
+                .padding(.horizontal, 28)
+            } else {
+                Rectangle()
+                    .fill(LinearGradient(stops: uploadWashStops(fraction), startPoint: .leading, endPoint: .trailing))
+                    .animation(.easeOut(duration: 0.48), value: fraction)
+            }
+            VStack {
+                Spacer()
+                VStack(alignment: .leading, spacing: 4) {
                     Text(upload.caption.isEmpty ? upload.mediaDate : upload.caption)
-                        .font(.system(size: 12))
+                        .font(.system(size: 18, design: .serif))
                         .foregroundStyle(.white)
                         .lineLimit(2)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12)
-                        .background(LinearGradient(colors: [.clear, .black.opacity(0.5)], startPoint: .top, endPoint: .bottom))
-                }
-                if upload.assetCount > 1 {
-                    VStack {
-                        HStack {
-                            Spacer()
-                            Text("\(upload.assetCount)")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                .padding(10)
-                        }
-                        Spacer()
+                    if !upload.caption.isEmpty {
+                        Text(upload.mediaDate)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.white.opacity(0.78))
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 12)
+                .background(LinearGradient(colors: [.clear, .black.opacity(0.45)], startPoint: .top, endPoint: .bottom))
             }
         }
-        .frame(width: 148, height: 185)
-        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .frame(maxWidth: .infinity)
+        .frame(height: 188)
+        .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
     }
+}
+
+private func uploadWashStops(_ progress: Double) -> [Gradient.Stop] {
+    let lead = min(max(progress, 0.04), 1)
+    let glow = Color(hex: 0xFFD6DE).opacity(0.78)
+    let dim = Color(hex: 0x4A2A32).opacity(0.42)
+    let before = max(lead - 0.16, 0)
+    let after = min(lead + 0.08, 1)
+    var stops: [Gradient.Stop] = []
+    func add(_ at: Double, _ color: Color) {
+        let pos = min(max(at, 0), 1)
+        if let last = stops.last, pos <= last.location + 0.001 { return }
+        stops.append(.init(color: color, location: pos))
+    }
+    add(0, .clear)
+    add(before, .clear)
+    add(lead, glow)
+    add(after, dim)
+    add(1, dim)
+    return stops
 }
 
 struct AnniversaryPage: View {
@@ -2085,20 +2105,12 @@ struct MediaComposeSheet: View {
                 notices.error(summary)
                 return
             }
-            busy = true
             formError = nil
             problemIndex = nil
-            do {
-                try await repository.addMedia(picks: picks, caption: caption, date: dayString(date))
-                draftDropped = true
-                TimelineDraftStore.discard(userId: draftUserId)
-                notices.success("已保存")
-                dismiss()
-            } catch {
-                formError = (error as? BackendError)?.message ?? "上传失败"
-                notices.error(formError ?? "上传失败")
-                busy = false
-            }
+            persistDraft()
+            draftDropped = true
+            repository.enqueueMedia(picks: picks, caption: caption, date: dayString(date))
+            dismiss()
             return
         }
         busy = true

@@ -26,7 +26,10 @@ interface DraftItemJson {
 }
 
 export class TimelineDraftStore {
+  private static busyIds: string[] = []
+
   static load(context: common.UIAbilityContext, userId: string): TimelineDraftSnapshot | null {
+    TimelineDraftStore.reclaimIdle(context, userId)
     const dir = TimelineDraftStore.directory(context, userId)
     const manifestPath = `${dir}/manifest.json`
     if (!fs.accessSync(manifestPath)) {
@@ -151,6 +154,72 @@ export class TimelineDraftStore {
     }
   }
 
+  static adopt(context: common.UIAbilityContext, userId: string, jobId: string,
+    files: MediaFileInput[]): boolean {
+    const src = TimelineDraftStore.directory(context, userId)
+    if (!fs.accessSync(`${src}/manifest.json`)) {
+      return false
+    }
+    const dest = TimelineDraftStore.jobDirectory(context, userId, jobId)
+    const parent = dest.substring(0, dest.lastIndexOf('/'))
+    fs.mkdirSync(parent, true)
+    fs.renameSync(src, dest)
+    for (let i = 0; i < files.length; i++) {
+      files[i].cachePath = TimelineDraftStore.retarget(files[i].cachePath, src, dest)
+      files[i].previewPath = TimelineDraftStore.retarget(files[i].previewPath, src, dest)
+    }
+    TimelineDraftStore.busyIds.push(TimelineDraftStore.safeId(jobId))
+    return true
+  }
+
+  static release(context: common.UIAbilityContext, userId: string, jobId: string): void {
+    const safe = TimelineDraftStore.safeId(jobId)
+    const kept: string[] = []
+    for (let i = 0; i < TimelineDraftStore.busyIds.length; i++) {
+      if (TimelineDraftStore.busyIds[i] !== safe) {
+        kept.push(TimelineDraftStore.busyIds[i])
+      }
+    }
+    TimelineDraftStore.busyIds = kept
+    TimelineDraftStore.removeDir(TimelineDraftStore.jobDirectory(context, userId, jobId))
+  }
+
+  private static reclaimIdle(context: common.UIAbilityContext, userId: string): void {
+    const draft = TimelineDraftStore.directory(context, userId)
+    if (fs.accessSync(`${draft}/manifest.json`)) {
+      return
+    }
+    const root = `${context.filesDir}/timeline-upload/${TimelineDraftStore.safeId(userId)}`
+    let names: string[] = []
+    try {
+      names = fs.listFileSync(root)
+    } catch (_e) {
+      return
+    }
+    let newest = ''
+    let newestTime = -1
+    for (let i = 0; i < names.length; i++) {
+      const name = names[i]
+      if (TimelineDraftStore.busyIds.indexOf(name) >= 0) {
+        continue
+      }
+      const dir = `${root}/${name}`
+      if (!fs.accessSync(`${dir}/manifest.json`)) {
+        continue
+      }
+      const stat = fs.statSync(dir)
+      if (stat.mtime > newestTime) {
+        newestTime = stat.mtime
+        newest = dir
+      }
+    }
+    if (newest.length === 0) {
+      return
+    }
+    fs.mkdirSync(draft.substring(0, draft.lastIndexOf('/')), true)
+    fs.renameSync(newest, draft)
+  }
+
   static discard(context: common.UIAbilityContext, userId: string): void {
     const dir = TimelineDraftStore.directory(context, userId)
     try {
@@ -185,8 +254,35 @@ export class TimelineDraftStore {
   }
 
   private static directory(context: common.UIAbilityContext, userId: string): string {
-    const safe = (userId || 'local').replace(/[^\w\-]/g, '_').slice(0, 80)
-    return `${context.filesDir}/timeline-draft/${safe.length > 0 ? safe : 'local'}`
+    return `${context.filesDir}/timeline-draft/${TimelineDraftStore.safeId(userId)}`
+  }
+
+  private static jobDirectory(context: common.UIAbilityContext, userId: string, jobId: string): string {
+    return `${context.filesDir}/timeline-upload/${TimelineDraftStore.safeId(userId)}/${TimelineDraftStore.safeId(jobId)}`
+  }
+
+  private static safeId(value: string): string {
+    const safe = (value || 'local').replace(/[^\w\-]/g, '_').slice(0, 80)
+    return safe.length > 0 ? safe : 'local'
+  }
+
+  private static retarget(path: string, from: string, to: string): string {
+    if (path.startsWith(from)) {
+      return `${to}${path.substring(from.length)}`
+    }
+    return path
+  }
+
+  private static removeDir(dir: string): void {
+    try {
+      const names = fs.listFileSync(dir)
+      for (let i = 0; i < names.length; i++) {
+        fs.unlinkSync(`${dir}/${names[i]}`)
+      }
+      fs.rmdirSync(dir)
+    } catch (_e) {
+      // already gone
+    }
   }
 
   private static readBytes(path: string): ArrayBuffer {

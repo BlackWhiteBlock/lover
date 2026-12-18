@@ -8,7 +8,10 @@ enum TimelineDraftStore {
         var picks: [PickedMedia]
     }
 
+    private static var busyJobIds = Set<String>()
+
     static func load(userId: String) -> Snapshot? {
+        reclaimIdle(userId: userId)
         let dir = directory(userId)
         let manifestURL = dir.appendingPathComponent("manifest.json")
         guard let data = try? Data(contentsOf: manifestURL),
@@ -97,10 +100,69 @@ enum TimelineDraftStore {
         try? FileManager.default.removeItem(at: directory(userId))
     }
 
+    /// 把草稿目录交给上传任务。创建页不再恢复这批照片；进程结束后空闲任务会回到草稿。
+    static func adopt(userId: String, jobId: String) {
+        let src = directory(userId)
+        let manifest = src.appendingPathComponent("manifest.json")
+        guard FileManager.default.fileExists(atPath: manifest.path) else { return }
+        let dest = jobDirectory(userId: userId, jobId: jobId)
+        try? FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: dest)
+        do {
+            try FileManager.default.moveItem(at: src, to: dest)
+            busyJobIds.insert(safeId(jobId))
+        } catch {
+            return
+        }
+    }
+
+    static func release(userId: String, jobId: String) {
+        busyJobIds.remove(safeId(jobId))
+        try? FileManager.default.removeItem(at: jobDirectory(userId: userId, jobId: jobId))
+    }
+
+    private static func reclaimIdle(userId: String) {
+        let draft = directory(userId)
+        if FileManager.default.fileExists(atPath: draft.appendingPathComponent("manifest.json").path) { return }
+        let root = uploadsRoot(userId)
+        guard let names = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+        let idle = names.filter { url in
+            !busyJobIds.contains(url.lastPathComponent)
+                && FileManager.default.fileExists(atPath: url.appendingPathComponent("manifest.json").path)
+        }
+        guard let newest = idle.max(by: { lhs, rhs in
+            let left = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let right = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return left < right
+        }) else { return }
+        try? FileManager.default.createDirectory(at: draft.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: draft)
+        try? FileManager.default.moveItem(at: newest, to: draft)
+    }
+
     static func sizeProblem(_ pick: PickedMedia) -> String? {
         let limit = pick.isVideo ? 200 * 1024 * 1024 : 30 * 1024 * 1024
         guard pick.data.count > limit else { return nil }
         return pick.isVideo ? "视频不能超过 200 MB" : "图片不能超过 30 MB"
+    }
+
+    private static func jobDirectory(userId: String, jobId: String) -> URL {
+        uploadsRoot(userId).appendingPathComponent(safeId(jobId), isDirectory: true)
+    }
+
+    private static func uploadsRoot(_ userId: String) -> URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return base.appendingPathComponent("timeline-upload", isDirectory: true)
+            .appendingPathComponent(safeId(userId), isDirectory: true)
+    }
+
+    private static func safeId(_ value: String) -> String {
+        let mapped = value.map { character -> Character in
+            if character.isLetter || character.isNumber || character == "-" || character == "_" { return character }
+            return "_"
+        }
+        let folder = String(mapped.prefix(80))
+        return folder.isEmpty ? "local" : folder
     }
 
     private static func directory(_ userId: String) -> URL {

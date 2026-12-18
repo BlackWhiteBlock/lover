@@ -8,6 +8,7 @@ import { HttpClient } from '../network/HttpClient'
 import { TokenStore } from './TokenStore'
 import { isUnauthorized } from '../network/NetworkErrors'
 import { MediaPicker, PickedMediaFile } from '../media/MediaPicker'
+import { TimelineDraftStore } from '../media/TimelineDraftStore'
 import {
   AppState, AnniversaryType, Letter, LetterType, MediaItem, MediaFileInput, PartnerActivityEvent,
   UserLookupResponse, MediaAssetOrderItem, MediaEditStep, MediaUnreadPage,
@@ -34,7 +35,9 @@ export class PendingMediaUpload {
   completed: number = 0
   total: number = 0
   fileFraction: number = 0
-  phase: string = '准备上传'
+  phase: string = '正在存下'
+  failed: boolean = false
+  errorText: string = ''
 
   get progress(): number {
     if (this.total <= 0) {
@@ -42,6 +45,13 @@ export class PendingMediaUpload {
     }
     return Math.min(1, Math.max(0, (this.completed + Math.min(this.fileFraction, 1)) / this.total))
   }
+}
+
+class HeldTimelineUpload {
+  id: string = ''
+  files: MediaFileInput[] = []
+  caption: string = ''
+  date: string = ''
 }
 
 @Observed
@@ -58,6 +68,8 @@ export class AppViewModel {
   restoreComplete: boolean = false
   promptTogetherDate: boolean = false
   pendingMediaUploads: PendingMediaUpload[] = []
+  private heldUploads: HeldTimelineUpload[] = []
+  private runningUploads: string[] = []
   letterHistoryFilter: string = 'all'
   errorMessage: string | null = null
   successMessage: string | null = null
@@ -534,26 +546,94 @@ export class AppViewModel {
       return
     }
     const jobId = this.generateId()
+    const context = this.context
+    if (context !== null) {
+      TimelineDraftStore.adopt(context, this.draftUserId(), jobId, files)
+    }
     const pending = new PendingMediaUpload()
     pending.id = jobId
     pending.caption = caption.trim()
     pending.mediaDate = date
     pending.assetCount = files.length
     pending.total = files.length
-    pending.phase = '准备上传'
+    pending.phase = '正在存下'
     const first = files[0]
     if (first.previewPath.length > 0) {
       pending.previewUri = first.previewPath
     } else if (first.cachePath.length > 0) {
       pending.previewUri = first.cachePath
     }
+    const held = new HeldTimelineUpload()
+    held.id = jobId
+    held.files = files
+    held.caption = caption
+    held.date = date
+    this.heldUploads = [held, ...this.heldUploads]
     this.pendingMediaUploads = [pending, ...this.pendingMediaUploads]
     this.selectedTab = MainTab.TIMELINE
     this.clearComposePending()
     this.bumpUi()
+    void this.runAddMediaJob(jobId, files, caption, date)
+  }
 
-    // Fire-and-forget — do not block compose UI
-    this.runAddMediaJob(jobId, files, caption, date)
+  retryTimelineUpload(jobId: string): void {
+    let held: HeldTimelineUpload | null = null
+    for (let i = 0; i < this.heldUploads.length; i++) {
+      if (this.heldUploads[i].id === jobId) {
+        held = this.heldUploads[i]
+      }
+    }
+    if (held === null) {
+      return
+    }
+    const next: PendingMediaUpload[] = []
+    for (let i = 0; i < this.pendingMediaUploads.length; i++) {
+      const u = this.pendingMediaUploads[i]
+      if (u.id !== jobId || !u.failed) {
+        next.push(u)
+        continue
+      }
+      const updated = this.copyPending(u)
+      updated.failed = false
+      updated.errorText = ''
+      updated.phase = '正在存下'
+      updated.completed = 0
+      updated.fileFraction = 0
+      next.push(updated)
+    }
+    this.pendingMediaUploads = next
+    this.bumpUi()
+    void this.runAddMediaJob(held.id, held.files, held.caption, held.date)
+  }
+
+  abandonTimelineUpload(jobId: string): void {
+    const context = this.context
+    if (context !== null) {
+      TimelineDraftStore.release(context, this.draftUserId(), jobId)
+    }
+    this.removeHeld(jobId)
+    this.removePendingUpload(jobId)
+    this.bumpUi()
+  }
+
+  private draftUserId(): string {
+    return this.data.user?.id ?? 'local'
+  }
+
+  private copyPending(u: PendingMediaUpload): PendingMediaUpload {
+    const updated = new PendingMediaUpload()
+    updated.id = u.id
+    updated.caption = u.caption
+    updated.mediaDate = u.mediaDate
+    updated.previewUri = u.previewUri
+    updated.assetCount = u.assetCount
+    updated.completed = u.completed
+    updated.total = u.total
+    updated.fileFraction = u.fileFraction
+    updated.phase = u.phase
+    updated.failed = u.failed
+    updated.errorText = u.errorText
+    return updated
   }
 
   private async runAddMediaJob(
@@ -562,6 +642,10 @@ export class AppViewModel {
     caption: string,
     date: string,
   ): Promise<void> {
+    if (this.runningUploads.indexOf(jobId) >= 0) {
+      return
+    }
+    this.runningUploads.push(jobId)
     try {
       await this.repository.addMediaBatch(files, caption, date,
         (completed: number, total: number, fraction: number, phase: string) => {
@@ -581,30 +665,73 @@ export class AppViewModel {
             updated.completed = completed
             updated.total = total
             updated.fileFraction = fraction
-            updated.phase = phase
+            updated.phase = phase.length > 0 ? '正在存下' : '正在存下'
+            updated.failed = false
+            updated.errorText = ''
             next.push(updated)
           }
           this.pendingMediaUploads = next
           this.bumpUi()
         }
       )
+      const context = this.context
+      if (context !== null) {
+        TimelineDraftStore.release(context, this.draftUserId(), jobId)
+      }
+      this.removeHeld(jobId)
       this.removePendingUpload(jobId)
       this.successMessage = '已保存'
       this.errorMessage = null
       this.armNoticeAutoDismiss()
       this.bumpUi()
     } catch (error) {
-      this.removePendingUpload(jobId)
       const err = error instanceof Error ? error : new Error(String(error))
-      if (isUnauthorized(err) || !this.tokenStore.snapshot.accessToken) {
-        this.clearMessages()
-      } else {
-        this.errorMessage = err.message ?? '上传失败'
-        this.successMessage = null
-        this.armNoticeAutoDismiss()
+      const message = err.message ?? '上传失败'
+      let stillThere = false
+      const next: PendingMediaUpload[] = []
+      for (let i = 0; i < this.pendingMediaUploads.length; i++) {
+        const u = this.pendingMediaUploads[i]
+        if (u.id !== jobId) {
+          next.push(u)
+          continue
+        }
+        stillThere = true
+        const updated = this.copyPending(u)
+        updated.failed = true
+        updated.phase = '没有存下'
+        updated.errorText = message
+        next.push(updated)
+      }
+      this.pendingMediaUploads = next
+      if (stillThere) {
+        if (isUnauthorized(err) || !this.tokenStore.snapshot.accessToken) {
+          this.clearMessages()
+        } else {
+          this.errorMessage = message
+          this.successMessage = null
+          this.armNoticeAutoDismiss()
+        }
       }
       this.bumpUi()
+    } finally {
+      const kept: string[] = []
+      for (let i = 0; i < this.runningUploads.length; i++) {
+        if (this.runningUploads[i] !== jobId) {
+          kept.push(this.runningUploads[i])
+        }
+      }
+      this.runningUploads = kept
     }
+  }
+
+  private removeHeld(jobId: string): void {
+    const kept: HeldTimelineUpload[] = []
+    for (let i = 0; i < this.heldUploads.length; i++) {
+      if (this.heldUploads[i].id !== jobId) {
+        kept.push(this.heldUploads[i])
+      }
+    }
+    this.heldUploads = kept
   }
 
   private removePendingUpload(jobId: string): void {
