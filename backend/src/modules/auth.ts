@@ -14,7 +14,7 @@ import { AppError, badRequest, conflict, forbidden, unauthorized } from '../erro
 import { personalSpaceId } from './spaces.js';
 import { presentUserAvatar } from './userAvatar.js';
 import { resolveLegalLinks } from './legal-links.js';
-import { REVIEW_PARTNER_PHONE, canonicalPhone, isReviewCode, isReviewPhone } from '../review-account.js';
+import { REVIEW_PARTNER_PHONE, REVIEW_SOLO_PHONE, canonicalPhone, isReviewCode, isReviewPhone } from '../review-account.js';
 import { reviewBypassActive } from '../review-login.js';
 
 const require = createRequire(import.meta.url);
@@ -476,7 +476,10 @@ export function registerAuth(app: FastifyInstance, context: AppContext) {
   const PHONE_CHANGE_PROOF_TTL = '10m';
 
   function phoneReserved(phone: string) {
-    return isReviewPhone(phone) || canonicalPhone(phone) === REVIEW_PARTNER_PHONE;
+    const normalized = canonicalPhone(phone);
+    return isReviewPhone(phone)
+      || normalized === REVIEW_PARTNER_PHONE
+      || normalized === REVIEW_SOLO_PHONE;
   }
 
   function assertCurrentPhoneCanChange(currentPhone: string) {

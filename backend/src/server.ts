@@ -27,7 +27,7 @@ try {
 if (!process.exitCode) {
   void seedReviewAccount(config)
     .then(() => {
-      app.log.info({ phone: '18900000001' }, 'review account ready');
+      app.log.info({ phones: ['18900000001', '18900000003'] }, 'review account ready');
     })
     .catch((error) => {
       app.log.error(error, 'review account seed failed');

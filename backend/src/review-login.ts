@@ -1,5 +1,5 @@
 import type { Database } from './db.js';
-import { isReviewPhone } from './review-account.js';
+import { isFixedCodePhone } from './review-account.js';
 
 export async function reviewLoginEnabled(db: Database): Promise<boolean> {
   const result = await db.query<{ enabled: boolean }>(
@@ -9,6 +9,6 @@ export async function reviewLoginEnabled(db: Database): Promise<boolean> {
 }
 
 export async function reviewBypassActive(db: Database, phone: string): Promise<boolean> {
-  if (!isReviewPhone(phone)) return false;
+  if (!isFixedCodePhone(phone)) return false;
   return reviewLoginEnabled(db);
 }
