@@ -333,6 +333,8 @@ async function sendHarmony(config: Config, token: string, title: string, alert: 
       pushOptions: { testMessage: false },
     },
     'harmony',
+    // 0 是通知消息。缺这个头时华为返回 80100003，手机上不会出现通知。
+    { 'push-type': '0' },
   );
 }
 
@@ -358,12 +360,19 @@ async function clientCredentials(cacheKey: string, url: string, clientId: string
   return json.access_token;
 }
 
-async function postJson(url: string, accessToken: string, body: unknown, vendor: string) {
+async function postJson(
+  url: string,
+  accessToken: string,
+  body: unknown,
+  vendor: string,
+  extraHeaders?: Record<string, string>,
+) {
   const response = await fetch(url, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${accessToken}`,
       'Content-Type': 'application/json',
+      ...extraHeaders,
     },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(8000),
