@@ -685,6 +685,7 @@ struct HomeTabContent {
   @State renderedInvites: OutingInvite[] = []
   @State acceptedFlash: OutingInvite | null = null
   @State page: number = 0
+  @State inviteSlot: number = 0
   @State outingBusy: boolean = false
   private lastOutingStatus: string = ''
   private rotateTimer: number = -1
@@ -726,7 +727,19 @@ struct HomeTabContent {
     if (this.page >= shown) {
       this.page = Math.max(0, shown - 1)
     }
+    this.inviteSlot = 0
     this.syncFlash()
+  }
+
+  private swiperHeight(): number {
+    return this.inviteSlot > 0 ? this.inviteSlot : 300
+  }
+
+  private noteInviteHeight(height: number): void {
+    const next = height + 2
+    if (next > this.inviteSlot + 0.5) {
+      this.inviteSlot = next
+    }
   }
 
   private displayInvites(): OutingInvite[] {
@@ -793,6 +806,7 @@ struct HomeTabContent {
       onDecline: () => { this.act(() => this.vm.repository.declineOuting(invite.id)) },
       onCancel: () => { this.act(() => this.vm.repository.cancelOuting(invite.id)) },
       onOpen: () => { AppNav.push('pages/OutingPage') },
+      onMeasured: (height: number) => { this.noteInviteHeight(height) },
     })
   }
 
@@ -811,8 +825,10 @@ struct HomeTabContent {
         // 对齐安卓：邀约卡移到天数卡下方，多条待回应轮播 + 双角色 + acceptedFlash
         if (this.displayInvites().length > 0 || this.acceptedFlash !== null) {
           Column({ space: 8 }) {
-            if (this.displayInvites().length > 0) {
-              // divergence: 鸿蒙用 Swiper 分页，固定卡高 — 原因: Swiper 需显式高度 — 替代方案: 按最高卡（recipient 双行地址）预留 252vp
+            if (this.displayInvites().length === 1) {
+              this.inviteCard(this.displayInvites()[0])
+            } else if (this.displayInvites().length > 1) {
+              // Swiper 必须有高度。先给足 300，量到文字高度后再收成卡片本身，避免底部被裁掉。
               Swiper(this.swiperController) {
                 ForEach(this.displayInvites(), (invite: OutingInvite) => {
                   this.inviteCard(invite)
@@ -823,7 +839,7 @@ struct HomeTabContent {
               .loop(true)
               .indicator(false)
               .itemSpace(12)
-              .height(252)
+              .height(this.swiperHeight())
               .onChange((index: number) => { this.page = index })
               if (this.displayInvites().length > 1) {
                 Row({ space: 6 }) {

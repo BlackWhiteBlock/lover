@@ -422,32 +422,56 @@ fun MainScreen(
         ) {
             val editing = mediaEdit
             if (editing != null) {
-                val cached = state.media.firstOrNull { it.id == editing.id } ?: editing
+                val cached = state.media.firstOrNull { it.id == editing.id }
+                // 列表只签前 5 张缩略图。编辑必须沿用详情里已签发的全部原图，否则第 6 张起是空格子。
+                val item = if (cached == null) {
+                    editing
+                } else {
+                    editing.copy(
+                        caption = cached.caption,
+                        mediaDate = cached.mediaDate,
+                        assets = editing.assets.map { part ->
+                            val fresh = cached.assets.firstOrNull { other ->
+                                (part.id.isNotBlank() && other.id == part.id) || other.assetId == part.assetId
+                            }
+                            if (fresh == null) {
+                                part
+                            } else {
+                                part.copy(
+                                    thumbnailUrl = fresh.thumbnailUrl ?: part.thumbnailUrl,
+                                    url = part.url.ifBlank { fresh.url },
+                                )
+                            }
+                        },
+                    )
+                }
                 Box(
                     Modifier
                         .fillMaxSize()
                         .background(LocalMood.current.background),
                 ) {
                     MediaEditScreen(
-                        item = cached,
+                        item = item,
                         currentUserId = state.user?.id,
                         onClose = {
-                            // 返回详情页
-                            mediaDetail = cached
+                            mediaDetail = item
                             mediaEdit = null
                         },
                         onSave = { caption, date, assetOrder ->
                             viewModel.updateMedia(
-                                id = cached.id,
+                                id = item.id,
                                 caption = caption,
                                 date = date,
                                 assetOrder = assetOrder,
                             )
-                            mediaDetail = cached
+                            mediaDetail = item.copy(
+                                caption = caption,
+                                mediaDate = date ?: item.mediaDate,
+                            )
                             mediaEdit = null
                         },
                         onDelete = {
-                            viewModel.deleteMedia(cached.id)
+                            viewModel.deleteMedia(item.id)
                             mediaEdit = null
                             mediaDetail = null
                         },

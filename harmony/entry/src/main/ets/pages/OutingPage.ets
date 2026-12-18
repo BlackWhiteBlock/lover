@@ -1551,7 +1551,7 @@ struct OutingPage {
 
   @Builder
   placeCard() {
-    Stack({ alignContent: Alignment.Center }) {
+    Stack({ alignContent: Alignment.TopStart }) {
       if (this.shownImage(this.drawnId).length > 0) {
         Image(this.shownImage(this.drawnId))
           .width('100%')
@@ -1613,27 +1613,12 @@ struct OutingPage {
         }
       }
       .width('100%')
+      .height(280)
+      .justifyContent(FlexAlign.Center)
       .padding(28)
       .alignItems(HorizontalAlign.Center)
       if (this.placeNote(this.drawnId).length > 0) {
-        Stack({ alignContent: Alignment.Center }) {
-          Image($r('app.media.ic_info'))
-            .width(18)
-            .height(18)
-            .fillColor('#B84F66')
-        }
-        .width(32)
-        .height(32)
-        .borderRadius(16)
-        .backgroundColor('#EBFFFCFB')
-        .margin({ top: 14, right: 14 })
-        .align(Alignment.TopEnd)
-        .onClick(() => {
-          const note = this.placeNote(this.drawnId)
-          if (note.length > 0) {
-            AppDialog.notice('注意事项', note)
-          }
-        })
+        PlaceNoteBadge({ note: this.placeNote(this.drawnId) })
       }
     }
     .width('100%')
@@ -2565,6 +2550,79 @@ struct OutingPage {
   }
 }
 
+/** 右上角注意事项圆标。用顶栏排布，不依赖 Stack.align（父级 alignContent 会把它拉回中间）。 */
+@Component
+struct PlaceNoteBadge {
+  @Prop note: string = ''
+
+  build() {
+    Row() {
+      Blank()
+        .layoutWeight(1)
+        .hitTestBehavior(HitTestMode.None)
+      Stack({ alignContent: Alignment.Center }) {
+        Image($r('app.media.ic_info'))
+          .width(18)
+          .height(18)
+          .fillColor('#B84F66')
+      }
+      .width(32)
+      .height(32)
+      .borderRadius(16)
+      .backgroundColor('#EBFFFCFB')
+      .margin({ top: 14, right: 14 })
+      .onClick(() => {
+        if (this.note.length > 0) {
+          AppDialog.notice('注意事项', this.note)
+        }
+      })
+    }
+    .width('100%')
+    .hitTestBehavior(HitTestMode.Transparent)
+    .zIndex(2)
+  }
+}
+
+/**
+ * 按文字块量出的宽高铺照片和遮罩，避免 height 100% 去跟滚动视口比、把卡片撑满。
+ */
+@Component
+struct MeasuredCover {
+  @Prop imageUrl: string = ''
+  @Prop cardWidth: number = 0
+  @Prop cardHeight: number = 0
+  @Prop scrimTop: string = 'rgba(0,0,0,0.22)'
+  @Prop scrimBottom: string = 'rgba(74,42,50,0.55)'
+  onReady: (loaded: boolean) => void = (_loaded: boolean) => {}
+
+  build() {
+    if (this.imageUrl.length > 0 && this.cardWidth > 0 && this.cardHeight > 0) {
+      Stack() {
+        Image(this.imageUrl)
+          .width(this.cardWidth)
+          .height(this.cardHeight)
+          .objectFit(ImageFit.Cover)
+          .onComplete(() => { this.onReady(true) })
+          .onError(() => { this.onReady(false) })
+        Column()
+          .width(this.cardWidth)
+          .height(this.cardHeight)
+          .linearGradient({
+            angle: 180,
+            colors: [[this.scrimTop, 0], [this.scrimBottom, 1]],
+          })
+      }
+      .width(this.cardWidth)
+      .height(this.cardHeight)
+      .hitTestBehavior(HitTestMode.None)
+    } else {
+      Column()
+        .width(0)
+        .height(0)
+    }
+  }
+}
+
 /**
  * 「去哪玩」邀约卡（对齐安卓 OutingInviteCard）：
  * recipient+pending 完整卡（可快速接受/拒绝）；initiator+pending 等待变体（可取消）；
@@ -2581,7 +2639,10 @@ export struct OutingInviteCard {
   onDecline: () => void = () => {}
   onCancel: () => void = () => {}
   onOpen: () => void = () => {}
+  onMeasured: (height: number) => void = (_height: number) => {}
   @State private breath: number = 1
+  @State coverW: number = 0
+  @State coverH: number = 0
 
   aboutToAppear(): void {
     // recipient 接受按钮呼吸动画（对齐安卓 breath 1→1.03 / 1.4s）
@@ -2616,13 +2677,27 @@ export struct OutingInviteCard {
     return this.invite.place.imageUrl.length > 0
   }
 
-  private scrimColors(): Array<[string, number]> {
+  private cardFill(): Array<[string, number]> {
     if (this.onPhoto()) {
-      const colors: Array<[string, number]> = [['#38000000', 0], ['#8C4A2A32', 1]]
-      return colors
+      const clear: Array<[string, number]> = [['#00000000', 0], ['#00000000', 1]]
+      return clear
     }
-    const colors: Array<[string, number]> = [['#00000000', 0], ['#00000000', 1]]
-    return colors
+    const blush: Array<[string, number]> = [[this.mood.blush, 0], [this.withAlpha(this.mood.peach, 0.55), 1]]
+    return blush
+  }
+
+  private rememberCover(area: Area): void {
+    const w = area.width as number
+    const h = area.height as number
+    if (w <= 0 || h <= 0) {
+      return
+    }
+    if (Math.abs(w - this.coverW) < 0.5 && Math.abs(h - this.coverH) < 0.5) {
+      return
+    }
+    this.coverW = w
+    this.coverH = h
+    this.onMeasured(h)
   }
 
   private nameColor(): string {
@@ -2716,27 +2791,32 @@ export struct OutingInviteCard {
       .borderRadius(28)
       .border({ width: 1, color: this.mood.softOutline })
       .onClick(() => { this.onOpen() })
-    } else if (this.onPhoto()) {
-      Column() {
-        this.inviteBody()
-      }
-      .width('100%')
-      .alignItems(HorizontalAlign.Start)
-      .backgroundImage(this.invite.place.imageUrl)
-      .backgroundImageSize(ImageSize.Cover)
-      .borderRadius(28)
-      .clip(true)
-      .onClick(() => { this.onOpen() })
     } else {
-      Column() {
+      Stack({ alignContent: Alignment.TopStart }) {
+        if (this.onPhoto()) {
+          MeasuredCover({
+            imageUrl: this.invite.place.imageUrl,
+            cardWidth: this.coverW,
+            cardHeight: this.coverH,
+            scrimTop: 'rgba(0,0,0,0.22)',
+            scrimBottom: 'rgba(74,42,50,0.55)',
+          })
+            .position({ x: 0, y: 0 })
+        } else {
+          Image($r('app.media.lover_logo_full'))
+            .width(64)
+            .height(64)
+            .objectFit(ImageFit.Contain)
+            .opacity(0.14)
+            .rotate({ angle: 12 })
+            .position({ x: '100%', y: 10 })
+            .markAnchor({ x: '100%', y: 0 })
+            .offset({ x: -10, y: 0 })
+            .hitTestBehavior(HitTestMode.None)
+        }
         this.inviteBody()
       }
       .width('100%')
-      .alignItems(HorizontalAlign.Start)
-      .linearGradient({
-        angle: 135,
-        colors: [[this.mood.blush, 0], [this.withAlpha(this.mood.peach, 0.55), 1]],
-      })
       .borderRadius(28)
       .clip(true)
       .onClick(() => { this.onOpen() })
@@ -2745,20 +2825,7 @@ export struct OutingInviteCard {
 
   @Builder
   inviteBody() {
-    Stack({ alignContent: Alignment.TopStart }) {
-      if (!this.onPhoto()) {
-        Image($r('app.media.lover_logo_full'))
-          .width(64)
-          .height(64)
-          .objectFit(ImageFit.Contain)
-          .opacity(0.14)
-          .rotate({ angle: 12 })
-          .position({ x: '100%', y: 10 })
-          .markAnchor({ x: '100%', y: 0 })
-          .offset({ x: -10, y: 0 })
-          .hitTestBehavior(HitTestMode.None)
-      }
-      Column() {
+    Column() {
       Row() {
             InviteAvatar({ mood: this.mood, nickname: this.nickname(), avatarUrl: this.inviterAvatarUrl })
             Column() {
@@ -2856,13 +2923,12 @@ export struct OutingInviteCard {
         }
         .alignItems(HorizontalAlign.Start)
         .width('100%')
-        .padding({ left: 18, right: 18, top: 16, bottom: 16 })
+        .padding({ left: 18, right: 18, top: 16, bottom: 14 })
         .linearGradient({
-          angle: 180,
-          colors: this.scrimColors(),
+          angle: this.onPhoto() ? 180 : 135,
+          colors: this.cardFill(),
         })
-    }
-    .width('100%')
+        .onAreaChange((_old: Area, neu: Area) => { this.rememberCover(neu) })
   }
 }
 
@@ -2932,7 +2998,7 @@ struct AgreedPlanCard {
   onComplete: () => void = () => {}
 
   build() {
-    Stack({ alignContent: Alignment.BottomStart }) {
+    Stack({ alignContent: Alignment.TopStart }) {
       if (this.imageUrl.length > 0) {
         Image(this.imageUrl)
           .width('100%')
@@ -3010,22 +3076,13 @@ struct AgreedPlanCard {
             .margin({ top: 4 })
         }
       }
+      .width('100%')
+      .height(232)
+      .justifyContent(FlexAlign.End)
       .alignItems(HorizontalAlign.Start)
       .padding({ left: 22, right: 22, bottom: 20 })
       if (this.note.trim().length > 0) {
-        Stack({ alignContent: Alignment.Center }) {
-          Image($r('app.media.ic_info'))
-            .width(18)
-            .height(18)
-            .fillColor('#B84F66')
-        }
-        .width(32)
-        .height(32)
-        .borderRadius(16)
-        .backgroundColor('#EBFFFCFB')
-        .margin({ top: 14, right: 14 })
-        .align(Alignment.TopEnd)
-        .onClick(() => { AppDialog.notice('注意事项', this.note) })
+        PlaceNoteBadge({ note: this.note })
       }
     }
     .width('100%')
@@ -3054,30 +3111,22 @@ struct FavoritePlaceCard {
   onUnlike: () => void = () => {}
   onAgain: () => void = () => {}
   @State photoLoaded: boolean = false
+  @State coverW: number = 0
+  @State coverH: number = 0
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
-      if (this.place.imageUrl.length > 0) {
-        Image(this.place.imageUrl)
-          .width('100%')
-          .height('100%')
-          .objectFit(ImageFit.Cover)
-          .onComplete(() => {
-            this.photoLoaded = true
-          })
-          .onError(() => {
-            this.photoLoaded = false
-          })
-        if (this.onPhoto()) {
-          Column()
-            .width('100%')
-            .height('100%')
-            .linearGradient({
-              angle: 180,
-              colors: [['rgba(0,0,0,0.22)', 0], ['rgba(74,42,50,0.55)', 1]],
-            })
-        }
-      }
+      MeasuredCover({
+        imageUrl: this.place.imageUrl,
+        cardWidth: this.coverW,
+        cardHeight: this.coverH,
+        onReady: (loaded: boolean) => {
+          if (this.photoLoaded !== loaded) {
+            this.photoLoaded = loaded
+          }
+        },
+      })
+        .position({ x: 0, y: 0 })
       Column() {
         Row({ space: 8 }) {
           Text(this.place.name)
@@ -3140,11 +3189,25 @@ struct FavoritePlaceCard {
       .width('100%')
       .alignItems(HorizontalAlign.Start)
       .padding({ left: 18, right: 18, top: 16, bottom: 16 })
+      .onAreaChange((_old: Area, neu: Area) => { this.rememberCover(neu) })
     }
     .width('100%')
     .backgroundColor(Colors.white)
     .borderRadius(28)
     .clip(true)
+  }
+
+  private rememberCover(area: Area): void {
+    const w = area.width as number
+    const h = area.height as number
+    if (w <= 0 || h <= 0) {
+      return
+    }
+    if (Math.abs(w - this.coverW) < 0.5 && Math.abs(h - this.coverH) < 0.5) {
+      return
+    }
+    this.coverW = w
+    this.coverH = h
   }
 
   private onPhoto(): boolean {
@@ -3179,30 +3242,22 @@ struct HistoryCard {
   @Prop favorited: boolean = false
   onToggleFavorite: () => void = () => {}
   @State photoLoaded: boolean = false
+  @State coverW: number = 0
+  @State coverH: number = 0
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
-      if (this.item.imageUrl.length > 0) {
-        Image(this.item.imageUrl)
-          .width('100%')
-          .height('100%')
-          .objectFit(ImageFit.Cover)
-          .onComplete(() => {
-            this.photoLoaded = true
-          })
-          .onError(() => {
-            this.photoLoaded = false
-          })
-        if (this.onPhoto()) {
-          Column()
-            .width('100%')
-            .height('100%')
-            .linearGradient({
-              angle: 180,
-              colors: [['rgba(0,0,0,0.22)', 0], ['rgba(74,42,50,0.55)', 1]],
-            })
-        }
-      }
+      MeasuredCover({
+        imageUrl: this.item.imageUrl,
+        cardWidth: this.coverW,
+        cardHeight: this.coverH,
+        onReady: (loaded: boolean) => {
+          if (this.photoLoaded !== loaded) {
+            this.photoLoaded = loaded
+          }
+        },
+      })
+        .position({ x: 0, y: 0 })
       Column() {
         Row({ space: 8 }) {
           Text(this.item.placeName)
@@ -3300,6 +3355,7 @@ struct HistoryCard {
       .width('100%')
       .alignItems(HorizontalAlign.Start)
       .padding({ left: 18, right: 18, top: 16, bottom: 16 })
+      .onAreaChange((_old: Area, neu: Area) => { this.rememberCover(neu) })
     }
     .width('100%')
     .backgroundColor(Colors.white)
@@ -3310,6 +3366,19 @@ struct HistoryCard {
         this.onOpen()
       }
     })
+  }
+
+  private rememberCover(area: Area): void {
+    const w = area.width as number
+    const h = area.height as number
+    if (w <= 0 || h <= 0) {
+      return
+    }
+    if (Math.abs(w - this.coverW) < 0.5 && Math.abs(h - this.coverH) < 0.5) {
+      return
+    }
+    this.coverW = w
+    this.coverH = h
   }
 
   private onPhoto(): boolean {
