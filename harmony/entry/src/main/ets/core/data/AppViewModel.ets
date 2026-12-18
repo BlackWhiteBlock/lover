@@ -505,6 +505,21 @@ export class AppViewModel {
    * Start media upload in background (mirrors Android MainViewModel.addMedia).
    * Returns immediately after enqueueing — caller should navigate away.
    */
+  /** 在创建页里等上传结束。失败时调用方留在页面上。 */
+  async publishTimeline(files: Array<MediaFileInput>, caption: string, date: string): Promise<void> {
+    if (!this.tokenStore.snapshot.profileCompleted) {
+      throw new Error('请先完成空间创建')
+    }
+    if (files.length === 0) {
+      throw new Error('请选择至少一张照片或视频')
+    }
+    await this.repository.addMediaBatch(files, caption, date)
+    this.successMessage = '已保存'
+    this.errorMessage = null
+    this.armNoticeAutoDismiss()
+    this.bumpUi()
+  }
+
   addMedia(files: Array<MediaFileInput>, caption: string, date: string): void {
     if (!this.tokenStore.snapshot.profileCompleted) {
       this.errorMessage = '请先完成空间创建'

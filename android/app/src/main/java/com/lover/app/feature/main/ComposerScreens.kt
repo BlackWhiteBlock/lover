@@ -51,6 +51,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,6 +72,7 @@ import com.lover.app.core.design.LocalMood
 import com.lover.app.core.design.LoverDateField
 import com.lover.app.core.design.SoftTextField
 import com.lover.app.core.data.AppRepository
+import com.lover.app.core.media.MediaDraftStore
 import com.lover.app.core.media.MediaTakenDateReader
 import com.lover.app.core.media.isLocalVideoUri
 import com.lover.app.core.model.AnniversaryType
@@ -88,8 +90,12 @@ fun ComposerHost(
     editor: Editor,
     initialMediaUris: List<Uri>,
     linked: Boolean,
+    draftUserId: String,
+    draftStore: MediaDraftStore,
     onDismiss: () -> Unit,
-    onSaveMedia: (List<Uri>, String, String) -> Unit,
+    onCheckMedia: (Uri) -> String?,
+    onPublishMedia: suspend (List<Uri>, String, String) -> Unit,
+    onIssue: (String) -> Unit,
     onSaveAnniversary: (String, String, AnniversaryType) -> Unit,
     onSaveLetter: (String, String, LetterType, String?, Boolean) -> Unit,
 ) {
@@ -101,9 +107,13 @@ fun ComposerHost(
     ) {
         when (editor) {
             Editor.MEDIA -> MediaComposeScreen(
+                userId = draftUserId,
+                draftStore = draftStore,
                 initialUris = initialMediaUris,
                 onClose = onDismiss,
-                onSave = onSaveMedia,
+                onCheck = onCheckMedia,
+                onPublish = onPublishMedia,
+                onIssue = onIssue,
             )
             Editor.ANNIVERSARY -> AnniversaryComposeScreen(
                 onClose = onDismiss,
@@ -128,6 +138,9 @@ internal fun ComposerScaffold(
     actionLabel: String,
     onAction: () -> Unit,
     showTopAction: Boolean = true,
+    secondaryLabel: String? = null,
+    onSecondary: (() -> Unit)? = null,
+    secondaryEnabled: Boolean = true,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val mood = LocalMood.current
@@ -177,21 +190,37 @@ internal fun ComposerScaffold(
                 tonalElevation = 0.dp,
                 shadowElevation = 0.dp,
             ) {
-                Button(
-                    onClick = onAction,
-                    enabled = actionEnabled,
-                    modifier = Modifier
+                Column(
+                    Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(horizontal = 20.dp, vertical = 14.dp)
-                        .height(52.dp),
-                    shape = RoundedCornerShape(22.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = mood.soft,
-                        disabledContainerColor = mood.softOutline,
-                    ),
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Text(actionLabel)
+                    Button(
+                        onClick = onAction,
+                        enabled = actionEnabled,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp),
+                        shape = RoundedCornerShape(22.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = mood.soft,
+                            disabledContainerColor = mood.softOutline,
+                        ),
+                    ) {
+                        Text(actionLabel)
+                    }
+                    if (secondaryLabel != null && onSecondary != null) {
+                        TextButton(
+                            onClick = onSecondary,
+                            enabled = secondaryEnabled,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.textButtonColors(contentColor = mood.stone),
+                        ) {
+                            Text(secondaryLabel)
+                        }
+                    }
                 }
             }
         },
@@ -233,19 +262,72 @@ private fun SoftEditorChip(
     )
 }
 
+private fun mediaProblemSummary(messages: List<String>): String {
+    val images = messages.any { it.contains("图片") && it.contains("不能超过") }
+    val videos = messages.any { it.contains("视频") && it.contains("不能超过") }
+    return when {
+        images && videos -> "有照片或视频尺寸过大。照片请上传 30MB 以下，视频请上传 200MB 以下"
+        images -> "有照片尺寸过大，请上传 30MB 以下的图片"
+        videos -> "有视频尺寸过大，请上传 200MB 以下的视频"
+        else -> messages.firstOrNull().orEmpty().ifBlank { "上传失败" }
+    }
+}
+
 @Composable
 fun MediaComposeScreen(
+    userId: String,
+    draftStore: MediaDraftStore,
     initialUris: List<Uri>,
     onClose: () -> Unit,
-    onSave: (List<Uri>, String, String) -> Unit,
+    onCheck: (Uri) -> String?,
+    onPublish: suspend (List<Uri>, String, String) -> Unit,
+    onIssue: (String) -> Unit,
 ) {
-    var caption by rememberSaveable { mutableStateOf("") }
-    var date by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
+    var caption by remember { mutableStateOf("") }
+    var date by remember { mutableStateOf(LocalDate.now().toString()) }
     var uris by remember { mutableStateOf(initialUris) }
     var previewIndex by remember { mutableStateOf<Int?>(null) }
+    var resumed by remember { mutableStateOf(false) }
+    var ready by remember { mutableStateOf(false) }
+    var publishing by remember { mutableStateOf(false) }
+    var closing by remember { mutableStateOf(false) }
+    var confirmAbandon by remember { mutableStateOf(false) }
+    var errorText by remember { mutableStateOf<String?>(null) }
+    var flagged by remember { mutableStateOf(setOf<Int>()) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val remaining = (ComposerMaxMediaPick - uris.size).coerceAtLeast(0)
+    val hasContent = caption.isNotBlank() || uris.isNotEmpty()
+
+    LaunchedEffect(userId) {
+        val draft = withContext(Dispatchers.IO) { draftStore.load(userId) }
+        if (draft != null) {
+            caption = draft.caption
+            if (draft.date.isNotBlank()) date = draft.date
+            uris = draft.uris
+            resumed = true
+        } else if (initialUris.isNotEmpty()) {
+            uris = initialUris
+        }
+        ready = true
+    }
+    LaunchedEffect(caption, date, uris, ready, closing) {
+        if (!ready || closing || publishing) return@LaunchedEffect
+        val saved = withContext(Dispatchers.IO) { draftStore.save(userId, caption, date, uris) }
+        if (saved != null) {
+            val next = saved.uris.map { it.toString() }
+            if (next != uris.map { it.toString() }) uris = saved.uris
+        }
+    }
+
+    fun leave() {
+        if (publishing || closing) return
+        closing = true
+        scope.launch {
+            withContext(Dispatchers.IO) { draftStore.save(userId, caption, date, uris) }
+            onClose()
+        }
+    }
 
     fun prefillDateFromFirst(selected: List<Uri>) {
         val first = selected.firstOrNull() ?: return
@@ -258,11 +340,44 @@ fun MediaComposeScreen(
     }
 
     fun mergePicked(more: List<Uri>) {
-        if (more.isEmpty()) return
+        if (more.isEmpty() || publishing) return
         val wasEmpty = uris.isEmpty()
         val next = (uris + more).distinctBy { it.toString() }.take(ComposerMaxMediaPick)
         uris = next
+        errorText = null
+        flagged = emptySet()
         if (wasEmpty) prefillDateFromFirst(next)
+    }
+
+    fun publish() {
+        if (publishing || uris.isEmpty()) return
+        val problems = uris.mapIndexedNotNull { index, uri -> onCheck(uri)?.let { index to it } }
+        if (problems.isNotEmpty()) {
+            flagged = problems
+                .filter { (_, message) -> message.contains("不能超过") }
+                .map { it.first }
+                .toSet()
+            val summary = mediaProblemSummary(problems.map { it.second })
+            errorText = summary
+            onIssue(summary)
+            return
+        }
+        publishing = true
+        errorText = null
+        flagged = emptySet()
+        scope.launch {
+            runCatching { onPublish(uris, caption, date) }
+                .onSuccess {
+                    closing = true
+                    onClose()
+                }
+                .onFailure { error ->
+                    val message = error.message ?: "上传失败"
+                    errorText = message
+                    onIssue(message)
+                    publishing = false
+                }
+        }
     }
 
     val pickMultiple = rememberLauncherForActivityResult(
@@ -272,23 +387,29 @@ fun MediaComposeScreen(
         if (uri != null) mergePicked(listOf(uri))
     }
     fun launchPick() {
-        if (remaining <= 0) return
+        if (remaining <= 0 || publishing) return
         if (remaining == 1) pickSingle.launch(Unit) else pickMultiple.launch(Unit)
     }
+
+    BackHandler(enabled = confirmAbandon) { confirmAbandon = false }
+    BackHandler(enabled = !confirmAbandon, onBack = ::leave)
 
     val mood = LocalMood.current
     ComposerScaffold(
         title = if (mood.solo) "存下这一刻的时光" else "存下这些属于我们的时光",
-        subtitle = if (uris.isEmpty()) {
-            "添加照片或视频"
-        } else {
-            "已选 ${uris.size} 项 · 点击预览 · 长按排序"
+        subtitle = when {
+            resumed && hasContent -> "继续上次未完成的时光"
+            uris.isEmpty() -> "添加照片或视频"
+            else -> "已选 ${uris.size} 项 · 点击预览 · 长按排序"
         },
-        onClose = onClose,
-        actionEnabled = uris.isNotEmpty(),
-        actionLabel = "保存",
-        onAction = { onSave(uris, caption, date) },
+        onClose = ::leave,
+        actionEnabled = uris.isNotEmpty() && !publishing,
+        actionLabel = if (publishing) "上传中…" else "存下这段时光",
+        onAction = ::publish,
         showTopAction = false,
+        secondaryLabel = "放弃",
+        onSecondary = { confirmAbandon = true },
+        secondaryEnabled = !publishing,
     ) { padding ->
         Column(
             Modifier
@@ -327,15 +448,19 @@ fun MediaComposeScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ReorderableMediaDraftGrid(
                         cells = uris.map { MediaDraftCell.Local(it) },
-                        canReorder = uris.size > 1,
+                        canReorder = uris.size > 1 && !publishing,
                         onReorder = { from, to ->
                             uris = uris.toMutableList().apply { add(to, removeAt(from)) }
+                            flagged = emptySet()
                         },
                         onPreview = { previewIndex = it },
-                        canRemoveAt = { true },
+                        canRemoveAt = { !publishing },
                         onRemoveAt = { index ->
                             uris = uris.toMutableList().also { it.removeAt(index) }
+                            flagged = emptySet()
+                            errorText = null
                         },
+                        flagged = flagged,
                     )
                     Text(
                         "长按拖动可调整顺序",
@@ -357,7 +482,10 @@ fun MediaComposeScreen(
 
             SoftTextField(
                 value = caption,
-                onValueChange = { caption = it.take(200) },
+                onValueChange = {
+                    caption = it.take(200)
+                    errorText = null
+                },
                 label = "这一刻想说…",
                 placeholder = "写给这段时光的一句话",
                 singleLine = false,
@@ -372,7 +500,31 @@ fun MediaComposeScreen(
                 modifier = Modifier.fillMaxWidth(),
                 supportingText = "优先使用第一张照片的拍摄日期，可手动修改",
             )
+            errorText?.let { message ->
+                Text(message, color = Color(0xFFE25C5C), style = MaterialTheme.typography.bodySmall)
+            }
         }
+    }
+
+    if (confirmAbandon) {
+        AlertDialog(
+            onDismissRequest = { confirmAbandon = false },
+            title = { Text("放弃这次创建？") },
+            text = { Text("已选的照片、视频和文字会从这台手机上删除。", color = mood.stone) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmAbandon = false
+                    closing = true
+                    scope.launch {
+                        withContext(Dispatchers.IO) { draftStore.discard(userId) }
+                        onClose()
+                    }
+                }) { Text("放弃", color = Color(0xFFE25C5C)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmAbandon = false }) { Text("继续编辑") }
+            },
+        )
     }
 
     previewIndex?.let { index ->

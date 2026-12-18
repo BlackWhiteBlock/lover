@@ -5,6 +5,8 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lover.app.core.data.AppRepository
+import com.lover.app.core.media.ContentMediaResolver
+import com.lover.app.core.media.MediaDraftStore
 import com.lover.app.core.model.*
 import com.lover.app.core.network.isUnauthorized
 import com.lover.app.core.notice.NoticeStore
@@ -60,6 +62,8 @@ class MainViewModel @Inject constructor(
     @ApplicationContext private val appContext: Context,
     private val repository: AppRepository,
     private val noticeStore: NoticeStore,
+    private val mediaDraftStore: MediaDraftStore,
+    private val mediaResolver: ContentMediaResolver,
 ) : ViewModel() {
     val data = repository.state
     private val _selectedTab = MutableStateFlow(MainTab.HOME)
@@ -381,56 +385,34 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    fun addMedia(uris: List<Uri>, caption: String, date: String) {
+    fun timelineDraftUserId(): String =
+        repository.state.value.user?.id?.takeIf { it.isNotBlank() } ?: "local"
+
+    fun timelineDraftStore(): MediaDraftStore = mediaDraftStore
+
+    fun mediaRejection(uri: Uri): String? =
+        runCatching { mediaResolver.resolve(uri) }.exceptionOrNull()?.message
+
+    fun reportIssue(message: String) {
+        noticeStore.error(message)
+    }
+
+    suspend fun publishTimeline(uris: List<Uri>, caption: String, date: String) {
         if (!repository.state.value.profileCompleted || repository.state.value.personalSpaceId == null) {
-            noticeStore.error("请先完成空间创建")
-            return
+            error("请先完成空间创建")
         }
-        if (uris.isEmpty()) {
-            noticeStore.error("请选择至少一张照片或视频")
-            return
-        }
-        runCatching { LocalDate.parse(date) }.onFailure {
-            noticeStore.error("日期无效")
-            return
-        }
-        val jobId = java.util.UUID.randomUUID().toString()
-        val pending = PendingMediaUpload(
-            id = jobId,
-            caption = caption.trim(),
-            mediaDate = date,
-            previewUri = uris.first(),
-            assetCount = uris.size,
-            completed = 0,
-            total = uris.size,
-            phase = "准备上传",
-        )
-        _pendingMediaUploads.value = listOf(pending) + _pendingMediaUploads.value
-        _selectedTab.value = MainTab.TIMELINE
-        viewModelScope.launch {
-            runCatching {
-                repository.addMediaBatch(uris, caption, date) { progress ->
-                    _pendingMediaUploads.value = _pendingMediaUploads.value.map { item ->
-                        if (item.id != jobId) item else item.copy(
-                            completed = progress.completedFiles,
-                            total = progress.totalFiles,
-                            fileFraction = progress.fileFraction,
-                            phase = progress.phase,
-                        )
-                    }
-                }
-            }.onSuccess {
-                _pendingMediaUploads.value = _pendingMediaUploads.value.filterNot { it.id == jobId }
-                noticeStore.success("已保存")
-            }.onFailure { error ->
-                _pendingMediaUploads.value = _pendingMediaUploads.value.filterNot { it.id == jobId }
-                if (error.isUnauthorized() || repository.state.value.accessToken == null) {
-                    noticeStore.clear()
-                } else {
-                    noticeStore.error(error.message ?: "上传失败")
-                }
+        if (uris.isEmpty()) error("请选择至少一张照片或视频")
+        runCatching { LocalDate.parse(date) }.getOrElse { error("日期无效") }
+        try {
+            repository.addMediaBatch(uris, caption, date)
+        } catch (error: Throwable) {
+            if (error.isUnauthorized() || repository.state.value.accessToken == null) {
+                noticeStore.clear()
             }
+            throw error
         }
+        mediaDraftStore.discard(timelineDraftUserId())
+        noticeStore.success("已保存")
     }
 
     fun updateMedia(

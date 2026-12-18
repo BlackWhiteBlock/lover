@@ -92,7 +92,51 @@ class ContentMediaResolver @Inject constructor(
             ?.lowercase()
             ?.takeIf { it.isNotBlank() }
             ?.let { ext -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) }
-        return pathExt?.let(::normalizeMime)
+        if (!pathExt.isNullOrBlank()) return normalizeMime(pathExt)
+
+        // 草稿把相册 content:// 复制成应用目录里的 file://。这种地址没有 ContentProvider 类型，
+        // 文件名又常常没有后缀，只能看文件头。
+        return sniffMime(uri)
+    }
+
+    private fun sniffMime(uri: Uri): String? {
+        val header = ByteArray(12)
+        val read = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { it.read(header) } ?: -1
+        }.getOrDefault(-1)
+        if (read >= 3 &&
+            header[0] == 0xFF.toByte() &&
+            header[1] == 0xD8.toByte() &&
+            header[2] == 0xFF.toByte()
+        ) {
+            return "image/jpeg"
+        }
+        if (read < 12) return null
+        if (header[0] == 0x89.toByte() && header[1] == 0x50.toByte() &&
+            header[2] == 0x4E.toByte() && header[3] == 0x47.toByte()
+        ) {
+            return "image/png"
+        }
+        if (header[0] == 'R'.code.toByte() && header[1] == 'I'.code.toByte() &&
+            header[2] == 'F'.code.toByte() && header[3] == 'F'.code.toByte() &&
+            header[8] == 'W'.code.toByte() && header[9] == 'E'.code.toByte() &&
+            header[10] == 'B'.code.toByte() && header[11] == 'P'.code.toByte()
+        ) {
+            return "image/webp"
+        }
+        if (header[4] == 'f'.code.toByte() && header[5] == 't'.code.toByte() &&
+            header[6] == 'y'.code.toByte() && header[7] == 'p'.code.toByte()
+        ) {
+            val brand = String(header, 8, 4, Charsets.ISO_8859_1).trim().lowercase()
+            return when (brand) {
+                "heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs", "mif1", "msf1" -> "image/heic"
+                "qt" -> "video/quicktime"
+                "3gp4", "3gp5", "3gp6" -> "video/3gpp"
+                "3g2a" -> "video/3gpp2"
+                else -> "video/mp4"
+            }
+        }
+        return null
     }
 
     private fun normalizeMime(mimeType: String): String = when (mimeType.lowercase()) {

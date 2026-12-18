@@ -6,13 +6,13 @@ buildscript {
     }
     dependencies {
         // 华为 agcp 只认 buildscript classpath 里的 Android Gradle 插件，不认上面的 plugins {}。
-        classpath("com.android.tools.build:gradle:8.9.1")
+        classpath("com.android.tools.build:gradle:8.13.2")
         classpath("com.huawei.agconnect:agcp:1.9.1.301")
     }
 }
 
 plugins {
-    id("com.android.application") version "8.9.1" apply false
+    id("com.android.application") version "8.13.2" apply false
     id("org.jetbrains.kotlin.android") version "2.1.20" apply false
     id("org.jetbrains.kotlin.plugin.compose") version "2.1.20" apply false
     id("org.jetbrains.kotlin.plugin.serialization") version "2.1.20" apply false

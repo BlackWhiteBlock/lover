@@ -346,11 +346,12 @@ fun MainScreen(
                     editor = current,
                     initialMediaUris = emptyList(),
                     linked = state.linked,
+                    draftUserId = viewModel.timelineDraftUserId(),
+                    draftStore = viewModel.timelineDraftStore(),
                     onDismiss = { editor = null },
-                    onSaveMedia = { uris, caption, date ->
-                        viewModel.addMedia(uris, caption, date)
-                        editor = null
-                    },
+                    onCheckMedia = viewModel::mediaRejection,
+                    onPublishMedia = viewModel::publishTimeline,
+                    onIssue = viewModel::reportIssue,
                     onSaveAnniversary = { title, date, type ->
                         viewModel.addAnniversary(title, date, type)
                         editor = null

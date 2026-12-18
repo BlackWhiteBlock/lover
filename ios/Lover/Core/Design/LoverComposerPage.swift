@@ -9,6 +9,9 @@ struct LoverComposerPage<Content: View>: View {
     var actionEnabled: Bool
     var actionLabel: String
     var showTopAction: Bool = true
+    var secondaryLabel: String? = nil
+    var onSecondary: (() -> Void)? = nil
+    var secondaryEnabled: Bool = true
     var onClose: () -> Void
     var onAction: () -> Void
     @ViewBuilder var content: () -> Content
@@ -89,19 +92,32 @@ struct LoverComposerPage<Content: View>: View {
 
     /// 底栏：background 0.96，主按钮 52h / 圆角 22，禁用时 softOutline 底。
     private var bottomBar: some View {
-        Button(action: onAction) {
-            Text(actionLabel)
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(actionEnabled ? Color.white : mood.ink.opacity(0.38))
-                .frame(maxWidth: .infinity)
-                .frame(height: 52)
-                .background(
-                    actionEnabled ? mood.soft : mood.softOutline,
-                    in: RoundedRectangle(cornerRadius: 22, style: .continuous)
-                )
+        VStack(spacing: 4) {
+            Button(action: onAction) {
+                Text(actionLabel)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(actionEnabled ? Color.white : mood.ink.opacity(0.38))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 52)
+                    .background(
+                        actionEnabled ? mood.soft : mood.softOutline,
+                        in: RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    )
+            }
+            .buttonStyle(LoverPressStyle())
+            .disabled(!actionEnabled)
+            if let secondaryLabel, let onSecondary {
+                Button(action: onSecondary) {
+                    Text(secondaryLabel)
+                        .font(.system(size: 15))
+                        .foregroundStyle(mood.stone)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 40)
+                }
+                .buttonStyle(LoverPressStyle())
+                .disabled(!secondaryEnabled)
+            }
         }
-        .buttonStyle(LoverPressStyle())
-        .disabled(!actionEnabled)
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
         .background(mood.background.opacity(0.96).ignoresSafeArea(edges: .bottom))

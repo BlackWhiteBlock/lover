@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -77,6 +78,7 @@ internal fun ReorderableMediaDraftGrid(
     onPreview: (index: Int) -> Unit,
     canRemoveAt: (index: Int) -> Boolean,
     onRemoveAt: (index: Int) -> Unit,
+    flagged: Set<Int> = emptySet(),
 ) {
     if (cells.isEmpty()) return
 
@@ -123,9 +125,17 @@ internal fun ReorderableMediaDraftGrid(
                         is MediaDraftCell.Local -> isLocalVideoUri(context, cell.uri)
                         is MediaDraftCell.Remote -> cell.part.type == MediaType.VIDEO
                     }
+                    val overLimit = index in flagged
                     Box(
                         modifier = Modifier
                             .aspectRatio(1f)
+                            .then(
+                                if (overLimit) {
+                                    Modifier.border(2.dp, Color(0xFFE25C5C), RoundedCornerShape(16.dp))
+                                } else {
+                                    Modifier
+                                },
+                            )
                             .graphicsLayer {
                                 scaleX = scale
                                 scaleY = scale
@@ -187,6 +197,17 @@ internal fun ReorderableMediaDraftGrid(
                                         .size(16.dp),
                                 )
                             }
+                        }
+                        if (overLimit) {
+                            Text(
+                                "过大",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .background(Color(0xCCE25C5C), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
                         }
                         Text(
                             "${index + 1}",

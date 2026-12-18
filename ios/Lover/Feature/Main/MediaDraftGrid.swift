@@ -67,6 +67,7 @@ struct MediaDraftGrid: View {
     var canEdit = true
     /// 对齐安卓 canRemoveAt：remote 项至少保留一张（创建页全部可删，传 false）。
     var keepAtLeastOne = true
+    var problemIndex: Int? = nil
     @State private var previewItem: DraftPreviewItem?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var dragActive = false
@@ -116,6 +117,18 @@ struct MediaDraftGrid: View {
                 .aspectRatio(1, contentMode: .fit)
                 .background(mood.blush)
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay {
+                    if problemIndex == index {
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(Color(red: 0.89, green: 0.36, blue: 0.36), lineWidth: 2)
+                        Text("过大")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color(red: 0.89, green: 0.36, blue: 0.36), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                }
                 .contentShape(Rectangle())
                 .onTapGesture { previewItem = DraftPreviewItem(cell: cell) }
             if cell.isVideo {

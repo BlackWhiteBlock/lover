@@ -2,7 +2,7 @@
  * Media compose — mirrors Android MediaComposeScreen.
  * FAB opens this page first; picker runs inside (empty-state / continue add).
  */
-import { AppNav } from '../core/nav/AppNav'
+import { AppDialog, AppNav } from '../core/nav/AppNav'
 import { AppViewModel } from '../core/data/AppViewModel'
 import { CoupleMood, SoleilMood, Colors, FontSizes, Radii } from '../core/design/Theme'
 import type { MoodPalette } from '../core/design/Theme'
@@ -11,6 +11,8 @@ import { SoftTextField, SoftPrimaryButton, LoverDateField } from '../core/design
 import { MediaFileInput } from '../core/model/Models'
 import { DateUtils } from '../core/util/DateUtils'
 import { MediaTakenDateReader } from '../core/media/MediaTakenDateReader'
+import { TimelineDraftStore } from '../core/media/TimelineDraftStore'
+import type { common } from '@kit.AbilityKit'
 import { relocateItem } from '../core/util/ListReorder'
 
 const MAX_MEDIA_PICK: number = 20
@@ -25,20 +27,43 @@ struct MediaComposePage {
   @State picking: boolean = false
   @State errorMsg: string = ''
   @State drafts: MediaFileInput[] = []
+  @State resumed: boolean = false
+  @State confirmAbandon: boolean = false
+  @State problemId: string = ''
+  private dropped: boolean = false
   private vm: AppViewModel = AppViewModel.getInstance()
 
   aboutToAppear(): void {
     this.mood = this.vm.data.linked ? CoupleMood : SoleilMood
     this.date = this.vm.todayIso()
+    const context = getContext(this) as common.UIAbilityContext
+    const userId = this.vm.data.user?.id ?? 'local'
+    const saved = TimelineDraftStore.load(context, userId)
+    if (saved !== null) {
+      this.caption = saved.caption
+      if (saved.date.length > 0) {
+        this.date = saved.date
+      }
+      this.vm.pendingComposeFiles = saved.files
+      this.resumed = true
+    }
     this.syncDrafts()
-    // If drafts already present (rare), still try first-asset date once
-    if (this.drafts.length > 0) {
+    if (this.drafts.length > 0 && !this.resumed) {
       this.prefillDateFromFirst()
+    }
+  }
+
+  aboutToDisappear(): void {
+    if (!this.dropped) {
+      this.persist()
     }
   }
 
   private syncDrafts(): void {
     this.drafts = [...this.vm.pendingComposeFiles]
+    if (!this.dropped) {
+      this.persist()
+    }
   }
 
   /**
@@ -67,6 +92,9 @@ struct MediaComposePage {
   }
 
   private subtitle(): string {
+    if (this.resumed && (this.caption.trim().length > 0 || this.drafts.length > 0)) {
+      return '继续上次未完成的时光'
+    }
     if (this.drafts.length === 0) {
       return '添加照片或视频'
     }
@@ -81,6 +109,7 @@ struct MediaComposePage {
   }
 
   build() {
+    Stack() {
     Column() {
       // Top bar — ComposerScaffold style
       Column() {
@@ -198,10 +227,22 @@ struct MediaComposePage {
                       .backgroundColor('rgba(0,0,0,0.45)')
                       .margin({ top: 6, right: 6 })
                       .onClick(() => this.removeById(item.draftId))
+                    if (this.problemId.length > 0 && this.problemId === item.draftId) {
+                      Text('过大')
+                        .fontSize(FontSizes.labelSmall)
+                        .fontColor('#E25C5C')
+                        .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                        .borderRadius(8)
+                        .backgroundColor('rgba(255,255,255,0.92)')
+                        .position({ x: '32%', y: '42%' })
+                    }
                   }
                   .width('100%')
                   .aspectRatio(1)
                   .clip(true)
+                  .border(this.problemId.length > 0 && this.problemId === item.draftId
+                    ? { width: 2, color: '#E25C5C', radius: 16 }
+                    : { width: 0, color: '#00000000', radius: 16 })
                 }
               }, (item: MediaFileInput) => item.draftId.length > 0 ? item.draftId : item.fileName)
             }
@@ -282,12 +323,25 @@ struct MediaComposePage {
       Column() {
         SoftPrimaryButton({
           mood: this.mood,
-          label: this.saving ? '上传中…' : '保存',
+          label: this.saving ? '上传中…' : '存下这段时光',
           isEnabled: !this.saving && !this.picking && this.drafts.length > 0,
           onTap: () => {
             this.save()
           },
         })
+        Text('放弃')
+          .fontSize(FontSizes.bodyMedium)
+          .fontFamily(Fonts.LATO)
+          .fontColor(this.mood.stone)
+          .width('100%')
+          .height(40)
+          .textAlign(TextAlign.Center)
+          .margin({ top: 4 })
+          .onClick(() => {
+            if (!this.saving) {
+              this.confirmAbandon = true
+            }
+          })
       }
       .width('100%')
       .padding({ left: 20, right: 20, bottom: 24, top: 8 })
@@ -296,6 +350,54 @@ struct MediaComposePage {
     .width('100%')
     .height('100%')
     .backgroundColor(this.mood.background)
+
+    if (this.confirmAbandon) {
+      Column() {
+        Column({ space: 12 }) {
+          Text('放弃这次创建？')
+            .fontSize(FontSizes.titleMedium)
+            .fontFamily(Fonts.GARAMOND)
+            .fontColor(this.mood.accent)
+          Text('已选的照片、视频和文字会从这台手机上删除。')
+            .fontSize(FontSizes.bodySmall)
+            .fontFamily(Fonts.LATO)
+            .fontColor(this.mood.stone)
+          Row({ space: 12 }) {
+            Text('继续编辑')
+              .fontSize(FontSizes.bodyMedium)
+              .fontColor(this.mood.accent)
+              .layoutWeight(1)
+              .height(44)
+              .textAlign(TextAlign.Center)
+              .borderRadius(22)
+              .backgroundColor(this.mood.blush)
+              .onClick(() => { this.confirmAbandon = false })
+            Text('放弃')
+              .fontSize(FontSizes.bodyMedium)
+              .fontColor(Colors.white)
+              .layoutWeight(1)
+              .height(44)
+              .textAlign(TextAlign.Center)
+              .borderRadius(22)
+              .backgroundColor('#E25C5C')
+              .onClick(() => { this.abandon() })
+          }
+          .width('100%')
+        }
+        .width('86%')
+        .padding(22)
+        .borderRadius(24)
+        .backgroundColor(this.mood.background)
+      }
+      .width('100%')
+      .height('100%')
+      .justifyContent(FlexAlign.Center)
+      .alignItems(HorizontalAlign.Center)
+      .backgroundColor('rgba(0,0,0,0.45)')
+    }
+    }
+    .width('100%')
+    .height('100%')
   }
 
   @Builder
@@ -332,8 +434,31 @@ struct MediaComposePage {
     this.syncDrafts()
   }
 
+  private userId(): string {
+    return this.vm.data.user?.id ?? 'local'
+  }
+
+  private persist(): void {
+    const context = getContext(this) as common.UIAbilityContext
+    TimelineDraftStore.save(context, this.userId(), this.caption, this.date, this.vm.pendingComposeFiles)
+  }
+
   private close(): void {
+    if (this.saving) {
+      return
+    }
+    this.persist()
+    this.dropped = true
     this.vm.clearComposePending()
+    AppNav.back()
+  }
+
+  private abandon(): void {
+    this.dropped = true
+    const context = getContext(this) as common.UIAbilityContext
+    TimelineDraftStore.discard(context, this.userId())
+    this.vm.clearComposePending()
+    this.confirmAbandon = false
     AppNav.back()
   }
 
@@ -377,22 +502,71 @@ struct MediaComposePage {
     }
   }
 
+  private oversizeNotice(imageOver: boolean, videoOver: boolean): string {
+    if (imageOver && videoOver) {
+      return '有照片或视频尺寸过大。照片请上传 30MB 以下，视频请上传 200MB 以下'
+    }
+    if (videoOver) {
+      return '有视频尺寸过大，请上传 200MB 以下的视频'
+    }
+    return '有照片尺寸过大，请上传 30MB 以下的图片'
+  }
+
   save(): void {
     if (this.drafts.length === 0 || this.saving) {
       return
     }
-    // Mirror Android: enqueue background upload, leave page immediately.
     const files = [...this.vm.pendingComposeFiles]
-    const caption = this.caption
     const date = this.date.length > 0 ? this.date : this.vm.todayIso()
     const parsedDate = DateUtils.parseDate(date)
     if (Number.isNaN(parsedDate.getTime())) {
       this.errorMsg = '日期无效'
       return
     }
+    let imageOver = false
+    let videoOver = false
+    let firstId = ''
+    for (let i = 0; i < files.length; i++) {
+      const problem = TimelineDraftStore.problem(files[i])
+      if (problem !== null) {
+        if (firstId.length === 0) {
+          firstId = files[i].draftId
+        }
+        if (files[i].isVideo) {
+          videoOver = true
+        } else {
+          imageOver = true
+        }
+      }
+    }
+    if (imageOver || videoOver) {
+      this.problemId = firstId
+      const summary = this.oversizeNotice(imageOver, videoOver)
+      this.errorMsg = summary
+      AppDialog.toast(summary)
+      return
+    }
+    this.problemId = ''
+    this.errorMsg = ''
     this.saving = true
-    this.vm.addMedia(files, caption, date)
-    AppNav.back()
+    this.persist()
+    void this.finishSave(files, this.caption, date)
+  }
+
+  private async finishSave(files: MediaFileInput[], caption: string, date: string): Promise<void> {
+    try {
+      await this.vm.publishTimeline(files, caption, date)
+      this.dropped = true
+      const context = getContext(this) as common.UIAbilityContext
+      TimelineDraftStore.discard(context, this.userId())
+      this.vm.clearComposePending()
+      AppNav.back()
+    } catch (e) {
+      const message = e instanceof Error ? e.message : '上传失败'
+      this.errorMsg = message
+      AppDialog.toast(message)
+      this.saving = false
+    }
   }
 
   private draftPreview(item: MediaFileInput): string {

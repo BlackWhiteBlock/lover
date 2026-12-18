@@ -1850,6 +1850,11 @@ struct MediaComposeSheet: View {
     @State private var seeded = false
     @State private var busy = false
     @State private var confirmDelete = false
+    @State private var confirmAbandon = false
+    @State private var draftDropped = false
+    @State private var resumedDraft = false
+    @State private var problemIndex: Int? = nil
+    @State private var formError: String? = nil
     /// 对齐安卓 MediaEditScreen dirty 判定：记录初始媒体顺序。
     @State private var initialKeys: [String] = []
     @State private var datePrefill = MediaDatePrefill()
@@ -1873,6 +1878,9 @@ struct MediaComposeSheet: View {
         if existing != nil {
             return canEditMedia ? "可修改描述与媒体 · 长按拖动排序" : "仅可修改文字描述"
         }
+        if resumedDraft && (!caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !cells.isEmpty) {
+            return "继续上次未完成的时光"
+        }
         return cells.isEmpty ? "添加照片或视频" : "已选 \(cells.count) 项 · 点击预览 · 长按排序"
     }
 
@@ -1893,9 +1901,14 @@ struct MediaComposeSheet: View {
             title: pageTitle,
             subtitle: pageSubtitle,
             actionEnabled: actionEnabled,
-            actionLabel: busy ? "处理中…" : "保存",
+            actionLabel: existing == nil
+                ? (busy ? "上传中…" : "存下这段时光")
+                : (busy ? "处理中…" : "保存"),
             showTopAction: false,
-            onClose: { if !busy { dismiss() } },
+            secondaryLabel: existing == nil ? "放弃" : nil,
+            onSecondary: existing == nil ? { confirmAbandon = true } : nil,
+            secondaryEnabled: !busy,
+            onClose: { closeComposer() },
             onAction: { Task { await save() } }
         ) {
             if existing == nil {
@@ -1903,7 +1916,12 @@ struct MediaComposeSheet: View {
                     MediaPickEmptyCard(cells: $cells, deduplicate: true)
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
-                        MediaDraftGrid(cells: $cells, keepAtLeastOne: false)
+                        MediaDraftGrid(cells: $cells, keepAtLeastOne: false, problemIndex: problemIndex)
+                    if let formError {
+                        Text(formError)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Color(red: 0.89, green: 0.36, blue: 0.36))
+                    }
                         Text("长按拖动可调整顺序")
                             .font(.system(size: 13))
                             .foregroundStyle(mood.stone)
@@ -1976,14 +1994,32 @@ struct MediaComposeSheet: View {
         .onAppear {
             guard !seeded else { return }
             seeded = true
-            caption = existing?.caption ?? ""
-            if let raw = existing?.mediaDate, let parsed = dateFromDay(raw) { date = parsed }
-            cells = (existing?.assets ?? []).sorted { $0.sortOrder < $1.sortOrder }.map { .remote($0) }
+            if let existing {
+                caption = existing.caption
+                if let raw = existing.mediaDate, let parsed = dateFromDay(raw) { date = parsed }
+                cells = existing.assets.sorted { $0.sortOrder < $1.sortOrder }.map { .remote($0) }
+            } else if let draft = TimelineDraftStore.load(userId: draftUserId) {
+                caption = draft.caption
+                date = draft.date
+                cells = draft.picks.map { .local($0) }
+                resumedDraft = true
+            }
             initialKeys = cells.map(\.id)
         }
         .onChange(of: cells.map(\.id)) { _, _ in
-            guard existing == nil, case .local(let first) = cells.first else { return }
+            guard existing == nil else { return }
+            persistDraft()
+            guard case .local(let first) = cells.first else { return }
             if let suggested = datePrefill.consume(takenAt: first.takenAt) { date = suggested }
+        }
+        .onChange(of: caption) { _, _ in persistDraft() }
+        .onChange(of: date) { _, _ in persistDraft() }
+        .onDisappear { persistDraft() }
+        .alert("放弃这次创建？", isPresented: $confirmAbandon) {
+            Button("继续编辑", role: .cancel) {}
+            Button("放弃", role: .destructive) { abandonDraft() }
+        } message: {
+            Text("已选的照片、视频和文字会从这台手机上删除。")
         }
         .alert("删除这段时光？", isPresented: $confirmDelete) {
             Button("取消", role: .cancel) {}
@@ -1993,16 +2029,76 @@ struct MediaComposeSheet: View {
         }
     }
 
+    private var draftUserId: String { repository.session.user?.id ?? "local" }
+
+    private func persistDraft() {
+        guard existing == nil, !draftDropped, seeded else { return }
+        let picks = cells.compactMap { cell -> PickedMedia? in
+            if case .local(let pick) = cell { return pick }
+            return nil
+        }
+        TimelineDraftStore.save(userId: draftUserId, caption: caption, date: date, picks: picks)
+    }
+
+    private func closeComposer() {
+        if busy { return }
+        persistDraft()
+        dismiss()
+    }
+
+    private func oversizeNotice(_ messages: [String]) -> String {
+        let images = messages.contains { $0.contains("图片") && $0.contains("不能超过") }
+        let videos = messages.contains { $0.contains("视频") && $0.contains("不能超过") }
+        if images && videos {
+            return "有照片或视频尺寸过大。照片请上传 30MB 以下，视频请上传 200MB 以下"
+        }
+        if videos {
+            return "有视频尺寸过大，请上传 200MB 以下的视频"
+        }
+        if images {
+            return "有照片尺寸过大，请上传 30MB 以下的图片"
+        }
+        return messages.first ?? "上传失败"
+    }
+
+    private func abandonDraft() {
+        draftDropped = true
+        TimelineDraftStore.discard(userId: draftUserId)
+        dismiss()
+    }
+
     private func save() async {
         guard actionEnabled else { return }
         if existing == nil {
-            busy = true
             let picks = cells.compactMap { cell -> PickedMedia? in
                 if case .local(let pick) = cell { return pick }
                 return nil
             }
-            repository.enqueueMedia(picks: picks, caption: caption, date: dayString(date))
-            dismiss()
+            let hits = picks.enumerated().compactMap { pair -> (Int, String)? in
+                guard let message = TimelineDraftStore.sizeProblem(pair.element) else { return nil }
+                return (pair.offset, message)
+            }
+            if let first = hits.first {
+                problemIndex = first.0
+                let summary = oversizeNotice(hits.map(\.1))
+                formError = summary
+                notices.error(summary)
+                return
+            }
+            busy = true
+            formError = nil
+            problemIndex = nil
+            do {
+                try await repository.addMedia(picks: picks, caption: caption, date: dayString(date))
+                draftDropped = true
+                TimelineDraftStore.discard(userId: draftUserId)
+                notices.success("已保存")
+                dismiss()
+            } catch {
+                formError = (error as? BackendError)?.message ?? "上传失败"
+                notices.error(formError ?? "上传失败")
+                busy = false
+            }
             return
         }
         busy = true
