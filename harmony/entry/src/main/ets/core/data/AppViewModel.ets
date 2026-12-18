@@ -288,16 +288,6 @@ export class AppViewModel {
     void this.repository.syncPushDevice()
   }
 
-  /** 极光把通知送进前台时，静默刷新邀请卡片（对齐安卓：删除 App 内顶部横幅，对方动态仅以系统通知呈现）。 */
-  showPushAlert(text: string): void {
-    const alert = text.trim()
-    if (alert.length === 0) return
-    void this.repository.refreshOutingState(this.tokenStore.snapshot.linked).then(() => {
-      this.bumpUi()
-    })
-    this.bumpUi()
-  }
-
   async refreshSessionQuietly(): Promise<void> {
     if (!this.tokenStore.snapshot.accessToken) return
     try {
@@ -1008,7 +998,7 @@ export class AppViewModel {
     const outing = items.filter((item: PartnerActivityEvent) =>
       item.type.startsWith('outing_') && item.title.length > 0)
     if (outing.length === 0) return false
-    // 对齐安卓：删除 App 内顶部横幅，对方动态仅以极光系统通知呈现；回前台仍静默标记已读 + 刷新邀约状态。
+    // 对齐安卓：对方动态只走系统通知；回前台仍静默标记已读 + 刷新邀约状态。
     const ids: string[] = []
     for (const item of outing) {
       if (item.id.length > 0) ids.push(item.id)

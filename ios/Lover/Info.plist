@@ -35,6 +35,10 @@
 	</array>
 	<key>UIUserInterfaceStyle</key>
 	<string>Light</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
+	</array>
 	<key>LoverAPIBaseURL</key>
 	<string>https://api.loverlyy.space/</string>
 	<key>NSLocationWhenInUseUsageDescription</key>

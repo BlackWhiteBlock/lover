@@ -1,91 +1,393 @@
+import http2 from 'node:http2';
+import { randomUUID } from 'node:crypto';
+import jwt from 'jsonwebtoken';
+import type { Config } from './config.js';
+import { oppoAuthSign, vivoAuthSign } from './push-sign.js';
 import type { AppContext } from './types.js';
 
-/** 发给这一位用户名下的安卓、鸿蒙和 iOS 设备。没配极光或没有设备时直接跳过。 */
+const LAUNCHER = 'com.lover.app.MainActivity';
+
+type DeviceRow = {
+  registrationId: string;
+  vendor: string;
+  sandbox: boolean;
+};
+
+type AccessToken = { value: string; until: number };
+
+const accessTokens = new Map<string, AccessToken>();
+
+/** 发给这一位用户名下已登记的设备。没配某一家的密钥、或没有设备时跳过。 */
 export async function notifyUser(context: AppContext, userId: string, title: string, alert: string) {
-  const { appKey, masterSecret } = context.config.jpush;
-  if (!appKey || !masterSecret || !alert.trim()) return;
+  if (!alert.trim()) return;
   try {
-    await sendToUser(context, userId, title, alert, appKey, masterSecret);
+    const devices = await context.db.query<DeviceRow>(
+      `select registration_id as "registrationId", vendor, sandbox
+       from push_devices
+       where user_id = $1`,
+      [userId],
+    );
+    await Promise.all(devices.rows.map((device) => sendOne(context, device, title, alert)));
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'push failed';
-    console.error(`jpush ${message}`);
+    console.error(`push ${error instanceof Error ? error.message : 'failed'}`);
   }
 }
 
-async function sendToUser(
-  context: AppContext,
-  userId: string,
-  title: string,
-  alert: string,
-  appKey: string,
-  masterSecret: string,
-) {
-  const devices = await context.db.query<{ registrationId: string }>(
-    `select registration_id as "registrationId"
-     from push_devices
-     where user_id = $1`,
-    [userId],
+async function sendOne(context: AppContext, device: DeviceRow, title: string, alert: string) {
+  const token = device.registrationId.trim();
+  if (!token) return;
+  try {
+    switch (device.vendor) {
+      case 'apns':
+        await sendApns(context.config, token, device.sandbox, title, alert);
+        break;
+      case 'huawei':
+        await sendHuawei(context.config, token, title, alert);
+        break;
+      case 'honor':
+        await sendHonor(context.config, token, title, alert);
+        break;
+      case 'xiaomi':
+        await sendXiaomi(context.config, token, title, alert);
+        break;
+      case 'oppo':
+        await sendOppo(context.config, token, title, alert);
+        break;
+      case 'vivo':
+        await sendVivo(context.config, token, title, alert);
+        break;
+      case 'harmony':
+        await sendHarmony(context.config, token, title, alert);
+        break;
+      default:
+        break;
+    }
+  } catch (error) {
+    console.error(`push ${device.vendor} ${error instanceof Error ? error.message : 'failed'}`);
+  }
+}
+
+async function sendApns(config: Config, token: string, sandbox: boolean, title: string, alert: string) {
+  const { teamId, keyId, bundleId, privateKey, useSandbox } = config.push.apns;
+  if (!teamId || !keyId || !privateKey) return;
+  const host = (sandbox || useSandbox) ? 'https://api.sandbox.push.apple.com' : 'https://api.push.apple.com';
+  const authorization = apnsJwt(teamId, keyId, privateKey);
+  const body = JSON.stringify({
+    aps: {
+      alert: { title, body: alert },
+      sound: 'default',
+      badge: 0,
+    },
+  });
+  const response = await postApns(host, token, authorization, bundleId, body);
+  if (response.status === 410) {
+    console.error(`push apns 410 token expired`);
+    return;
+  }
+  if (response.status !== 200) {
+    console.error(`push apns ${response.status} ${response.text.slice(0, 300)}`);
+  }
+}
+
+const apnsJwtCache = new Map<string, AccessToken>();
+
+function apnsJwt(teamId: string, keyId: string, privateKey: string) {
+  const cacheKey = `${teamId}:${keyId}`;
+  const cached = apnsJwtCache.get(cacheKey);
+  if (cached && cached.until > Date.now()) return cached.value;
+  const value = jwt.sign({}, privateKey, {
+    algorithm: 'ES256',
+    issuer: teamId,
+    expiresIn: '50m',
+    header: { alg: 'ES256', kid: keyId },
+  });
+  apnsJwtCache.set(cacheKey, { value, until: Date.now() + 40 * 60 * 1000 });
+  return value;
+}
+
+function postApns(host: string, deviceToken: string, authorization: string, topic: string, body: string) {
+  return new Promise<{ status: number; text: string }>((resolve, reject) => {
+    const client = http2.connect(host);
+    const timer = setTimeout(() => {
+      client.close();
+      reject(new Error('apns timeout'));
+    }, 8000);
+    const fail = (error: Error) => {
+      clearTimeout(timer);
+      client.close();
+      reject(error);
+    };
+    client.on('error', fail);
+    const req = client.request({
+      ':method': 'POST',
+      ':path': `/3/device/${deviceToken}`,
+      authorization: `bearer ${authorization}`,
+      'apns-topic': topic,
+      'apns-push-type': 'alert',
+      'apns-priority': '10',
+    });
+    const chunks: Buffer[] = [];
+    req.on('response', (headers) => {
+      const status = Number(headers[':status'] ?? 0);
+      req.on('data', (chunk: Buffer) => chunks.push(chunk));
+      req.on('end', () => {
+        clearTimeout(timer);
+        client.close();
+        resolve({ status, text: Buffer.concat(chunks).toString('utf8') });
+      });
+    });
+    req.on('error', fail);
+    req.end(body);
+  });
+}
+
+async function sendHuawei(config: Config, token: string, title: string, alert: string) {
+  const { appId, clientId, clientSecret } = config.push.huawei;
+  if (!appId || !clientId || !clientSecret) return;
+  const access = await clientCredentials(
+    `huawei:${clientId}`,
+    'https://oauth-login.cloud.huawei.com/oauth2/v3/token',
+    clientId,
+    clientSecret,
   );
-  const registrationIds = devices.rows.map((row) => row.registrationId).filter((id) => id.length > 0);
-  if (!registrationIds.length) return;
+  await postJson(
+    `https://push-api.cloud.huawei.com/v1/${appId}/messages:send`,
+    access,
+    {
+      validate_only: false,
+      message: {
+        token: [token],
+        android: {
+          notification: {
+            title,
+            body: alert,
+            click_action: { type: 3 },
+            importance: 'NORMAL',
+            category: 'IM',
+            badge: { set_num: 0, class: LAUNCHER },
+          },
+        },
+      },
+    },
+    'huawei',
+  );
+}
 
-  const authorization = Buffer.from(`${appKey}:${masterSecret}`).toString('base64');
-  const body = {
-    platform: ['android', 'hmos', 'ios'],
-    audience: { registration_id: registrationIds },
-    notification: {
+async function sendHonor(config: Config, token: string, title: string, alert: string) {
+  const { appId, clientId, clientSecret } = config.push.honor;
+  if (!appId || !clientId || !clientSecret) return;
+  const access = await clientCredentials(
+    `honor:${clientId}`,
+    'https://iam.developer.hihonor.com/auth/realms/developer/protocol/openid-connect/token',
+    clientId,
+    clientSecret,
+  );
+  await postJson(
+    `https://push-api.cloud.hihonor.com/api/v1/${appId}/sendMessage`,
+    access,
+    {
+      token: [token],
       android: {
-        alert,
-        title,
-        // 桌面图标不显示数字角标：华为/荣耀厂商通道不传 badge 会默认 +1，
-        // 需 badge_set_num=0 且与 badge_class（入口 Activity 全类名）共存才生效。
-        // 小米不论 payload 都默认 +1，由客户端关闭通知渠道角标压掉。
-        badge_set_num: 0,
-        badge_class: 'com.lover.app.MainActivity',
-      },
-      hmos: {
-        alert,
-        title,
-        category: 'IM',
-        intent: { url: 'action.system.home' },
-        badge_set_num: 0,
-      },
-      ios: {
-        alert: { title, body: alert },
-        sound: 'default',
-        // badge=0 表示每条推送都清除角标；不填则不改变角标数字。
-        badge: 0,
-      },
-    },
-    options: {
-      third_party_channel: {
-        huawei: {
-          distribution: 'secondary_push',
+        notification: {
+          title,
+          body: alert,
+          clickAction: { type: 3 },
           importance: 'NORMAL',
-          category: 'IM',
-        },
-        honor: {
-          distribution: 'secondary_push',
-          importance: 'NORMAL',
-        },
-        hmos: {
-          distribution: 'secondary_push',
+          badge: { setNum: 0, badgeClass: LAUNCHER },
         },
       },
     },
-  };
+    'honor',
+  );
+}
 
-  const response = await fetch('https://api.jpush.cn/v3/push', {
+async function sendXiaomi(config: Config, token: string, title: string, alert: string) {
+  const { appSecret, packageName } = config.push.xiaomi;
+  if (!appSecret) return;
+  const body = new URLSearchParams({
+    registration_id: token,
+    restricted_package_name: packageName,
+    title,
+    description: alert,
+    payload: alert,
+    pass_through: '0',
+    notify_type: '-1',
+    'extra.notify_effect': '1',
+  });
+  const response = await fetch('https://api.xmpush.xiaomi.com/v3/message/regid', {
     method: 'POST',
     headers: {
-      Authorization: `Basic ${authorization}`,
+      Authorization: `key=${appSecret}`,
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body,
+    signal: AbortSignal.timeout(8000),
+  });
+  await logIfFailed(response, 'xiaomi');
+}
+
+async function sendOppo(config: Config, token: string, title: string, alert: string) {
+  const { appKey, masterSecret } = config.push.oppo;
+  if (!appKey || !masterSecret) return;
+  const timestamp = String(Date.now());
+  const authBody = new URLSearchParams({
+    app_key: appKey,
+    timestamp,
+    sign: oppoAuthSign(appKey, timestamp, masterSecret),
+  });
+  const auth = await fetch('https://api.push.oppomobile.com/server/v1/auth', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: authBody,
+    signal: AbortSignal.timeout(8000),
+  });
+  const authJson = await auth.json() as { code?: number; data?: { auth_token?: string }; message?: string };
+  const authToken = authJson.data?.auth_token;
+  if (!auth.ok || authJson.code !== 0 || !authToken) {
+    console.error(`push oppo auth ${auth.status} ${JSON.stringify(authJson).slice(0, 300)}`);
+    return;
+  }
+  const message = JSON.stringify({
+    target_type: 2,
+    target_value: token,
+    notification: {
+      title,
+      content: alert,
+      click_action_type: 0,
+    },
+  });
+  const response = await fetch('https://api.push.oppomobile.com/server/v1/message/notification/unicast', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ auth_token: authToken, message }),
+    signal: AbortSignal.timeout(8000),
+  });
+  await logIfFailed(response, 'oppo');
+}
+
+async function sendVivo(config: Config, token: string, title: string, alert: string) {
+  const { appId, appKey, appSecret } = config.push.vivo;
+  if (!appId || !appKey || !appSecret) return;
+  const timestamp = Date.now();
+  const auth = await fetch('https://api-push.vivo.com.cn/message/auth', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      appId: /^\d+$/.test(appId) ? Number(appId) : appId,
+      appKey,
+      timestamp,
+      sign: vivoAuthSign(appId, appKey, String(timestamp), appSecret),
+    }),
+    signal: AbortSignal.timeout(8000),
+  });
+  const authJson = await auth.json() as { result?: number; authToken?: string; desc?: string };
+  if (!auth.ok || authJson.result !== 0 || !authJson.authToken) {
+    console.error(`push vivo auth ${auth.status} ${JSON.stringify(authJson).slice(0, 300)}`);
+    return;
+  }
+  const response = await fetch('https://api-push.vivo.com.cn/message/send', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      authToken: authJson.authToken,
+    },
+    body: JSON.stringify({
+      appId: /^\d+$/.test(appId) ? Number(appId) : appId,
+      regId: token,
+      notifyType: 1,
+      title,
+      content: alert,
+      skipType: 1,
+      requestId: randomUUID().replace(/-/g, ''),
+      classification: 1,
+      category: 'IM',
+    }),
+    signal: AbortSignal.timeout(8000),
+  });
+  await logIfFailed(response, 'vivo');
+}
+
+async function sendHarmony(config: Config, token: string, title: string, alert: string) {
+  const { projectId, clientId, clientSecret } = config.push.harmony;
+  if (!projectId || !clientId || !clientSecret) return;
+  const access = await clientCredentials(
+    `harmony:${clientId}`,
+    'https://oauth-login.cloud.huawei.com/oauth2/v3/token',
+    clientId,
+    clientSecret,
+  );
+  await postJson(
+    `https://push-api.cloud.huawei.com/v3/${projectId}/messages:send`,
+    access,
+    {
+      payload: {
+        notification: {
+          category: 'IM',
+          title,
+          body: alert,
+          clickAction: { actionType: 0 },
+          badge: { setNum: 0 },
+        },
+      },
+      target: { token: [token] },
+      pushOptions: { testMessage: false },
+    },
+    'harmony',
+  );
+}
+
+async function clientCredentials(cacheKey: string, url: string, clientId: string, clientSecret: string) {
+  const cached = accessTokens.get(cacheKey);
+  if (cached && cached.until > Date.now()) return cached.value;
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'client_credentials',
+      client_id: clientId,
+      client_secret: clientSecret,
+    }),
+    signal: AbortSignal.timeout(8000),
+  });
+  const json = await response.json() as { access_token?: string; expires_in?: number };
+  if (!response.ok || !json.access_token) {
+    throw new Error(`oauth ${response.status}`);
+  }
+  const ttl = Math.max(60, (json.expires_in ?? 3600) - 120) * 1000;
+  accessTokens.set(cacheKey, { value: json.access_token, until: Date.now() + ttl });
+  return json.access_token;
+}
+
+async function postJson(url: string, accessToken: string, body: unknown, vendor: string) {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(5000),
+    signal: AbortSignal.timeout(8000),
   });
+  await logIfFailed(response, vendor);
+}
+
+async function logIfFailed(response: Response, vendor: string) {
+  const text = await response.text();
   if (!response.ok) {
-    const text = await response.text();
-    console.error(`jpush ${response.status} ${text.slice(0, 300)}`);
+    console.error(`push ${vendor} ${response.status} ${text.slice(0, 300)}`);
+    return;
+  }
+  if (!text) return;
+  let json: { code?: number | string; result?: number | string };
+  try {
+    json = JSON.parse(text) as { code?: number | string; result?: number | string };
+  } catch {
+    return;
+  }
+  const okCode = json.code === undefined || json.code === 0 || json.code === '0' || json.code === 200
+    || json.code === '200' || json.code === 80000000 || json.code === '80000000';
+  const okResult = json.result === undefined || json.result === 0 || json.result === '0' || json.result === 'ok';
+  if (!okCode || !okResult) {
+    console.error(`push ${vendor} ${text.slice(0, 300)}`);
   }
 }

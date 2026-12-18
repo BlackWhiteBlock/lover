@@ -11,7 +11,6 @@ import com.lover.app.core.model.*
 import com.lover.app.core.network.isUnauthorized
 import com.lover.app.core.notice.NoticeStore
 import com.lover.app.core.push.LoverPush
-import com.lover.app.core.push.PushAlerts
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.time.LocalDate
@@ -88,10 +87,6 @@ class MainViewModel @Inject constructor(
     private var bindPollJob: Job? = null
 
     init {
-        PushAlerts.onAlert = { _ ->
-            // 应用内横幅已移除：对方动态只保留极光系统推送，这里仅静默同步邀约状态
-            viewModelScope.launch { runCatching { repository.refreshOutingState() } }
-        }
         // 登出后 Tab 立刻回到 HOME，避免再次登录时先闪「我们」再切「空间」
         viewModelScope.launch {
             repository.state.collect { state ->
@@ -191,8 +186,8 @@ class MainViewModel @Inject constructor(
         if (pushRegisterJob?.isActive == true) return
         pushRegisterJob = viewModelScope.launch {
             runCatching {
-                val registrationId = LoverPush.registrationId(appContext)
-                repository.registerPushDevice(registrationId)
+                val token = LoverPush.registration(appContext) ?: return@runCatching
+                repository.registerPushDevice(token.id, token.vendor)
             }.onFailure { error ->
                 android.util.Log.i("LoverPush", "登记请求失败 ${error.message}")
             }

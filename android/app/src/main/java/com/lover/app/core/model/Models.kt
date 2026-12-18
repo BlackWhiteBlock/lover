@@ -267,7 +267,11 @@ data class AppState(
 @Serializable data class SendNewPhoneCodeRequest(val phone: String, val proof: String)
 @Serializable data class ChangePhoneRequest(val phone: String, val code: String, val proof: String)
 
-@Serializable data class RegisterPushRequest(val registrationId: String, val platform: String)
+@Serializable data class RegisterPushRequest(
+    val registrationId: String,
+    val platform: String,
+    val vendor: String,
+)
 
 @Serializable data class UnregisterPushRequest(val registrationId: String)
 @Serializable data class MeResponse(

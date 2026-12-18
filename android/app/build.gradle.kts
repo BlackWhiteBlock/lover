@@ -10,6 +10,12 @@ plugins {
 import java.io.File
 import java.io.FileInputStream
 import java.util.Properties
+import org.gradle.api.provider.Provider
+
+fun Provider<String>.orBlank() = orElse("")
+
+fun String.asBuildConfig(): String =
+    "\"${replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "")}\""
 
 if (file("agconnect-services.json").exists()) {
     apply(plugin = "com.huawei.agconnect")
@@ -25,21 +31,37 @@ val loverApiBaseUrl = providers.gradleProperty("LOVER_API_BASE_URL")
     .orElse(providers.environmentVariable("LOVER_API_BASE_URL"))
     .orElse("http://10.0.2.2:4000/")
 
-val jpushAppKey = providers.gradleProperty("JPUSH_APP_KEY")
-    .orElse(providers.environmentVariable("JPUSH_APP_KEY"))
-    .orElse("b2ba9fa5488134855a6481bb")
+val huaweiAppId = providers.gradleProperty("HUAWEI_APP_ID")
+    .orElse(providers.environmentVariable("HUAWEI_APP_ID"))
+    .orBlank()
 
 val honorAppId = providers.gradleProperty("HONOR_APP_ID")
     .orElse(providers.environmentVariable("HONOR_APP_ID"))
-    .orElse("")
+    .orBlank()
 
 val xiaomiAppId = providers.gradleProperty("XIAOMI_APP_ID")
     .orElse(providers.environmentVariable("XIAOMI_APP_ID"))
-    .orElse("")
+    .orBlank()
 
 val xiaomiAppKey = providers.gradleProperty("XIAOMI_APP_KEY")
     .orElse(providers.environmentVariable("XIAOMI_APP_KEY"))
-    .orElse("")
+    .orBlank()
+
+val oppoAppKey = providers.gradleProperty("OPPO_APP_KEY")
+    .orElse(providers.environmentVariable("OPPO_APP_KEY"))
+    .orBlank()
+
+val oppoAppSecret = providers.gradleProperty("OPPO_APP_SECRET")
+    .orElse(providers.environmentVariable("OPPO_APP_SECRET"))
+    .orBlank()
+
+val vivoAppId = providers.gradleProperty("VIVO_APP_ID")
+    .orElse(providers.environmentVariable("VIVO_APP_ID"))
+    .orBlank()
+
+val vivoAppKey = providers.gradleProperty("VIVO_APP_KEY")
+    .orElse(providers.environmentVariable("VIVO_APP_KEY"))
+    .orBlank()
 
 // Release signing: android/keystore.properties（勿提交）+ lover-release.jks
 val keystorePropertiesFile = rootProject.file("keystore.properties")
@@ -61,6 +83,21 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
         buildConfigField("String", "API_BASE_URL", "\"${loverApiBaseUrl.get()}\"")
+        // 这些是客户端注册用的 AppId。下发密钥只放服务器。OPPO 的 AppSecret 是注册接口要求的，和服务器 MasterSecret 不是同一个。
+        buildConfigField("String", "HUAWEI_APP_ID", huaweiAppId.get().asBuildConfig())
+        buildConfigField("String", "HONOR_APP_ID", honorAppId.get().asBuildConfig())
+        buildConfigField("String", "XIAOMI_APP_ID", xiaomiAppId.get().asBuildConfig())
+        buildConfigField("String", "XIAOMI_APP_KEY", xiaomiAppKey.get().asBuildConfig())
+        buildConfigField("String", "OPPO_APP_KEY", oppoAppKey.get().asBuildConfig())
+        buildConfigField("String", "OPPO_APP_SECRET", oppoAppSecret.get().asBuildConfig())
+        buildConfigField("String", "VIVO_APP_ID", vivoAppId.get().asBuildConfig())
+        buildConfigField("String", "VIVO_APP_KEY", vivoAppKey.get().asBuildConfig())
+        manifestPlaceholders["HUAWEI_APP_ID"] = huaweiAppId.get()
+        manifestPlaceholders["HONOR_APPID"] = honorAppId.get()
+        manifestPlaceholders["XIAOMI_APPID"] = xiaomiAppId.get()
+        manifestPlaceholders["XIAOMI_APPKEY"] = xiaomiAppKey.get()
+        manifestPlaceholders["VIVO_APP_ID"] = vivoAppId.get()
+        manifestPlaceholders["VIVO_APP_KEY"] = vivoAppKey.get()
     }
 
     signingConfigs {
@@ -80,22 +117,10 @@ android {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-dev"
             manifestPlaceholders["usesCleartextTraffic"] = "true"
-            manifestPlaceholders["JPUSH_PKGNAME"] = "com.loverlyy.app.debug"
-            manifestPlaceholders["JPUSH_APPKEY"] = jpushAppKey.get()
-            manifestPlaceholders["JPUSH_CHANNEL"] = "developer-default"
-            manifestPlaceholders["HONOR_APPID"] = honorAppId.get()
-            manifestPlaceholders["XIAOMI_APPID"] = xiaomiAppId.get()
-            manifestPlaceholders["XIAOMI_APPKEY"] = xiaomiAppKey.get()
         }
         release {
             isMinifyEnabled = true
             manifestPlaceholders["usesCleartextTraffic"] = "false"
-            manifestPlaceholders["JPUSH_PKGNAME"] = "com.loverlyy.app"
-            manifestPlaceholders["JPUSH_APPKEY"] = jpushAppKey.get()
-            manifestPlaceholders["JPUSH_CHANNEL"] = "developer-default"
-            manifestPlaceholders["HONOR_APPID"] = honorAppId.get()
-            manifestPlaceholders["XIAOMI_APPID"] = xiaomiAppId.get()
-            manifestPlaceholders["XIAOMI_APPKEY"] = xiaomiAppKey.get()
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("release")
         }
@@ -177,14 +202,12 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.10.1")
     implementation("sh.calvin.reorderable:reorderable:2.5.1")
 
-    // 阿里云号码认证：将控制台下载的 3 个 aar 放入 app/libs（见 libs/README.md）
-    implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar"))))
+    // 阿里云号码认证 aar，以及小米 / OPPO / vivo 推送包（见 libs/README.md）
+    implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))
     implementation("androidx.appcompat:appcompat:1.7.0")
 
-    implementation("cn.jiguang.sdk:jpush:6.3.1")
-    implementation("cn.jiguang.sdk.plugin:huawei:6.3.1")
-    implementation("cn.jiguang.sdk.plugin:honor:6.3.1")
-    implementation("cn.jiguang.sdk.plugin:xiaomi:6.3.1")
+    implementation("com.huawei.hms:push:6.13.0.302")
+    implementation("com.hihonor.mcs:push:8.0.12.307")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.1")

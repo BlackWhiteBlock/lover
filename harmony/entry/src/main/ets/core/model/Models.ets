@@ -1079,6 +1079,7 @@ export interface FeedbackRequest {
 export interface RegisterPushRequest {
   registrationId: string
   platform: string
+  vendor: string
 }
 
 export interface UnregisterPushRequest {

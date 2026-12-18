@@ -191,5 +191,6 @@ test('migration executor orders all real migrations', async () => {
     '037_outing_accepted_at.sql',
     '038_outing_limits_and_completed.sql',
     '039_qiniu_censor_records.sql',
+    '040_push_vendors.sql',
   ]);
 });

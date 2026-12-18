@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct LoverApp: App {
+    @UIApplicationDelegateAdaptor(LoverAppDelegate.self) private var appDelegate
     @State private var repository = AppRepository()
 
     init() {
@@ -14,7 +15,12 @@ struct LoverApp: App {
                 .environment(repository)
                 .environment(repository.notices)
                 .environment(repository.session)
-                .task { await repository.bootstrap() }
+                .task {
+                    LoverPush.onToken = { _ in
+                        Task { await repository.registerPushQuietly() }
+                    }
+                    await repository.bootstrap()
+                }
         }
     }
 }

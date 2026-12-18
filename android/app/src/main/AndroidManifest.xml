@@ -8,6 +8,16 @@
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="com.coloros.mcs.permission.RECIEVE_MCS_MESSAGE" />
+    <uses-permission android:name="com.heytap.mcs.permission.RECIEVE_MCS_MESSAGE" />
+    <permission
+        android:name="${applicationId}.permission.MIPUSH_RECEIVE"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="${applicationId}.permission.MIPUSH_RECEIVE" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <permission
+        android:name="com.push.permission.UPSTAGESERVICE"
+        android:protectionLevel="signature" />
 
     <!-- Android 11+ 包可见性：相册 / 选图 Intent；鸿蒙需声明更多华为相册包 -->
     <queries>
@@ -72,25 +82,139 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Lover"
         android:usesCleartextTraffic="${usesCleartextTraffic}">
-        <service
-            android:name=".core.push.LoverPushService"
-            android:enabled="true"
-            android:exported="false"
-            android:process=":pushcore">
-            <intent-filter>
-                <action android:name="cn.jiguang.user.service.action" />
-            </intent-filter>
-        </service>
+        <meta-data
+            android:name="com.huawei.hms.client.appid"
+            android:value="appid=${HUAWEI_APP_ID}" />
+        <meta-data
+            android:name="com.hihonor.push.app_id"
+            android:value="${HONOR_APPID}" />
+        <meta-data
+            android:name="MIPUSH_APPID"
+            android:value="id=${XIAOMI_APPID}" />
+        <meta-data
+            android:name="MIPUSH_APPKEY"
+            android:value="key=${XIAOMI_APPKEY}" />
+        <meta-data
+            android:name="com.vivo.push.app_id"
+            android:value="${VIVO_APP_ID}" />
+        <meta-data
+            android:name="com.vivo.push.api_key"
+            android:value="${VIVO_APP_KEY}" />
 
-        <receiver
-            android:name=".core.push.LoverPushReceiver"
-            android:enabled="true"
+        <service
+            android:name=".core.push.HuaweiPushService"
             android:exported="false">
             <intent-filter>
-                <action android:name="cn.jpush.android.intent.RECEIVER_MESSAGE" />
+                <action android:name="com.huawei.push.action.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".core.push.HonorPushService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.hihonor.push.action.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+        <receiver
+            android:name=".core.push.XiaomiPushReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.xiaomi.mipush.RECEIVE_MESSAGE" />
                 <category android:name="${applicationId}" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="com.xiaomi.mipush.MESSAGE_ARRIVED" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.xiaomi.mipush.ERROR" />
+            </intent-filter>
         </receiver>
+        <receiver
+            android:name=".core.push.VivoPushReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.vivo.pushclient.action.RECEIVE" />
+            </intent-filter>
+        </receiver>
+        <service
+            android:name="com.vivo.push.sdk.service.CommandClientService"
+            android:exported="true"
+            android:permission="com.push.permission.UPSTAGESERVICE" />
+        <meta-data
+            android:name="sdk_version_vivo"
+            android:value="517" />
+        <meta-data
+            android:name="local_iv"
+            android:value="MzMsMzQsMzUsMzYsMzcsMzgsMzksNDAsNDEsMzIsMzgsMzcsMzYsMzUsMzQsMzMsI0AzNCwzMiwzMywzNywzMywzNCwzMiwzMywzMywzMywzNCw0MSwzNSwzNSwzMiwzMiwjQDMzLDM0LDM1LDM2LDM3LDM4LDM5LDQwLDQxLDMyLDM4LDM3LDMzLDM1LDM0LDMzLCNAMzQsMzIsMzMsMzcsMzMsMzQsMzIsMzMsMzMsMzMsMzQsNDEsMzUsMzIsMzIsMzI" />
+        <meta-data
+            android:name="com.vivo.push.support_monitor"
+            android:value="1" />
+
+        <meta-data
+            android:name="MIPUSH_SDK_ONE_PUSH"
+            android:value="true" />
+        <meta-data
+            android:name="OP_CHANNEL_GROUP"
+            android:value="true" />
+        <meta-data
+            android:name="MIPUSH_SDK_VERSION_CODE"
+            android:value="70124" />
+        <meta-data
+            android:name="MIPUSH_SDK_VERSION_NAME"
+            android:value="7_12_4-C" />
+        <service
+            android:name="com.xiaomi.push.service.XMPushService"
+            android:enabled="true"
+            android:process=":pushservice" />
+        <service
+            android:name="com.xiaomi.push.service.XMJobService"
+            android:enabled="true"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:process=":pushservice" />
+        <service
+            android:name="com.xiaomi.mipush.sdk.PushMessageHandler"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="com.xiaomi.xmsf.permission.MIPUSH_RECEIVE" />
+        <service
+            android:name="com.xiaomi.mipush.sdk.MessageHandleService"
+            android:enabled="true" />
+        <service
+            android:name="com.xiaomi.push.service.UploadLogSDKService"
+            android:exported="true"
+            android:permission="miui.permission.USE_INTERNAL_GENERAL_API"
+            android:process=":uploadLogProcess">
+            <intent-filter>
+                <action android:name="com.xiaomi.push.UPLOAD_LOG_SDK_SERVICE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </service>
+        <provider
+            android:name="com.xiaomi.push.service.logupload.LogUploadFileProvider"
+            android:authorities="${applicationId}.push.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+        <receiver
+            android:name="com.xiaomi.push.service.receivers.PingReceiver"
+            android:exported="false"
+            android:process=":pushservice">
+            <intent-filter>
+                <action android:name="com.xiaomi.push.PING_TIMER" />
+            </intent-filter>
+        </receiver>
+        <activity
+            android:name="com.xiaomi.mipush.sdk.NotificationClickedActivity"
+            android:enabled="true"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:launchMode="singleInstance"
+            android:permission="com.xiaomi.xmsf.permission.MIPUSH_RECEIVE"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <meta-data
+                android:name="supportStyle"
+                android:value="scene|voip" />
+        </activity>
 
         <provider
             android:name="androidx.core.content.FileProvider"

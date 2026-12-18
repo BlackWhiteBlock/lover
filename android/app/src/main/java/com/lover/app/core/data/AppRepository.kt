@@ -890,9 +890,9 @@ class AppRepository @Inject constructor(
         refreshAll()
     }
 
-    suspend fun registerPushDevice(registrationId: String) {
-        if (tokenStore.snapshot.accessToken == null || registrationId.isBlank()) return
-        call { api.registerPushDevice(RegisterPushRequest(registrationId, "android")) }
+    suspend fun registerPushDevice(registrationId: String, vendor: String) {
+        if (tokenStore.snapshot.accessToken == null || registrationId.isBlank() || vendor.isBlank()) return
+        call { api.registerPushDevice(RegisterPushRequest(registrationId, "android", vendor)) }
     }
 
     suspend fun unregisterPushDevice(registrationId: String) {

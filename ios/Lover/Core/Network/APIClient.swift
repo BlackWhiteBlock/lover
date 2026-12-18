@@ -442,12 +442,14 @@ final class APIClient {
         _ = try await sendJSON(DiscardBody.self, method: "POST", path: "api/couple-space/unbinding/\(id)/cancel", body: EmptyJSON())
     }
 
-    func registerPush(registrationId: String) async throws {
+    func registerPush(registrationId: String, sandbox: Bool) async throws {
         struct Body: Encodable {
             var registrationId: String
             var platform = "ios"
+            var vendor = "apns"
+            var sandbox: Bool
         }
-        _ = try await sendJSON(DiscardBody.self, method: "PUT", path: "api/push/device", body: Body(registrationId: registrationId))
+        _ = try await sendJSON(DiscardBody.self, method: "PUT", path: "api/push/device", body: Body(registrationId: registrationId, sandbox: sandbox))
     }
 
     func unregisterPush(registrationId: String) async throws {

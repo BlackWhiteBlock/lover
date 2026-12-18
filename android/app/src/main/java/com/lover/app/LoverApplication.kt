@@ -13,7 +13,7 @@ import dagger.hilt.android.HiltAndroidApp
 class LoverApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
-        LoverPush.ensureInit(this)
+        LoverPush.prepare(this)
     }
 
     override fun newImageLoader(): ImageLoader =

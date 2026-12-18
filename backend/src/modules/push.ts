@@ -3,12 +3,14 @@ import { z } from 'zod';
 import type { AppContext, AuthHandler } from '../types.js';
 
 const deviceSchema = z.object({
-  registrationId: z.string().trim().min(1).max(128),
+  registrationId: z.string().trim().min(1).max(1024),
   platform: z.enum(['android', 'harmony', 'ios']),
+  vendor: z.enum(['apns', 'huawei', 'honor', 'xiaomi', 'oppo', 'vivo', 'harmony']),
+  sandbox: z.boolean().default(false),
 }).strict();
 
 const removeSchema = z.object({
-  registrationId: z.string().trim().min(1).max(128),
+  registrationId: z.string().trim().min(1).max(1024),
 }).strict();
 
 export function registerPush(app: FastifyInstance, context: AppContext, auth: AuthHandler) {
@@ -17,13 +19,15 @@ export function registerPush(app: FastifyInstance, context: AppContext, auth: Au
   app.put('/api/push/device', { preHandler: auth }, async (request) => {
     const input = deviceSchema.parse(request.body);
     await db.query(
-      `insert into push_devices (registration_id, user_id, platform, updated_at)
-       values ($1, $2, $3, now())
+      `insert into push_devices (registration_id, user_id, platform, vendor, sandbox, updated_at)
+       values ($1, $2, $3, $4, $5, now())
        on conflict (registration_id) do update
          set user_id = excluded.user_id,
              platform = excluded.platform,
+             vendor = excluded.vendor,
+             sandbox = excluded.sandbox,
              updated_at = now()`,
-      [input.registrationId, request.user.id, input.platform],
+      [input.registrationId, request.user.id, input.platform, input.vendor, input.sandbox],
     );
     return { ok: true };
   });

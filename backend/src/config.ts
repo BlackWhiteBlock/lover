@@ -52,9 +52,28 @@ const envSchema = z.object({
   ADMIN_USERNAME: z.string().default(''),
   ADMIN_PASSWORD: z.string().default(''),
   ADMIN_DISPLAY_NAME: z.string().default('管理员'),
-  // 极光。Master Secret 只留在服务器。空着则不发推送。
-  JPUSH_APP_KEY: z.string().default(''),
-  JPUSH_MASTER_SECRET: z.string().default(''),
+  // 厂商推送。某一家的密钥空着，就跳过这一家，不影响其他厂商。
+  APNS_TEAM_ID: z.string().default(''),
+  APNS_KEY_ID: z.string().default(''),
+  APNS_BUNDLE_ID: z.string().default('com.loverlyy.app'),
+  APNS_PRIVATE_KEY: z.string().default(''),
+  APNS_USE_SANDBOX: booleanString.default(false),
+  HUAWEI_APP_ID: z.string().default(''),
+  HUAWEI_CLIENT_ID: z.string().default(''),
+  HUAWEI_CLIENT_SECRET: z.string().default(''),
+  HONOR_APP_ID: z.string().default(''),
+  HONOR_CLIENT_ID: z.string().default(''),
+  HONOR_CLIENT_SECRET: z.string().default(''),
+  XIAOMI_APP_SECRET: z.string().default(''),
+  XIAOMI_PACKAGE_NAME: z.string().default('com.loverlyy.app'),
+  OPPO_APP_KEY: z.string().default(''),
+  OPPO_MASTER_SECRET: z.string().default(''),
+  VIVO_APP_ID: z.string().default(''),
+  VIVO_APP_KEY: z.string().default(''),
+  VIVO_APP_SECRET: z.string().default(''),
+  HARMONY_PROJECT_ID: z.string().default(''),
+  HARMONY_CLIENT_ID: z.string().default(''),
+  HARMONY_CLIENT_SECRET: z.string().default(''),
   // 天地图服务器端 Key。逆地理编码不保存用户坐标；地理编码把景点地址写成坐标。空着则跳过。
   TIANDITU_TK: z.string().default(''),
 });
@@ -178,9 +197,42 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
       password: value.ADMIN_PASSWORD,
       displayName: value.ADMIN_DISPLAY_NAME.trim() || '管理员',
     },
-    jpush: {
-      appKey: value.JPUSH_APP_KEY.trim(),
-      masterSecret: value.JPUSH_MASTER_SECRET.trim(),
+    push: {
+      apns: {
+        teamId: value.APNS_TEAM_ID.trim(),
+        keyId: value.APNS_KEY_ID.trim(),
+        bundleId: value.APNS_BUNDLE_ID.trim() || 'com.loverlyy.app',
+        privateKey: value.APNS_PRIVATE_KEY.replace(/\\n/g, '\n').trim(),
+        useSandbox: value.APNS_USE_SANDBOX,
+      },
+      huawei: {
+        appId: value.HUAWEI_APP_ID.trim(),
+        clientId: value.HUAWEI_CLIENT_ID.trim(),
+        clientSecret: value.HUAWEI_CLIENT_SECRET.trim(),
+      },
+      honor: {
+        appId: value.HONOR_APP_ID.trim(),
+        clientId: value.HONOR_CLIENT_ID.trim(),
+        clientSecret: value.HONOR_CLIENT_SECRET.trim(),
+      },
+      xiaomi: {
+        appSecret: value.XIAOMI_APP_SECRET.trim(),
+        packageName: value.XIAOMI_PACKAGE_NAME.trim() || 'com.loverlyy.app',
+      },
+      oppo: {
+        appKey: value.OPPO_APP_KEY.trim(),
+        masterSecret: value.OPPO_MASTER_SECRET.trim(),
+      },
+      vivo: {
+        appId: value.VIVO_APP_ID.trim(),
+        appKey: value.VIVO_APP_KEY.trim(),
+        appSecret: value.VIVO_APP_SECRET.trim(),
+      },
+      harmony: {
+        projectId: value.HARMONY_PROJECT_ID.trim(),
+        clientId: value.HARMONY_CLIENT_ID.trim(),
+        clientSecret: value.HARMONY_CLIENT_SECRET.trim(),
+      },
     },
     tianditu: {
       tk: value.TIANDITU_TK.trim(),

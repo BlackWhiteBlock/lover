@@ -9,14 +9,20 @@
     <methods>;
 }
 
--keep class cn.jpush.** { *; }
--keep class cn.jiguang.** { *; }
--dontwarn cn.jpush.**
--dontwarn cn.jiguang.**
+-keep class com.huawei.hms.** { *; }
+-dontwarn com.huawei.hms.**
+-keep class com.hihonor.push.** { *; }
+-dontwarn com.hihonor.push.**
 -keep class com.xiaomi.push.** { *; }
 -keep class com.xiaomi.mipush.** { *; }
 -dontwarn com.xiaomi.push.**
 -dontwarn com.xiaomi.mipush.**
+-keep class com.heytap.msp.** { *; }
+-keep class com.heytap.mcssdk.** { *; }
+-dontwarn com.heytap.msp.**
+-dontwarn com.heytap.mcssdk.**
+-keep class com.vivo.push.** { *; }
+-dontwarn com.vivo.push.**
 
 # 阿里云号码认证 SDK（授权页依赖 AppCompat）
 -keep class androidx.appcompat.app.AppCompatActivity

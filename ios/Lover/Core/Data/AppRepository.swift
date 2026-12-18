@@ -203,7 +203,7 @@ final class AppRepository {
         guard let page = try? await api.unreadPartnerActivity() else { return }
         let outing = page.items.filter { $0.type.hasPrefix("outing_") && !$0.title.isEmpty }
         guard !outing.isEmpty else { return }
-        // 对齐安卓：删除 App 内顶部横幅，对方动态仅以极光系统通知呈现；回前台仍静默标记已读 + 刷新邀约状态。
+        // 对齐安卓：对方动态只走系统通知；回前台仍静默标记已读 + 刷新邀约状态。
         let ids = outing.map(\.id).filter { !$0.isEmpty }
         if !ids.isEmpty {
             _ = try? await api.markPartnerActivityRead(ids: ids)
@@ -212,9 +212,10 @@ final class AppRepository {
     }
 
     func registerPushQuietly() async {
-        let id = LoverPush.registrationId()
+        await LoverPush.ensureRegistered()
+        let id = LoverPush.savedId()
         guard !id.isEmpty else { return }
-        _ = try? await api.registerPush(registrationId: id)
+        _ = try? await api.registerPush(registrationId: id, sandbox: LoverPush.sandbox)
     }
 
     func unregisterPushQuietly() async {
