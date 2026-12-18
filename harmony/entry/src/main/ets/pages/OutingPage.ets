@@ -4,6 +4,7 @@
 import { AppDialog, AppNav } from '../core/nav/AppNav'
 import { AppViewModel } from '../core/data/AppViewModel'
 import { Colors, CoupleMood, FontSizes, Radii, MoodPalette } from '../core/design/Theme'
+import { LoverNoticeBar, NoticeKind } from '../core/design/LoverNotice'
 import { SoftTextField, LoverDateField, SoftPrimaryButton } from '../core/design/SoftInputs'
 import { MediaPicker } from '../core/media/MediaPicker'
 import {
@@ -122,6 +123,8 @@ struct OutingPage {
   @State historyFilter: string = 'all'
   @State busy: boolean = false
   @State message: string = ''
+  @State messageKind: NoticeKind = 'info'
+  private messageTimer: number = -1
   @State myInvites: OutingInvite[] = []
   @State theirInvites: OutingInvite[] = []
   @State agreedPlans: PendingOutingMemory[] = []
@@ -158,6 +161,49 @@ struct OutingPage {
     }
     this.prepareMeet()
     this.reload()
+  }
+
+  aboutToDisappear(): void {
+    if (this.messageTimer >= 0) {
+      clearTimeout(this.messageTimer)
+      this.messageTimer = -1
+    }
+  }
+
+  /** 对齐安卓顶部提示：滑下来，约 3.6 秒后自己收起。 */
+  private showBanner(text: string, kind: NoticeKind): void {
+    const trimmed = text.trim()
+    if (trimmed.length === 0) {
+      this.clearBanner()
+      return
+    }
+    if (this.messageTimer >= 0) {
+      clearTimeout(this.messageTimer)
+      this.messageTimer = -1
+    }
+    this.getUIContext().animateTo({ duration: 280, curve: Curve.EaseOut }, () => {
+      this.messageKind = kind
+      this.message = trimmed
+    })
+    this.messageTimer = setTimeout(() => {
+      this.messageTimer = -1
+      this.getUIContext().animateTo({ duration: 180, curve: Curve.EaseIn }, () => {
+        this.message = ''
+      })
+    }, 3600)
+  }
+
+  private clearBanner(): void {
+    if (this.messageTimer >= 0) {
+      clearTimeout(this.messageTimer)
+      this.messageTimer = -1
+    }
+    if (this.message.length === 0) {
+      return
+    }
+    this.getUIContext().animateTo({ duration: 180, curve: Curve.EaseIn }, () => {
+      this.message = ''
+    })
   }
 
   private weekLabel(year: number, month: number, day: number): string {
@@ -317,7 +363,7 @@ struct OutingPage {
     try {
       this.places = await this.vm.repository.outingPlaces()
     } catch (e) {
-      this.message = e instanceof Error ? e.message : '地点加载失败'
+      this.showBanner(e instanceof Error ? e.message : '地点加载失败', 'error')
     }
     this.syncCities()
     if (!this.canPickFavorites()) {
@@ -337,7 +383,7 @@ struct OutingPage {
         this.date = item.mediaDate
       }
     } catch (e) {
-      this.message = e instanceof Error ? e.message : '时光加载失败'
+      this.showBanner(e instanceof Error ? e.message : '时光加载失败', 'error')
     }
   }
 
@@ -481,7 +527,7 @@ struct OutingPage {
     const places = this.drawPool()
     if (places.length === 0) {
       const note = this.filterNote()
-      this.message = note.length > 0 ? note : '地点还没准备好，请稍后再试'
+      this.showBanner(note.length > 0 ? note : '地点还没准备好，请稍后再试', 'info')
       return
     }
     const fresh: OutingPlace[] = []
@@ -494,7 +540,7 @@ struct OutingPage {
     const source = restart ? places : fresh
     const picked = source[Math.floor(Math.random() * source.length)].id
     this.drawnId = picked
-    this.message = ''
+    this.clearBanner()
     if (restart) {
       this.seenIds = [picked]
       return
@@ -699,7 +745,7 @@ struct OutingPage {
       const location = reading.location
       if (location === null) {
         this.hereDetail = ''
-        this.message = reading.coarse ? '当前地理定位有偏差，暂时无法使用' : '没有拿到当前位置'
+        this.showBanner(reading.coarse ? '当前地理定位有偏差，暂时无法使用' : '没有拿到当前位置', 'info')
         return
       }
       let described: HereAddress | null = null
@@ -710,11 +756,11 @@ struct OutingPage {
         this.hereLng = location.longitude
         this.hasHere = true
         this.hereDetail = ''
-        this.message = '当前位置已拿到，地址没有解析出来'
+        this.showBanner('当前位置已拿到，地址没有解析出来', 'info')
         return
       }
       if (described === null) {
-        this.message = '当前位置已拿到，地址没有解析出来'
+        this.showBanner('当前位置已拿到，地址没有解析出来', 'info')
         return
       }
       this.hereLat = location.latitude
@@ -729,13 +775,13 @@ struct OutingPage {
         }
         this.ensureDrawnStillValid()
       } else if ((described.city ?? '').length > 0) {
-        this.message = `${this.bareCity(described.city ?? '')}还没有可去的地点`
+        this.showBanner(`${this.bareCity(described.city ?? '')}还没有可去的地点`, 'info')
       } else if ((described.detail ?? '').length === 0) {
-        this.message = '当前位置已拿到，地址没有解析出来'
+        this.showBanner('当前位置已拿到，地址没有解析出来', 'info')
       }
     } catch (_e) {
       this.hereDetail = ''
-      this.message = '需要允许定位，才能使用当前位置'
+      this.showBanner('需要允许定位，才能使用当前位置', 'info')
     }
   }
 
@@ -744,17 +790,17 @@ struct OutingPage {
       return
     }
     this.busy = true
-    this.message = ''
+    this.clearBanner()
     try {
       await action()
       this.syncOutingCards()
       this.vm.bumpUi()
-      this.message = success
+      this.showBanner(success, 'success')
       if (onDone) {
         onDone()
       }
     } catch (e) {
-      this.message = e instanceof Error ? e.message : '操作失败'
+      this.showBanner(e instanceof Error ? e.message : '操作失败', 'error')
     }
     this.busy = false
   }
@@ -773,13 +819,6 @@ struct OutingPage {
         } else {
           this.playBody()
         }
-
-        if (this.message.length > 0) {
-          Text(this.message)
-            .fontSize(FontSizes.bodySmall)
-            .fontColor(this.mood.stone)
-            .margin({ top: 8 })
-        }
       }
       .width('100%')
       .height('100%')
@@ -796,6 +835,19 @@ struct OutingPage {
       }
       if (this.favoritesOpen) {
         this.favoritesPage()
+      }
+      if (this.message.length > 0) {
+        Column() {
+          LoverNoticeBar({
+            mood: this.mood,
+            message: this.message,
+            kind: this.messageKind,
+            onDismiss: () => { this.clearBanner() },
+          })
+        }
+        .width('88%')
+        .position({ x: '6%', y: 12 })
+        .transition(TransitionEffect.OPACITY.combine(TransitionEffect.move(TransitionEdge.TOP)).animation({ duration: 280 }))
       }
     }
     .width('100%')
@@ -2335,7 +2387,7 @@ struct OutingPage {
 
   private async pickMore(): Promise<void> {
     if (this.picker === null) {
-      this.message = '媒体选择器未初始化'
+      this.showBanner('媒体选择器未初始化', 'error')
       return
     }
     if (this.picking || this.remaining() <= 0) {
@@ -2362,7 +2414,7 @@ struct OutingPage {
         this.cells = next
       }
     } catch (e) {
-      this.message = e instanceof Error ? e.message : '选择媒体失败'
+      this.showBanner(e instanceof Error ? e.message : '选择媒体失败', 'error')
     }
     this.picking = false
   }
@@ -2379,7 +2431,7 @@ struct OutingPage {
 
   private async finish(): Promise<void> {
     if (this.cells.length === 0) {
-      this.message = '先补上一张照片或一段视频'
+      this.showBanner('先补上一张照片或一段视频', 'info')
       return
     }
     await this.run(async () => {
@@ -2436,7 +2488,7 @@ struct OutingPage {
       return
     }
     this.busy = true
-    this.message = ''
+    this.clearBanner()
     try {
       const memory = await this.vm.repository.makeupOutingMemory(item.id)
       const params = new OutingPageParams()
@@ -2452,7 +2504,7 @@ struct OutingPage {
       this.historyOpen = false
       AppNav.push('pages/OutingPage', params)
     } catch (e) {
-      this.message = e instanceof Error ? e.message : '补记打开失败'
+      this.showBanner(e instanceof Error ? e.message : '补记打开失败', 'error')
     }
     this.busy = false
   }
@@ -2481,7 +2533,7 @@ struct OutingPage {
     this.historyOpen = false
     this.composing = true
     this.drawnId = placeId
-    this.message = ''
+    this.clearBanner()
   }
 
   /** 再去一次：关喜欢页、展开新建面板并预选该地址（对齐安卓 onAgain）。 */
@@ -2492,7 +2544,7 @@ struct OutingPage {
     this.favoritesOpen = false
     this.composing = true
     this.drawnId = placeId
-    this.message = ''
+    this.clearBanner()
   }
 
   /** 喜欢页「取消喜欢」：二次确认后 DELETE 并刷新列表（对齐安卓 dropTarget 对话框）。 */
