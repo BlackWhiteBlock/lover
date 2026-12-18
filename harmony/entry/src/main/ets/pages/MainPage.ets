@@ -29,7 +29,7 @@ import {
 import { ThemeTransitionOverlay } from '../core/design/ThemeTransitionOverlay'
 import { FeedbackPage, LegalDocumentPage } from './AboutPages'
 import { Constants } from '../common/Constants'
-import { bundleManager } from '@kit.AbilityKit'
+import { bundleManager, common, Want } from '@kit.AbilityKit'
 
 class NavItem {
   tab: MainTab = MainTab.HOME
@@ -1712,6 +1712,17 @@ struct ProfileTabContent {
   private phoneTimer: number = -1
   private vm: AppViewModel = AppViewModel.getInstance()
 
+  private openIcp(): void {
+    const context = getContext(this) as common.UIAbilityContext
+    const want: Want = {
+      action: 'ohos.want.action.viewData',
+      entities: ['entity.system.browsable'],
+      uri: 'https://beian.miit.gov.cn/',
+    }
+    context.startAbility(want).catch(() => {
+    })
+  }
+
   aboutToAppear(): void {
     this.reload()
     void this.loadLegalLinks()
@@ -1980,6 +1991,15 @@ struct ProfileTabContent {
               .textAlign(TextAlign.Center)
               .width('100%')
               .margin({ top: 28 })
+            Text('苏ICP备2026092513号-7A')
+              .fontSize(FontSizes.bodySmall)
+              .fontFamily(Fonts.LATO)
+              .fontColor(this.mood.stone)
+              .opacity(0.72)
+              .textAlign(TextAlign.Center)
+              .width('100%')
+              .margin({ top: 4 })
+              .onClick(() => { this.openIcp() })
           }
           .width('100%')
           .margin({ top: 20 })

@@ -2103,12 +2103,27 @@ private fun ProfilePage(
                     }
                 }
             }
+            val context = LocalContext.current
             Text(
                 "版本 ${BuildConfig.VERSION_NAME}",
                 color = LocalMood.current.stone.copy(alpha = 0.72f),
                 style = MaterialTheme.typography.bodySmall,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(top = 28.dp, bottom = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 28.dp),
+            )
+            Text(
+                "苏ICP备2026092513号-7A",
+                color = LocalMood.current.stone.copy(alpha = 0.72f),
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp, bottom = 8.dp)
+                    .clickable {
+                        context.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse("https://beian.miit.gov.cn/")),
+                        )
+                    },
             )
         }
     }

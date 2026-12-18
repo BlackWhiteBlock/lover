@@ -930,6 +930,7 @@ struct LettersPage: View {
 
 struct ProfilePage: View {
     @Environment(\.mood) private var mood
+    @Environment(\.openURL) private var openURL
     @Environment(AppRepository.self) private var repository
     @Environment(NoticeCenter.self) private var notices
     var onAcceptedBind: (Bool) -> Void
@@ -1005,6 +1006,16 @@ struct ProfilePage: View {
                     .foregroundStyle(mood.stone.opacity(0.72))
                     .frame(maxWidth: .infinity)
                     .padding(.top, 28)
+                Button("苏ICP备2026092513号-7A") {
+                    if let url = URL(string: "https://beian.miit.gov.cn/") {
+                        openURL(url)
+                    }
+                }
+                .buttonStyle(.plain)
+                .font(.footnote)
+                .foregroundStyle(mood.stone.opacity(0.72))
+                .frame(maxWidth: .infinity)
+                .padding(.top, 4)
                 Color.clear.frame(height: 12)
             }
         }
