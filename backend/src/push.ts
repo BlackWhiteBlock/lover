@@ -309,15 +309,46 @@ async function sendVivo(config: Config, token: string, title: string, alert: str
   await logIfFailed(response, 'vivo');
 }
 
-async function sendHarmony(config: Config, token: string, title: string, alert: string) {
-  const { projectId, clientId, clientSecret } = config.push.harmony;
-  if (!projectId || !clientId || !clientSecret) return;
-  const access = await clientCredentials(
-    `harmony:${clientId}`,
-    'https://oauth-login.cloud.huawei.com/oauth2/v3/token',
-    clientId,
-    clientSecret,
+const HARMONY_TOKEN_AUD = 'https://oauth-login.cloud.huawei.com/oauth2/v3/token';
+
+/** 鸿蒙 5 的推送只认服务账号 JWT（PS256），不认 OAuth access token。 */
+export function signHarmonyJwt(
+  keyId: string,
+  subAccount: string,
+  privateKey: string,
+  nowSeconds = Math.floor(Date.now() / 1000),
+) {
+  return jwt.sign(
+    {
+      aud: HARMONY_TOKEN_AUD,
+      iss: subAccount,
+      iat: nowSeconds,
+      exp: nowSeconds + 3600,
+    },
+    privateKey,
+    {
+      algorithm: 'PS256',
+      header: { alg: 'PS256', kid: keyId, typ: 'JWT' },
+    },
   );
+}
+
+function harmonyAuthorization(keyId: string, subAccount: string, privateKey: string) {
+  const cacheKey = `harmony-jwt:${keyId}:${subAccount}`;
+  const cached = accessTokens.get(cacheKey);
+  if (cached && cached.until > Date.now()) return cached.value;
+  const value = signHarmonyJwt(keyId, subAccount, privateKey);
+  accessTokens.set(cacheKey, { value, until: Date.now() + 50 * 60 * 1000 });
+  return value;
+}
+
+async function sendHarmony(config: Config, token: string, title: string, alert: string) {
+  const { projectId, keyId, subAccount, privateKey } = config.push.harmony;
+  if (!projectId || !keyId || !subAccount || !privateKey) {
+    console.error('push harmony missing service account');
+    return;
+  }
+  const access = harmonyAuthorization(keyId, subAccount, privateKey);
   await postJson(
     `https://push-api.cloud.huawei.com/v3/${projectId}/messages:send`,
     access,

@@ -72,8 +72,9 @@ const envSchema = z.object({
   VIVO_APP_KEY: z.string().default(''),
   VIVO_APP_SECRET: z.string().default(''),
   HARMONY_PROJECT_ID: z.string().default(''),
-  HARMONY_CLIENT_ID: z.string().default(''),
-  HARMONY_CLIENT_SECRET: z.string().default(''),
+  HARMONY_KEY_ID: z.string().default(''),
+  HARMONY_SUB_ACCOUNT: z.string().default(''),
+  HARMONY_PRIVATE_KEY: z.string().default(''),
   // 天地图服务器端 Key。逆地理编码不保存用户坐标；地理编码把景点地址写成坐标。空着则跳过。
   TIANDITU_TK: z.string().default(''),
 });
@@ -230,8 +231,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
       },
       harmony: {
         projectId: value.HARMONY_PROJECT_ID.trim(),
-        clientId: value.HARMONY_CLIENT_ID.trim(),
-        clientSecret: value.HARMONY_CLIENT_SECRET.trim(),
+        keyId: value.HARMONY_KEY_ID.trim(),
+        subAccount: value.HARMONY_SUB_ACCOUNT.trim(),
+        privateKey: value.HARMONY_PRIVATE_KEY.replace(/\\n/g, '\n').trim(),
       },
     },
     tianditu: {
