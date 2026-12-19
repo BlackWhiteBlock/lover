@@ -14,12 +14,10 @@ object VivoPush {
 
     fun init(context: Context) {
         val app = context.applicationContext
-        try {
+        pushCall("vivo 初始化") {
             PushClient.getInstance(app).initialize(
                 PushConfig.Builder().agreePrivacyStatement(true).build(),
             )
-        } catch (error: Exception) {
-            Log.i(TAG, "vivo 初始化失败 ${error.message}")
         }
     }
 
@@ -29,7 +27,7 @@ object VivoPush {
             return ""
         }
         val app = context.applicationContext
-        return try {
+        return pushCall("vivo 注册") {
             val client = PushClient.getInstance(app)
             if (!client.isSupport) {
                 Log.i(TAG, "这台手机不支持 vivo 推送")
@@ -41,21 +39,20 @@ object VivoPush {
                     Log.i(TAG, "vivo 打开推送失败 $state")
                     return@IPushActionListener
                 }
-                client.getRegId(object : IPushQueryActionListener {
-                    override fun onSuccess(regId: String?) {
-                        if (!regId.isNullOrBlank()) LoverPush.accept("vivo", regId)
-                    }
+                pushCall("vivo 获取推送标识") {
+                    client.getRegId(object : IPushQueryActionListener {
+                        override fun onSuccess(regId: String?) {
+                            if (!regId.isNullOrBlank()) LoverPush.accept("vivo", regId)
+                        }
 
-                    override fun onFail(errorCode: Int?) {
-                        Log.i(TAG, "vivo token 失败 $errorCode")
-                    }
-                })
+                        override fun onFail(errorCode: Int?) {
+                            Log.i(TAG, "vivo token 失败 $errorCode")
+                        }
+                    })
+                }
             })
             ""
-        } catch (error: Exception) {
-            Log.i(TAG, "vivo 注册失败 ${error.message}")
-            ""
-        }
+        }.orEmpty()
     }
 }
 

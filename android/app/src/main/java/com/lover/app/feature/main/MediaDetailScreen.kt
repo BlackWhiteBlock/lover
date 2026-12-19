@@ -2,6 +2,7 @@
 
 package com.lover.app.feature.main
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,8 +37,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -57,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.media3.common.MediaItem as PlayerMediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
@@ -64,6 +66,7 @@ import coil.compose.AsyncImage
 import com.lover.app.core.design.Stone
 import com.lover.app.core.design.LocalMood
 import com.lover.app.core.media.listMediaImageRequest
+import com.lover.app.core.media.rememberLocalVideoUri
 import com.lover.app.core.model.CoupleMember
 import com.lover.app.core.model.MediaAssetPart
 import com.lover.app.core.model.MediaItem
@@ -494,8 +497,14 @@ private fun MemoryLightbox(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            if (asset.type == MediaType.VIDEO) {
-                val url = asset.url.ifBlank { asset.previewUrl }
+            val url = asset.url.ifBlank { asset.previewUrl }
+            val isVideo = if (url.startsWith("content:") || url.startsWith("file:")) {
+                val uri = remember(url) { Uri.parse(url) }
+                rememberLocalVideoUri(LocalContext.current, uri) ?: return@Box
+            } else {
+                asset.type == MediaType.VIDEO
+            }
+            if (isVideo) {
                 if (url.isNotBlank()) {
                     VideoPreviewPage(
                         url = url,
@@ -507,7 +516,6 @@ private fun MemoryLightbox(
                 }
             } else {
                 val context = LocalContext.current
-                val url = asset.url.ifBlank { asset.previewUrl }
                 if (url.isNotBlank()) {
                     AsyncImage(
                         model = listMediaImageRequest(context, url, "${asset.assetId}-lightbox"),
@@ -549,27 +557,34 @@ private fun VideoPreviewPage(
     url: String,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
-    val player = remember(url) {
-        ExoPlayer.Builder(context).build().apply {
-            setMediaItem(PlayerMediaItem.fromUri(url))
-            prepare()
-            playWhenReady = true
-        }
-    }
-    DisposableEffect(player) {
-        onDispose { player.release() }
-    }
+    var playerView by remember { mutableStateOf<PlayerView?>(null) }
+    var position by remember(url) { mutableLongStateOf(0L) }
+    var resumePlayback by remember(url) { mutableStateOf(true) }
     AndroidView(
         factory = { viewContext ->
             PlayerView(viewContext).apply {
                 useController = true
-                this.player = player
+                playerView = this
             }
         },
-        update = { it.player = player },
+        onReset = null,
+        onRelease = { it.player = null },
         modifier = modifier.fillMaxWidth().aspectRatio(16f / 9f),
     )
+    val view = playerView ?: return
+    LifecycleStartEffect(view, url) {
+        val player = ExoPlayer.Builder(view.context).build()
+        view.player = player
+        player.setMediaItem(PlayerMediaItem.fromUri(url), position)
+        player.playWhenReady = resumePlayback
+        player.prepare()
+        onStopOrDispose {
+            position = player.currentPosition
+            resumePlayback = player.playWhenReady
+            view.player = null
+            player.release()
+        }
+    }
 }
 
 private fun formatMemoryDate(raw: String): String = runCatching {

@@ -1,6 +1,8 @@
 package com.lover.app.feature.main
 
+import android.content.Context
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -34,6 +36,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,41 +53,97 @@ import coil.compose.AsyncImage
 import com.lover.app.core.design.LocalMood
 import com.lover.app.core.media.LocalMediaThumb
 import com.lover.app.core.media.MediaPickIdentity
+import com.lover.app.core.media.PickGalleryImageAndVideoMultiple
+import com.lover.app.core.media.PickGalleryImageOrVideo
+import com.lover.app.core.media.duplicateMediaNotice
 import com.lover.app.core.media.isLocalVideoUri
-import com.lover.app.core.media.mediaPickIdentity
+import com.lover.app.core.media.launchGallerySafely
 import com.lover.app.core.media.listMediaImageRequest
+import com.lover.app.core.media.mediaResult
+import com.lover.app.core.media.mergeMediaPicks
 import com.lover.app.core.model.MediaAssetPart
 import com.lover.app.core.model.MediaType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyGridState
 
 internal const val ComposerMaxMediaPick = 20
 
-internal fun mergeLocalMediaCells(
-    context: android.content.Context,
+@Composable
+internal fun rememberMediaPicker(
+    remaining: Int,
+    onError: (String) -> Unit,
+    onPicked: (List<Uri>) -> Unit,
+): () -> Unit {
+    val multiple = rememberLauncherForActivityResult(
+        remember { PickGalleryImageAndVideoMultiple(ComposerMaxMediaPick) },
+    ) { if (it.isNotEmpty()) onPicked(it) }
+    val single = rememberLauncherForActivityResult(remember { PickGalleryImageOrVideo() }) {
+        if (it != null) onPicked(listOf(it))
+    }
+    return {
+        if (remaining > 0) {
+            launchGallerySafely(onError) {
+                if (remaining == 1) single.launch(Unit) else multiple.launch(Unit)
+            }
+        }
+    }
+}
+
+internal data class MediaCellPicker(val merging: Boolean, val launch: () -> Unit)
+
+/** 编辑和补记共用同一套判重流程。长耗时读取返回时只允许提交给原来那一版网格。 */
+@Composable
+internal fun rememberMediaCellPicker(
     cells: List<MediaDraftCell>,
-    incoming: List<android.net.Uri>,
+    enabled: () -> Boolean,
+    onChange: (List<MediaDraftCell>) -> Unit,
+    onNotice: (String) -> Unit,
+): MediaCellPicker {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var merging by remember { mutableStateOf(false) }
+    val latestCells by rememberUpdatedState(cells)
+    val canEdit by rememberUpdatedState(enabled)
+    val launch = rememberMediaPicker(ComposerMaxMediaPick - cells.size, onNotice) { incoming ->
+        if (merging || !canEdit()) return@rememberMediaPicker
+        merging = true
+        scope.launch {
+            try {
+                val result = mediaResult {
+                    withContext(Dispatchers.IO) {
+                        mergeLocalMediaCells(context, cells, incoming, ComposerMaxMediaPick)
+                    }
+                }
+                if (!canEdit() || latestCells !== cells) return@launch
+                result.onSuccess { (next, skipped) ->
+                    onChange(next)
+                    duplicateMediaNotice(skipped)?.let(onNotice)
+                }.onFailure { onNotice("无法读取所选照片或视频，请重新选择") }
+            } finally {
+                merging = false
+            }
+        }
+    }
+    return MediaCellPicker(merging) { if (!merging && canEdit()) launch() }
+}
+
+internal fun mergeLocalMediaCells(
+    context: Context,
+    cells: List<MediaDraftCell>,
+    incoming: List<Uri>,
     limit: Int,
 ): Pair<List<MediaDraftCell>, Int> {
-    val next = cells.toMutableList()
-    val identities = cells.mapNotNull { cell ->
-        val local = cell as? MediaDraftCell.Local ?: return@mapNotNull null
-        mediaPickIdentity(context, local.uri, local.identity)
-    }.toMutableList()
-    var skipped = 0
-    for (uri in incoming) {
-        if (next.size >= limit) break
-        val identity = mediaPickIdentity(context, uri)
-        val duplicate = identities.any { it.matches(identity) } ||
-            next.any { cell -> cell is MediaDraftCell.Local && cell.uri == uri }
-        if (duplicate) {
-            skipped += 1
-            continue
-        }
-        next += MediaDraftCell.Local(uri, identity)
-        identities += identity
+    val locals = cells.filterIsInstance<MediaDraftCell.Local>()
+    val merged = mergeMediaPicks(
+        context, locals.map { it.uri }, locals.map { it.identity }, incoming, limit - cells.size + locals.size,
+    )
+    val added = (locals.size until merged.uris.size).map { index ->
+        MediaDraftCell.Local(merged.uris[index], merged.identities[index])
     }
-    return next to skipped
+    return (cells + added) to merged.skipped
 }
 
 internal sealed class MediaDraftCell {
@@ -102,6 +162,23 @@ internal sealed class MediaDraftCell {
     }
 }
 
+internal fun mediaPreviewAssets(context: Context, cells: List<MediaDraftCell>): List<MediaAssetPart> =
+    cells.mapIndexed { index, cell ->
+        when (cell) {
+            is MediaDraftCell.Remote -> cell.part.copy(
+                url = cell.part.url.ifBlank { cell.part.previewUrl },
+                sortOrder = index,
+            )
+            is MediaDraftCell.Local -> MediaAssetPart(
+                id = "local-$index",
+                type = if (isLocalVideoUri(context, cell.uri)) MediaType.VIDEO else MediaType.IMAGE,
+                assetId = "local-$index",
+                url = cell.uri.toString(),
+                sortOrder = index,
+            )
+        }
+    }
+
 @Composable
 internal fun ReorderableMediaDraftGrid(
     cells: List<MediaDraftCell>,
@@ -117,8 +194,15 @@ internal fun ReorderableMediaDraftGrid(
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val gridState = rememberLazyGridState()
+    val latestMove by rememberUpdatedState(onReorder)
+    val latestCells by rememberUpdatedState(cells)
+    val enabled by rememberUpdatedState(canReorder)
     val reorderState = rememberReorderableLazyGridState(gridState) { from, to ->
-        onReorder(from.index, to.index)
+        if (enabled && latestCells.getOrNull(from.index)?.key == from.key &&
+            latestCells.getOrNull(to.index)?.key == to.key
+        ) {
+            latestMove(from.index, to.index)
+        }
     }
     var draggingKey by remember { mutableStateOf<String?>(null) }
 
@@ -153,10 +237,6 @@ internal fun ReorderableMediaDraftGrid(
                         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                         label = "mediaDragScale",
                     )
-                    val isVideo = when (cell) {
-                        is MediaDraftCell.Local -> isLocalVideoUri(context, cell.uri)
-                        is MediaDraftCell.Remote -> cell.part.type == MediaType.VIDEO
-                    }
                     val overLimit = index in flagged
                     Box(
                         modifier = Modifier
@@ -189,7 +269,6 @@ internal fun ReorderableMediaDraftGrid(
                                 LocalMediaThumb(
                                     uri = cell.uri,
                                     modifier = Modifier.fillMaxSize(),
-                                    showVideoBadge = isVideo,
                                 )
                             }
                             is MediaDraftCell.Remote -> {
@@ -202,7 +281,7 @@ internal fun ReorderableMediaDraftGrid(
                                         contentScale = ContentScale.Crop,
                                     )
                                 }
-                                if (isVideo) {
+                                if (cell.part.type == MediaType.VIDEO) {
                                     Icon(
                                         Icons.Rounded.PlayCircle,
                                         null,
@@ -214,7 +293,11 @@ internal fun ReorderableMediaDraftGrid(
                         }
                         if (canRemoveAt(index)) {
                             IconButton(
-                                onClick = { onRemoveAt(index) },
+                                onClick = {
+                                    if (latestCells.getOrNull(index)?.key == cell.key && canRemoveAt(index)) {
+                                        onRemoveAt(index)
+                                    }
+                                },
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
                                     .size(28.dp),

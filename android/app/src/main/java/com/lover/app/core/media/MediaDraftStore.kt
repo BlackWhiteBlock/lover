@@ -6,7 +6,11 @@ import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import org.json.JSONArray
@@ -25,142 +29,191 @@ class MediaDraftStore @Inject constructor(
         val date: String,
         val uris: List<Uri>,
         val identities: List<MediaPickIdentity> = emptyList(),
+        val requestId: String = "",
     )
 
-    @Synchronized
-    fun load(userId: String): Draft? {
-        reclaimIdle(userId)
+    // 仅同一账号的编辑串行。上传目录的占用和移出另用短锁，释放任务不等媒体复制。
+    private class Account {
+        val busy = mutableSetOf<String>()
+    }
+
+    private val accounts = ConcurrentHashMap<String, Account>()
+    private fun account(userId: String) = accounts.computeIfAbsent(sanitize(userId)) { Account() }
+
+    fun load(userId: String): Draft? = synchronized(account(userId)) {
         val dir = directory(userId)
-        val draft = read(dir)
-        if (draft == null && File(dir, MANIFEST).isFile) discard(userId)
-        return draft
+        read(dir) ?: reclaimIdle(userId, dir)
     }
 
-    /**
-     * 把当前草稿目录交给一份上传任务。创建页之后不再恢复这批照片；
-     * 任务还在时不会被 load 领回去。进程结束后，空闲任务会回到草稿。
-     */
-    @Synchronized
-    fun adopt(userId: String, jobId: String): Draft? {
-        val src = directory(userId)
-        if (!File(src, MANIFEST).isFile) return null
+    /** 同一个编辑事务内落盘并接管，不让自动保存插入两步之间。 */
+    fun prepareUpload(
+        userId: String,
+        jobId: String,
+        caption: String,
+        date: String,
+        uris: List<Uri>,
+    ): Draft? = synchronized(account(userId)) {
+        if (uris.isEmpty()) return@synchronized null
+        val dest = uploadDestination(userId, jobId)
+        val draft = write(directory(userId), caption.trim(), date, uris, emptyList(), jobId)
+        moveToJob(userId, dest, draft)
+    }
+
+    fun adopt(userId: String, jobId: String): Draft? = synchronized(account(userId)) {
+        val dir = directory(userId)
+        val draft = read(dir) ?: return@synchronized null
+        val dest = uploadDestination(userId, jobId)
+        val adopted = draft.withRequestId(dir, jobId)
+        moveToJob(userId, dest, adopted)
+    }
+
+    private fun uploadDestination(userId: String, jobId: String): File {
+        require(jobId.isNotBlank()) { "缺少上传任务编号" }
         val dest = jobDirectory(userId, jobId)
-        dest.parentFile?.mkdirs()
-        if (dest.exists()) dest.deleteRecursively()
-        if (!src.renameTo(dest)) {
-            src.copyRecursively(dest, overwrite = true)
-            src.deleteRecursively()
-        }
-        busyJobIds += sanitize(jobId)
-        return read(dest)
+        val root = checkNotNull(dest.parentFile)
+        check(root.isDirectory || root.mkdirs()) { "无法创建上传目录" }
+        check(!dest.exists()) { "上传任务已存在" }
+        return dest
     }
 
-    @Synchronized
+    private fun moveToJob(userId: String, dest: File, draft: Draft): Draft {
+        val adopted = draft.relocated(dest)
+        val busy = account(userId).busy
+        synchronized(busy) {
+            check(directory(userId).renameTo(dest)) { "无法开始上传，草稿已保留" }
+            busy += dest.name
+        }
+        return adopted
+    }
+
+    /** 会话结束时只撤销占用。原账号再次登录后可按原请求号恢复。 */
+    fun markIdle(userId: String, jobId: String) {
+        val busy = account(userId).busy
+        synchronized(busy) { busy.remove(sanitize(jobId)) }
+    }
+
     fun release(userId: String, jobId: String) {
-        val safe = sanitize(jobId)
-        busyJobIds -= safe
-        jobDirectory(userId, jobId).deleteRecursively()
+        val busy = account(userId).busy
+        val dir = jobDirectory(userId, jobId)
+        val retired = synchronized(busy) {
+            val moved = retire(dir)
+            busy -= dir.name
+            moved
+        }
+        retired?.deleteRecursively()
     }
 
     /** 把当前编辑写进草稿。没有文字也没有媒体时删掉草稿并返回 null。 */
-    @Synchronized
     fun save(
         userId: String,
         caption: String,
         date: String,
         uris: List<Uri>,
         identities: List<MediaPickIdentity> = emptyList(),
-    ): Draft? {
+    ): Draft? = synchronized(account(userId)) {
         val trimmed = caption.trim()
         if (trimmed.isEmpty() && uris.isEmpty()) {
             discard(userId)
-            return null
+            return@synchronized null
         }
-        val dir = directory(userId)
-        dir.mkdirs()
-        val previous = readIdentities(dir)
-        val kept = ArrayList<File>(uris.size)
-        val keptIdentities = ArrayList<MediaPickIdentity>(uris.size)
-        uris.forEachIndexed { index, uri ->
-            val existing = fileInside(dir, uri)
-            val file = if (existing != null && existing.isFile) existing else copyIn(dir, uri)
-            kept += file
-            val passed = identities.getOrNull(index) ?: MediaPickIdentity()
-            val stored = previous[file.name] ?: MediaPickIdentity()
-            val source = passed.source.ifBlank { stored.source }.ifBlank {
-                if (uri.scheme == "file") "" else uri.toString()
+        write(directory(userId), trimmed, date, uris, identities)
+    }
+
+    private fun write(
+        dir: File,
+        caption: String,
+        date: String,
+        uris: List<Uri>,
+        identities: List<MediaPickIdentity>,
+        jobId: String = "",
+    ): Draft {
+        require(uris.distinct().size == uris.size) { "请移除重复的照片或视频" }
+        check(dir.isDirectory || dir.mkdirs()) { "无法创建草稿目录" }
+        val previous = read(dir)
+        val existing = previous?.uris.orEmpty().zip(previous?.identities.orEmpty()).toMap()
+        val created = mutableListOf<File>()
+        val saved = try {
+            val kept = mutableListOf<Uri>()
+            val keptIdentities = mutableListOf<MediaPickIdentity>()
+            uris.forEachIndexed { index, uri ->
+                val stored = existing[uri]
+                if (stored != null) {
+                    kept += uri
+                    keptIdentities += stored
+                } else {
+                    val file = File(dir, "${UUID.randomUUID()}${extension(uri)}")
+                    created += file
+                    val digest = openMediaStream(context, uri).use { input ->
+                        file.outputStream().use { output ->
+                            digestMedia(input, output).also { output.fd.sync() }
+                        }
+                    }
+                    val source = identities.getOrNull(index)?.source.orEmpty().ifBlank {
+                        if (uri.scheme == "file") "" else uri.toString()
+                    }
+                    kept += Uri.fromFile(file)
+                    keptIdentities += MediaPickIdentity(source, digest)
+                }
             }
-            val digest = passed.digest.ifBlank { stored.digest }.ifBlank {
-                mediaContentDigest(context, Uri.fromFile(file))
-            }
-            keptIdentities += MediaPickIdentity(source, digest)
+            val next = Draft(caption, date, kept, keptIdentities)
+            val requestId = previous.requestIdFor(next, jobId)
+            next.copy(requestId = requestId).also { writeManifest(dir, it) }
+        } catch (error: Exception) {
+            created.forEach { mediaResult { it.delete() } }
+            throw error
         }
-        val keepNames = kept.map { it.name }.toSet()
-        dir.listFiles()?.forEach { file ->
-            if (file.name != MANIFEST && file.name !in keepNames) file.delete()
+        // 只有新清单原子替换成功后才允许回收上一版引用的文件。
+        val keep = saved.uris.toSet()
+        previous?.uris?.filterNot { it in keep }?.forEach { uri ->
+            uri.path?.let { path -> mediaResult { File(path).delete() } }
         }
+        return saved
+    }
+
+    private fun writeManifest(dir: File, draft: Draft) {
         val items = JSONArray()
-        kept.forEachIndexed { index, file ->
-            val identity = keptIdentities[index]
+        draft.uris.forEachIndexed { index, uri ->
+            val identity = draft.identities[index]
             items.put(
                 JSONObject()
-                    .put("name", file.name)
+                    .put("name", uri.lastPathSegment)
                     .put("source", identity.source)
                     .put("digest", identity.digest),
             )
         }
-        File(dir, MANIFEST).writeText(
+        writeDraftManifest(
+            File(dir, MANIFEST),
             JSONObject()
-                .put("caption", trimmed)
-                .put("date", date)
+                .put("caption", draft.caption)
+                .put("date", draft.date)
+                .put("requestId", draft.requestId)
                 .put("items", items)
                 .toString(),
         )
-        return Draft(trimmed, date, kept.map { Uri.fromFile(it) }, keptIdentities)
     }
 
-    @Synchronized
     fun discard(userId: String) {
-        directory(userId).deleteRecursively()
+        val retired = synchronized(account(userId)) { retire(directory(userId)) }
+        retired?.deleteRecursively()
     }
 
-    private fun copyIn(dir: File, uri: Uri): File {
-        val name = "${UUID.randomUUID()}${extension(uri)}"
-        val dest = File(dir, name)
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            dest.outputStream().use { output -> input.copyTo(output) }
-        } ?: throw IllegalStateException("无法读取所选照片或视频")
-        if (!dest.isFile || dest.length() <= 0L) {
-            dest.delete()
-            throw IllegalStateException("无法保存所选照片或视频")
-        }
-        return dest
-    }
-
-    private fun fileInside(dir: File, uri: Uri): File? {
-        if (uri.scheme != "file") return null
-        val path = uri.path ?: return null
-        val file = File(path)
-        val base = dir.canonicalFile
-        val target = runCatching { file.canonicalFile }.getOrNull() ?: return null
-        var current: File? = target
-        while (current != null) {
-            if (current == base) return target
-            current = current.parentFile
-        }
-        return null
+    private fun retire(dir: File): File? {
+        if (!dir.exists()) return null
+        val retired = File(context.filesDir, ".removed-${UUID.randomUUID()}")
+        check(dir.renameTo(retired)) { "无法移除草稿" }
+        return retired
     }
 
     private fun extension(uri: Uri): String {
         cleanExtension(uri.lastPathSegment)?.let { return ".$it" }
-        val displayName = runCatching {
+        val displayName = mediaResult {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                 ?.use { cursor ->
                     if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getString(0) else null
                 }
         }.getOrNull()
         cleanExtension(displayName)?.let { return ".$it" }
-        val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull()?.lowercase()
+        val mime = mediaResult { context.contentResolver.getType(uri) }.getOrNull()?.lowercase()
         val mapped = mime?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
             ?: when (mime) {
                 "image/jpeg", "image/jpg" -> "jpg"
@@ -187,20 +240,22 @@ class MediaDraftStore @Inject constructor(
 
     private fun read(dir: File): Draft? {
         val manifest = File(dir, MANIFEST)
-        if (!manifest.isFile) return null
-        val json = runCatching { JSONObject(manifest.readText()) }.getOrNull() ?: return null
-        val caption = json.optString("caption")
+        if (!manifest.exists()) return null
+        // 不完整的清单不能当作空草稿或部分成功，否则下次自动保存会永久丢掉其余项。
+        val json = JSONObject(manifest.readText())
+        val caption = json.getString("caption")
         val date = json.optString("date")
-        val items = json.optJSONArray("items") ?: JSONArray()
+        val items = json.getJSONArray("items")
         val uris = mutableListOf<Uri>()
         val identities = mutableListOf<MediaPickIdentity>()
         for (index in 0 until items.length()) {
-            val item = items.optJSONObject(index) ?: continue
-            val name = item.optString("name")
-            if (name.isBlank() || name.contains('/') || name.contains('\\')) continue
+            val item = items.getJSONObject(index)
+            val name = item.getString("name")
+            check(name.isNotBlank() && '/' !in name && '\\' !in name && name != MANIFEST) { "草稿文件名无效" }
             val file = File(dir, name)
-            if (!file.isFile) continue
+            check(file.isFile && file.length() > 0L) { "草稿里的照片或视频读取失败" }
             val uri = Uri.fromFile(file)
+            check(uri !in uris) { "草稿里存在重复文件" }
             uris += uri
             identities += mediaPickIdentity(
                 context,
@@ -208,40 +263,36 @@ class MediaDraftStore @Inject constructor(
                 MediaPickIdentity(item.optString("source"), item.optString("digest")),
             )
         }
-        if (caption.isBlank() && uris.isEmpty()) return null
-        return Draft(caption, date, uris, identities)
+        check(caption.isNotBlank() || uris.isNotEmpty()) { "草稿内容不完整" }
+        return Draft(caption, date, uris, identities, json.optString("requestId"))
     }
 
-    private fun readIdentities(dir: File): Map<String, MediaPickIdentity> {
-        val manifest = File(dir, MANIFEST)
-        if (!manifest.isFile) return emptyMap()
-        val json = runCatching { JSONObject(manifest.readText()) }.getOrNull() ?: return emptyMap()
-        val items = json.optJSONArray("items") ?: return emptyMap()
-        val result = mutableMapOf<String, MediaPickIdentity>()
-        for (index in 0 until items.length()) {
-            val item = items.optJSONObject(index) ?: continue
-            val name = item.optString("name")
-            if (name.isBlank()) continue
-            result[name] = MediaPickIdentity(item.optString("source"), item.optString("digest"))
-        }
-        return result
+    private fun Draft.relocated(dir: File): Draft = copy(
+        uris = uris.map { Uri.fromFile(File(dir, checkNotNull(it.lastPathSegment))) },
+    )
+
+    private fun Draft.withRequestId(dir: File, fallback: String): Draft {
+        if (requestId.isNotBlank()) return this
+        return copy(requestId = fallback).also { writeManifest(dir, it) }
     }
 
-    private fun reclaimIdle(userId: String) {
-        val draft = directory(userId)
-        if (File(draft, MANIFEST).isFile) return
+    private fun reclaimIdle(userId: String, dir: File): Draft? {
+        val busy = account(userId).busy
+        val occupied = synchronized(busy) { busy.toSet() }
         val idle = uploadsRoot(userId).listFiles()
-            ?.filter { file ->
-                file.isDirectory && file.name !in busyJobIds && File(file, MANIFEST).isFile
-            }
+            ?.filter { it.isDirectory && it.name !in occupied && File(it, MANIFEST).isFile }
             ?.maxByOrNull { it.lastModified() }
-            ?: return
-        draft.parentFile?.mkdirs()
-        if (draft.exists()) draft.deleteRecursively()
-        if (!idle.renameTo(draft)) {
-            idle.copyRecursively(draft, overwrite = true)
-            idle.deleteRecursively()
+            ?: return null
+        // 旧版本任务未写 requestId；在移出任务目录之前持久化原任务号。
+        val draft = checkNotNull(read(idle)).withRequestId(idle, idle.name).relocated(dir)
+        dir.parentFile?.mkdirs()
+        val orphan = retire(dir)
+        if (!idle.renameTo(dir)) {
+            orphan?.renameTo(dir)
+            error("无法恢复上传草稿")
         }
+        orphan?.deleteRecursively()
+        return draft
     }
 
     private fun directory(userId: String): File {
@@ -260,9 +311,39 @@ class MediaDraftStore @Inject constructor(
         return value.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "local" }.take(80)
     }
 
-    private val busyJobIds = mutableSetOf<String>()
-
     private companion object {
         const val MANIFEST = "manifest.json"
+    }
+}
+
+/** 去重键按提交内容继承，不能用相册地址判断：同一地址可能已经换了内容。 */
+internal fun MediaDraftStore.Draft?.requestIdFor(next: MediaDraftStore.Draft, jobId: String): String {
+    if (this == null || requestId.isBlank() || caption.trim() != next.caption.trim() ||
+        date != next.date || identities.size != next.identities.size
+    ) return jobId
+    for (index in identities.indices) {
+        val digest = identities[index].digest
+        if (digest.isBlank() || digest != next.identities[index].digest) return jobId
+    }
+    return requestId
+}
+
+internal fun writeDraftManifest(
+    manifest: File,
+    contents: String,
+    replace: (File, File) -> Unit = { from, to ->
+        Files.move(from.toPath(), to.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+    },
+) {
+    val temp = File.createTempFile("manifest-", ".tmp", manifest.parentFile)
+    try {
+        temp.outputStream().use { output ->
+            output.write(contents.toByteArray(Charsets.UTF_8))
+            output.fd.sync()
+        }
+        replace(temp, manifest)
+    } catch (error: Exception) {
+        mediaResult { temp.delete() }
+        throw error
     }
 }

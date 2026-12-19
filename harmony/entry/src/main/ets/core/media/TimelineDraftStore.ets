@@ -1,15 +1,10 @@
-/**
- * 新建时光的一份本地草稿。文件放在 filesDir，下次打开创建页直接恢复。
- */
 import { fileIo as fs } from '@kit.CoreFileKit'
 import type { common } from '@kit.AbilityKit'
 import { util } from '@kit.ArkTS'
 import { MediaFileInput } from '../model/Models'
 import { sha256File } from './MediaDigest'
-
-const IMAGE_MAX = 30 * 1024 * 1024
-const VIDEO_MAX = 200 * 1024 * 1024
-const READ_MAX = 80 * 1024 * 1024
+import { ensureDirectory, exists, MediaFileAccess, mediaSizeProblem, removeTemp, writeNewFile } from './MediaFileAccess'
+import { VideoThumb } from './VideoThumb'
 
 export class TimelineDraftSnapshot {
   caption: string = ''
@@ -26,319 +21,365 @@ interface DraftItemJson {
   previewName: string
   sourceUri: string
   contentDigest: string
+  sizeBytes: number
+}
+
+interface Manifest {
+  caption: string
+  date: string
+  items: DraftItemJson[]
+  requestId?: string
+}
+
+function safeId(value: string): string {
+  return (value || 'local').replace(/[^\w\-]/g, '_').slice(0, 80)
+}
+
+function validName(value: string): boolean {
+  return !!value && /^[\w.\-]+$/.test(value) && value !== '.' && value !== '..' && value !== 'manifest.json'
+}
+
+async function readManifest(dir: string): Promise<Manifest | null> {
+  const path = `${dir}/manifest.json`
+  if (!(await exists(path))) {
+    return null
+  }
+  try {
+    if ((await fs.stat(path)).size > 1024 * 1024) {
+      throw new Error('清单过大')
+    }
+    const doc = JSON.parse(await fs.readText(path)) as Manifest
+    if (!Array.isArray(doc.items) || doc.items.length > 20 || typeof doc.caption !== 'string' ||
+      typeof doc.date !== 'string' || (doc.requestId !== undefined && typeof doc.requestId !== 'string')) {
+      throw new Error('清单格式错误')
+    }
+    for (const item of doc.items) {
+      if (!validName(item.name) || (item.previewName && !validName(item.previewName))) {
+        throw new Error('文件名无效')
+      }
+    }
+    return doc
+  } catch (_e) {
+    throw new Error('无法读取上次草稿，请重试或放弃草稿')
+  }
+}
+
+async function commitManifest(dir: string, doc: Manifest): Promise<void> {
+  const temp = `${dir}/${util.generateRandomUUID()}.tmp`
+  try {
+    const encoded = new util.TextEncoder().encodeInto(JSON.stringify(doc))
+    const bytes = new ArrayBuffer(encoded.byteLength)
+    new Uint8Array(bytes).set(encoded)
+    await writeNewFile(temp, bytes)
+    await fs.rename(temp, `${dir}/manifest.json`)
+  } catch (_e) {
+    await removeTemp(temp)
+    throw new Error('草稿保存失败，请检查存储空间')
+  }
+}
+
+function sameContent(prev: Manifest, next: Manifest): boolean {
+  if (prev.caption !== next.caption || prev.date !== next.date || prev.items.length !== next.items.length) {
+    return false
+  }
+  for (let i = 0; i < prev.items.length; i++) {
+    const left = prev.items[i]
+    const right = next.items[i]
+    if (left.isVideo !== right.isVideo || left.mimeType !== right.mimeType ||
+      (left.contentDigest ? left.contentDigest !== right.contentDigest : left.name !== right.name)) {
+      return false
+    }
+  }
+  return true
+}
+
+function inputFor(dir: string, item: DraftItemJson): MediaFileInput {
+  const file = new MediaFileInput()
+  file.fileName = item.fileName || item.name
+  file.mimeType = item.mimeType || (item.isVideo ? 'video/mp4' : 'image/jpeg')
+  file.isVideo = !!item.isVideo
+  file.cachePath = `${dir}/${item.name}`
+  file.previewPath = item.previewName ? `${dir}/${item.previewName}` : file.cachePath
+  file.draftId = item.draftId || item.name
+  file.sourceUri = item.sourceUri || ''
+  file.contentDigest = item.contentDigest || ''
+  file.sizeBytes = item.sizeBytes || 0
+  return file
+}
+
+/** 已提交文件只读。新增项使用独立文件名，失败时只需回滚新增文件。 */
+async function stageItem(dir: string, source: MediaFileInput, previous: Manifest | null,
+  created: string[]): Promise<DraftItemJson> {
+  const size = await MediaFileAccess.size(source)
+  const existing = previous?.items.find((item: DraftItemJson) => source.cachePath === `${dir}/${item.name}`)
+  const name = existing ? existing.name : `${util.generateRandomUUID()}.${source.isVideo ? 'mp4' : 'jpg'}`
+  const path = `${dir}/${name}`
+  if (!existing) {
+    created.push(path)
+    await fs.copyFile(source.cachePath, path)
+    if ((await fs.stat(path)).size !== size) {
+      throw new Error('草稿文件复制不完整，请检查存储空间')
+    }
+  }
+  const digest = source.contentDigest || await sha256File(path)
+  let previewName = ''
+  if (source.isVideo) {
+    const preview = source.previewPath
+    const hasPreview = preview.length > 0 && preview !== source.cachePath && await exists(preview) &&
+      (await fs.stat(preview)).size > 0
+    if (hasPreview && existing && preview === `${dir}/${existing.previewName}`) {
+      previewName = existing.previewName
+    } else if (hasPreview && existing && preview === `${path}.recovered.jpg`) {
+      previewName = `${name}.recovered.jpg`
+    } else {
+      previewName = `${util.generateRandomUUID()}.cover.jpg`
+      const dest = `${dir}/${previewName}`
+      created.push(dest)
+      if (hasPreview) {
+        await fs.copyFile(preview, dest)
+        if ((await fs.stat(dest)).size !== (await fs.stat(preview)).size) {
+          throw new Error('视频封面复制不完整')
+        }
+      } else {
+        await writeNewFile(dest, await VideoThumb.extract(path))
+      }
+    }
+  }
+  return {
+    name: name, fileName: source.fileName, mimeType: source.mimeType, isVideo: source.isVideo,
+    draftId: source.draftId || name, previewName: previewName, sourceUri: source.sourceUri,
+    contentDigest: digest, sizeBytes: size,
+  }
+}
+
+/** 已提交后再清理；中断留下的临时文件在下次保存时一并回收。 */
+async function prune(dir: string, doc: Manifest): Promise<void> {
+  try {
+    const keep: string[] = ['manifest.json']
+    for (const item of doc.items) {
+      keep.push(item.name, item.previewName)
+    }
+    const names = await fs.listFile(dir)
+    for (const name of names) {
+      if (!keep.includes(name)) {
+        await removeTemp(`${dir}/${name}`)
+      }
+    }
+  } catch (_e) {
+    // 新清单已生效，不能将清理失败作为保存失败返回。
+  }
+}
+
+async function dropDirectory(dir: string): Promise<void> {
+  if (!(await exists(dir))) {
+    return
+  }
+  // 先整体移出可恢复命名空间，避免中断时读到半份草稿。
+  const trash = `${dir}.discarded`
+  if (await exists(trash)) {
+    await fs.rmdir(trash)
+  }
+  await fs.rename(dir, trash)
+  try { await fs.rmdir(trash) } catch (_e) {}
 }
 
 export class TimelineDraftStore {
-  private static busyIds: string[] = []
+  // 领用可能由 UIAbilityContext 发起，释放则可使用 ApplicationContext。
+  // 保留实际目录，不能假设模块级与应用级 filesDir 必定相同。
+  private static busy: Map<string, string> = new Map<string, string>()
+  private static queue: Promise<void> = Promise.resolve()
 
-  static load(context: common.UIAbilityContext, userId: string): TimelineDraftSnapshot | null {
-    TimelineDraftStore.reclaimIdle(context, userId)
-    const dir = TimelineDraftStore.directory(context, userId)
-    const manifestPath = `${dir}/manifest.json`
-    if (!fs.accessSync(manifestPath)) {
-      return null
-    }
-    let text = ''
-    let file: fs.File | null = null
-    try {
-      file = fs.openSync(manifestPath, fs.OpenMode.READ_ONLY)
-      const stat = fs.statSync(file.fd)
-      const buf = new ArrayBuffer(stat.size)
-      fs.readSync(file.fd, buf)
-      text = util.TextDecoder.create('utf-8', { ignoreBOM: true })
-        .decodeToString(new Uint8Array(buf), { stream: false })
-    } catch (_e) {
-      return null
-    } finally {
-      if (file !== null) {
-        fs.closeSync(file)
+  /** 目录交接、恢复、释放和保存共用一个串行边界，单次失败不阻塞后续重试。 */
+  private static run<T>(action: () => Promise<T>): Promise<T> {
+    const result = TimelineDraftStore.queue.then(action)
+    TimelineDraftStore.queue = result.then(() => {}, () => {})
+    return result
+  }
+
+  private static directory(context: common.UIAbilityContext, userId: string): string {
+    return `${context.filesDir}/timeline-draft/${safeId(userId)}`
+  }
+
+  private static jobs(context: common.Context, userId: string): string {
+    return `${context.filesDir}/timeline-upload/${safeId(userId)}`
+  }
+
+  static load(context: common.UIAbilityContext, userId: string): Promise<TimelineDraftSnapshot | null> {
+    return TimelineDraftStore.run<TimelineDraftSnapshot | null>(async (): Promise<TimelineDraftSnapshot | null> => {
+      const dir = TimelineDraftStore.directory(context, userId)
+      await TimelineDraftStore.reclaimIdle(dir, TimelineDraftStore.jobs(context, userId), userId)
+      const doc = await readManifest(dir)
+      if (!doc) {
+        return null
       }
-    }
-    let parsed: Record<string, Object> | null = null
-    try {
-      parsed = JSON.parse(text) as Record<string, Object>
-    } catch (_e) {
-      return null
-    }
-    const caption = `${parsed['caption'] ?? ''}`
-    const date = `${parsed['date'] ?? ''}`
-    const rawItems = parsed['items']
-    const items: DraftItemJson[] = Array.isArray(rawItems) ? rawItems as DraftItemJson[] : []
-    const files: MediaFileInput[] = []
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i]
-      if (!item.name || item.name.includes('/') || item.name.includes('..')) {
-        continue
+      const snapshot = new TimelineDraftSnapshot()
+      snapshot.caption = doc.caption
+      snapshot.date = doc.date
+      for (const item of doc.items) {
+        const file = inputFor(dir, item)
+        if (!(await exists(file.cachePath))) {
+          throw new Error('草稿中的媒体已丢失，请重试或放弃草稿')
+        }
+        const size = (await fs.stat(file.cachePath)).size
+        if (size <= 0 || (file.sizeBytes > 0 && size !== file.sizeBytes)) {
+          throw new Error('草稿文件不完整，请重试或放弃草稿')
+        }
+        file.sizeBytes = size
+        if (!file.contentDigest) {
+          file.contentDigest = await sha256File(file.cachePath)
+        }
+        if (file.isVideo && (file.previewPath === file.cachePath || !(await exists(file.previewPath)) ||
+          (await fs.stat(file.previewPath)).size === 0)) {
+          const preview = `${file.cachePath}.recovered.jpg`
+          try {
+            if (!(await exists(preview)) || (await fs.stat(preview)).size <= 0) {
+              await writeNewFile(preview, await VideoThumb.extract(file.cachePath))
+            }
+            file.previewPath = preview
+          } catch (_e) {
+            // 保留视频供用户删除或重试，提交前会再次生成并报告失败。
+            file.previewPath = ''
+          }
+        }
+        snapshot.files.push(file)
       }
-      const path = `${dir}/${item.name}`
-      if (!fs.accessSync(path)) {
-        continue
-      }
-      const input = new MediaFileInput()
-      input.fileName = item.fileName || item.name
-      input.mimeType = item.mimeType || 'image/jpeg'
-      input.isVideo = !!item.isVideo
-      input.cachePath = path
-      input.draftId = item.draftId || item.name
-      input.sourceUri = item.sourceUri || ''
-      input.contentDigest = item.contentDigest && item.contentDigest.length > 0
-        ? item.contentDigest
-        : sha256File(path)
-      const preview = item.previewName ? `${dir}/${item.previewName}` : ''
-      input.previewPath = preview.length > 0 && fs.accessSync(preview) ? preview : path
-      input.data = TimelineDraftStore.readBytes(path)
-      files.push(input)
-    }
-    if (caption.trim().length === 0 && files.length === 0) {
-      TimelineDraftStore.discard(context, userId)
-      return null
-    }
-    const snapshot = new TimelineDraftSnapshot()
-    snapshot.caption = caption
-    snapshot.date = date
-    snapshot.files = files
-    return snapshot
+      return snapshot
+    })
   }
 
   static save(context: common.UIAbilityContext, userId: string, caption: string, date: string,
-    files: MediaFileInput[]): void {
-    const trimmed = caption.trim()
-    if (trimmed.length === 0 && files.length === 0) {
-      TimelineDraftStore.discard(context, userId)
-      return
-    }
-    const dir = TimelineDraftStore.directory(context, userId)
-    TimelineDraftStore.ensureDir(dir)
-    const items: DraftItemJson[] = []
-    const keep: string[] = ['manifest.json']
-    for (let i = 0; i < files.length; i++) {
-      const source = files[i]
-      const storedName = TimelineDraftStore.storedName(source, i)
-      const dest = `${dir}/${storedName}`
-      if (source.cachePath !== dest) {
-        if (source.cachePath.length > 0 && fs.accessSync(source.cachePath)) {
-          TimelineDraftStore.copyOver(source.cachePath, dest)
-          source.cachePath = dest
-        }
+    files: MediaFileInput[]): Promise<MediaFileInput[]> {
+    return TimelineDraftStore.run<MediaFileInput[]>(async (): Promise<MediaFileInput[]> => {
+      const dir = TimelineDraftStore.directory(context, userId)
+      const doc: Manifest = { caption: caption.trim(), date: date, items: [] }
+      if (!doc.caption && !files.length) {
+        await dropDirectory(dir)
+        return []
       }
-      let previewName = ''
-      if (source.previewPath.length > 0 && source.previewPath !== source.cachePath &&
-        fs.accessSync(source.previewPath)) {
-        previewName = `preview_${storedName}.jpg`
-        const previewDest = `${dir}/${previewName}`
-        if (source.previewPath !== previewDest) {
-          TimelineDraftStore.copyOver(source.previewPath, previewDest)
-          source.previewPath = previewDest
-        }
-        keep.push(previewName)
+      if (files.length > 20) {
+        throw new Error('最多选择 20 项')
       }
-      keep.push(storedName)
-      const digest = source.contentDigest.length > 0 ? source.contentDigest : sha256File(dest)
-      source.contentDigest = digest
-      items.push({
-        name: storedName,
-        fileName: source.fileName,
-        mimeType: source.mimeType,
-        isVideo: source.isVideo,
-        draftId: source.draftId.length > 0 ? source.draftId : storedName,
-        previewName: previewName,
-        sourceUri: source.sourceUri,
-        contentDigest: digest,
-      })
-    }
-    try {
-      const names = fs.listFileSync(dir)
-      for (let i = 0; i < names.length; i++) {
-        if (keep.indexOf(names[i]) < 0) {
-          fs.unlinkSync(`${dir}/${names[i]}`)
+      await ensureDirectory(dir)
+      const previous = await readManifest(dir)
+      const created: string[] = []
+      try {
+        for (const source of files) {
+          doc.items.push(await stageItem(dir, source, previous, created))
         }
+        if (previous && previous.requestId && sameContent(previous, doc)) {
+          doc.requestId = previous.requestId
+        }
+        await commitManifest(dir, doc)
+      } catch (e) {
+        for (const path of created) {
+          await removeTemp(path)
+        }
+        throw new Error(e instanceof Error && /[\u4e00-\u9fff]/.test(e.message) ?
+          e.message : '草稿保存失败，请检查存储空间后重试')
       }
-    } catch (_e) {
-      // directory may be new
-    }
-    const body = JSON.stringify({ caption: trimmed, date: date, items: items })
-    const manifest = fs.openSync(`${dir}/manifest.json`, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC)
-    try {
-      fs.writeSync(manifest.fd, new util.TextEncoder().encodeInto(body).buffer)
-    } finally {
-      fs.closeSync(manifest)
-    }
+      await prune(dir, doc)
+      for (const source of files) {
+        await MediaFileAccess.removePicked(source)
+      }
+      return doc.items.map((item: DraftItemJson) => inputFor(dir, item))
+    })
   }
 
   static adopt(context: common.UIAbilityContext, userId: string, jobId: string,
-    files: MediaFileInput[]): boolean {
-    const src = TimelineDraftStore.directory(context, userId)
-    if (!fs.accessSync(`${src}/manifest.json`)) {
-      return false
-    }
-    const dest = TimelineDraftStore.jobDirectory(context, userId, jobId)
-    const parent = dest.substring(0, dest.lastIndexOf('/'))
-    TimelineDraftStore.ensureDir(parent)
-    fs.renameSync(src, dest)
-    for (let i = 0; i < files.length; i++) {
-      files[i].cachePath = TimelineDraftStore.retarget(files[i].cachePath, src, dest)
-      files[i].previewPath = TimelineDraftStore.retarget(files[i].previewPath, src, dest)
-    }
-    TimelineDraftStore.busyIds.push(TimelineDraftStore.safeId(jobId))
-    return true
-  }
-
-  static release(context: common.UIAbilityContext, userId: string, jobId: string): void {
-    const safe = TimelineDraftStore.safeId(jobId)
-    const kept: string[] = []
-    for (let i = 0; i < TimelineDraftStore.busyIds.length; i++) {
-      if (TimelineDraftStore.busyIds[i] !== safe) {
-        kept.push(TimelineDraftStore.busyIds[i])
+    files: MediaFileInput[]): Promise<string> {
+    return TimelineDraftStore.run<string>(async (): Promise<string> => {
+      const src = TimelineDraftStore.directory(context, userId)
+      const doc = await readManifest(src)
+      if (!jobId.trim() || !doc || !files.length || doc.items.length !== files.length) {
+        throw new Error('草稿未保存，请重试')
       }
-    }
-    TimelineDraftStore.busyIds = kept
-    TimelineDraftStore.removeDir(TimelineDraftStore.jobDirectory(context, userId, jobId))
+      for (let i = 0; i < files.length; i++) {
+        const item = doc.items[i]
+        if (files[i].cachePath !== `${src}/${item.name}` || files[i].contentDigest !== item.contentDigest ||
+          await MediaFileAccess.size(files[i]) !== item.sizeBytes) {
+          throw new Error('草稿已变化，请重新保存')
+        }
+      }
+      const root = TimelineDraftStore.jobs(context, userId)
+      const dest = `${root}/${safeId(jobId)}`
+      await ensureDirectory(root)
+      if (await exists(dest)) {
+        throw new Error('上传任务已存在，请重试')
+      }
+      const requestId = doc.requestId?.trim() || jobId
+      if (doc.requestId !== requestId) {
+        doc.requestId = requestId
+        await commitManifest(src, doc)
+      }
+      try {
+        await fs.rename(src, dest)
+      } catch (_e) {
+        throw new Error('无法创建上传任务，草稿已保留，请重试')
+      }
+      TimelineDraftStore.busy.set(`${safeId(userId)}/${safeId(jobId)}`, dest)
+      for (let i = 0; i < files.length; i++) {
+        const item = doc.items[i]
+        files[i].cachePath = `${dest}/${item.name}`
+        files[i].previewPath = item.previewName ? `${dest}/${item.previewName}` : files[i].cachePath
+      }
+      return requestId
+    })
   }
 
-  private static reclaimIdle(context: common.UIAbilityContext, userId: string): void {
-    const draft = TimelineDraftStore.directory(context, userId)
-    if (fs.accessSync(`${draft}/manifest.json`)) {
-      return
-    }
-    const root = `${context.filesDir}/timeline-upload/${TimelineDraftStore.safeId(userId)}`
-    let names: string[] = []
-    try {
-      names = fs.listFileSync(root)
-    } catch (_e) {
+  static markIdle(_context: common.Context, userId: string, jobId: string): void {
+    TimelineDraftStore.busy.delete(`${safeId(userId)}/${safeId(jobId)}`)
+  }
+
+  static release(context: common.Context, userId: string, jobId: string): Promise<void> {
+    return TimelineDraftStore.run<void>(async (): Promise<void> => {
+      const key = `${safeId(userId)}/${safeId(jobId)}`
+      const dir = TimelineDraftStore.busy.get(key) ?? `${TimelineDraftStore.jobs(context, userId)}/${safeId(jobId)}`
+      await dropDirectory(dir)
+      TimelineDraftStore.busy.delete(key)
+    })
+  }
+
+  private static async reclaimIdle(draft: string, root: string, userId: string): Promise<void> {
+    if (await exists(`${draft}/manifest.json`) || !(await exists(root))) {
       return
     }
     let newest = ''
     let newestTime = -1
-    for (let i = 0; i < names.length; i++) {
-      const name = names[i]
-      if (TimelineDraftStore.busyIds.indexOf(name) >= 0) {
-        continue
-      }
+    for (const name of await fs.listFile(root)) {
       const dir = `${root}/${name}`
-      if (!fs.accessSync(`${dir}/manifest.json`)) {
+      if (name.endsWith('.discarded')) {
+        try { await fs.rmdir(dir) } catch (_e) {}
         continue
       }
-      const stat = fs.statSync(dir)
-      if (stat.mtime > newestTime) {
-        newestTime = stat.mtime
-        newest = dir
+      if (safeId(name) !== name || TimelineDraftStore.busy.has(`${safeId(userId)}/${name}`) ||
+        !(await exists(`${dir}/manifest.json`))) {
+        continue
+      }
+      const time = (await fs.stat(dir)).mtime
+      if (time > newestTime) {
+        newestTime = time
+        newest = name
       }
     }
-    if (newest.length === 0) {
+    if (!newest) {
       return
     }
-    TimelineDraftStore.ensureDir(draft.substring(0, draft.lastIndexOf('/')))
-    fs.renameSync(newest, draft)
+    const job = `${root}/${newest}`
+    const doc = await readManifest(job)
+    if (doc && !doc.requestId) {
+      doc.requestId = newest
+      await commitManifest(job, doc)
+    }
+    await ensureDirectory(draft.substring(0, draft.lastIndexOf('/')))
+    await dropDirectory(draft)
+    await fs.rename(job, draft)
   }
 
-  static discard(context: common.UIAbilityContext, userId: string): void {
-    const dir = TimelineDraftStore.directory(context, userId)
-    try {
-      const names = fs.listFileSync(dir)
-      for (let i = 0; i < names.length; i++) {
-        fs.unlinkSync(`${dir}/${names[i]}`)
-      }
-      fs.rmdirSync(dir)
-    } catch (_e) {
-      // already gone
-    }
+  static discard(context: common.UIAbilityContext, userId: string): Promise<void> {
+    return TimelineDraftStore.run<void>(() => dropDirectory(TimelineDraftStore.directory(context, userId)))
   }
 
   static problem(file: MediaFileInput): string | null {
-    let size = file.data.byteLength
-    if (size <= 0 && file.cachePath.length > 0 && fs.accessSync(file.cachePath)) {
-      const stat = fs.statSync(file.cachePath)
-      size = stat.size
-    }
-    const limit = file.isVideo ? VIDEO_MAX : IMAGE_MAX
-    if (size > limit) {
-      return file.isVideo ? '视频不能超过 200 MB' : '图片不能超过 30 MB'
-    }
-    return null
-  }
-
-  private static storedName(file: MediaFileInput, index: number): string {
-    const id = file.draftId.length > 0 ? file.draftId : `${index}`
-    const safe = id.replace(/[^\w.\-]/g, '_').slice(0, 80)
-    const ext = file.isVideo ? 'mp4' : 'jpg'
-    return `${safe}.${ext}`
-  }
-
-  /** mkdirSync 在目录已存在时抛 13900015，选图后再次保存会因此崩溃。 */
-  private static ensureDir(dir: string): void {
-    if (fs.accessSync(dir)) {
-      return
-    }
-    try {
-      fs.mkdirSync(dir, true)
-    } catch (e) {
-      if (!fs.accessSync(dir)) {
-        const message = e instanceof Error ? e.message : '无法创建草稿目录'
-        throw new Error(message)
-      }
-    }
-  }
-
-  /** 目标已存在时先删再拷，避免第二次保存撞上 File exists。 */
-  private static copyOver(src: string, dest: string): void {
-    if (src === dest) {
-      return
-    }
-    if (fs.accessSync(dest)) {
-      fs.unlinkSync(dest)
-    }
-    fs.copyFileSync(src, dest)
-  }
-
-  private static directory(context: common.UIAbilityContext, userId: string): string {
-    return `${context.filesDir}/timeline-draft/${TimelineDraftStore.safeId(userId)}`
-  }
-
-  private static jobDirectory(context: common.UIAbilityContext, userId: string, jobId: string): string {
-    return `${context.filesDir}/timeline-upload/${TimelineDraftStore.safeId(userId)}/${TimelineDraftStore.safeId(jobId)}`
-  }
-
-  private static safeId(value: string): string {
-    const safe = (value || 'local').replace(/[^\w\-]/g, '_').slice(0, 80)
-    return safe.length > 0 ? safe : 'local'
-  }
-
-  private static retarget(path: string, from: string, to: string): string {
-    if (path.startsWith(from)) {
-      return `${to}${path.substring(from.length)}`
-    }
-    return path
-  }
-
-  private static removeDir(dir: string): void {
-    try {
-      const names = fs.listFileSync(dir)
-      for (let i = 0; i < names.length; i++) {
-        fs.unlinkSync(`${dir}/${names[i]}`)
-      }
-      fs.rmdirSync(dir)
-    } catch (_e) {
-      // already gone
-    }
-  }
-
-  private static readBytes(path: string): ArrayBuffer {
-    let file: fs.File | null = null
-    try {
-      file = fs.openSync(path, fs.OpenMode.READ_ONLY)
-      const stat = fs.statSync(file.fd)
-      if (stat.size <= 0 || stat.size > READ_MAX) {
-        return new ArrayBuffer(0)
-      }
-      const buf = new ArrayBuffer(stat.size)
-      fs.readSync(file.fd, buf)
-      return buf
-    } catch (_e) {
-      return new ArrayBuffer(0)
-    } finally {
-      if (file !== null) {
-        fs.closeSync(file)
-      }
-    }
+    return mediaSizeProblem(file.sizeBytes || file.data.byteLength, file.isVideo)
   }
 }

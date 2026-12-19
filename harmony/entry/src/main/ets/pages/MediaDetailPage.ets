@@ -26,6 +26,11 @@ struct MediaDetailPage {
   @State heroHeight: number = 480
   private vm: AppViewModel = AppViewModel.getInstance()
   private mediaId: string = ''
+  private requestVersion: number = 0
+  private owner: string = ''
+  private ownerEpoch: number = -1
+  private videoController: VideoController = new VideoController()
+  private openingEdit: boolean = false
 
   aboutToAppear(): void {
     this.mood = this.vm.data.linked ? CoupleMood : SoleilMood
@@ -37,20 +42,40 @@ struct MediaDetailPage {
     }
     const params = AppNav.params<MediaDetailParams>()
     this.mediaId = params?.mediaId ?? ''
-    if (this.mediaId.length > 0) {
-      this.loadMedia()
+    this.owner = this.vm.data.user?.id ?? ''
+    this.ownerEpoch = this.vm.sessionEpoch
+  }
+
+  onPageShow(): void {
+    this.openingEdit = false
+    if (this.mediaId.length > 0 && this.current(this.requestVersion)) {
+      void this.loadMedia()
     } else {
+      this.mediaItem = null
+      this.assets = []
+      this.closeLightbox()
       this.loading = false
     }
   }
 
-  onPageShow(): void {
-    if (!this.loading && this.mediaId.length > 0) {
-      void this.loadMedia()
+  onPageHide(): void {
+    this.requestVersion++
+    if (this.assets[this.lightboxIndex]?.type === MediaType.VIDEO) {
+      try { this.videoController.pause() } catch (_e) { this.closeLightbox() }
     }
   }
 
+  aboutToDisappear(): void {
+    this.requestVersion++
+  }
+
+  private current(version: number): boolean {
+    return version === this.requestVersion && this.ownerEpoch === this.vm.sessionEpoch &&
+      this.owner === (this.vm.data.user?.id ?? '')
+  }
+
   async loadMedia(): Promise<void> {
+    const version = ++this.requestVersion
     let found = this.vm.consumePendingOpenMedia(this.mediaId)
     if (!found) {
       found = this.vm.data.media.find((m: MediaItem) => m.id === this.mediaId) ?? null
@@ -59,7 +84,12 @@ struct MediaDetailPage {
     if (!found) {
       found = await this.vm.fetchMediaDetail(this.mediaId)
     }
+    if (!this.current(version)) {
+      return
+    }
     if (!found) {
+      this.mediaItem = null
+      this.assets = []
       this.loading = false
       return
     }
@@ -67,12 +97,17 @@ struct MediaDetailPage {
     this.assets = MediaItem.sortedAssets(found)
     try {
       const signed = await this.vm.openMediaDetail(found)
+      if (!this.current(version)) {
+        return
+      }
       this.mediaItem = signed
       this.assets = MediaItem.sortedAssets(signed)
     } catch (_e) {
       // Keep thumbnail/preview URLs — same as Android fallback
     }
-    this.loading = false
+    if (this.current(version)) {
+      this.loading = false
+    }
   }
 
   private titleText(): string {
@@ -137,7 +172,7 @@ struct MediaDetailPage {
     if (part.url && part.url.length > 0) {
       return part.url
     }
-    return MediaItem.partUrl(part)
+    return part.type === MediaType.VIDEO ? '' : MediaItem.partUrl(part)
   }
 
   private openLightbox(index: number): void {
@@ -152,6 +187,10 @@ struct MediaDetailPage {
   }
 
   private openEdit(): void {
+    if (this.openingEdit || !this.mediaItem) {
+      return
+    }
+    this.openingEdit = true
     AppNav.pushMediaEdit(this.mediaId)
   }
 
@@ -495,6 +534,7 @@ struct MediaDetailPage {
         Video({
           src: this.assetFull(part),
           previewUri: this.assetPreview(part),
+          controller: this.videoController,
         })
           .width('100%')
           .aspectRatio(16 / 9)

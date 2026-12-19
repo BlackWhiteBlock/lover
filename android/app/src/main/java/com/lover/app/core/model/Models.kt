@@ -223,6 +223,8 @@ data class AppState(
     /** 已播过「单身→恋爱」主题转场的 coupleLinkId（每段关系只播一次） */
     val coupleThemeRevealShownLinkId: String? = null,
     @Transient val sessionLoaded: Boolean = false,
+    /** 仅在登录身份切换时递增；令牌续期不让在途任务失效。 */
+    @Transient val sessionEpoch: Long = 0,
 )
 
 @Serializable data class SendSmsRequest(val phone: String)

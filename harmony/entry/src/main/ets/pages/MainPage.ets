@@ -1,7 +1,7 @@
 /**
  * Main shell — 5-tab capsule nav aligned with Android MainScreen.
  */
-import { AppNav } from '../core/nav/AppNav'
+import { AppNav, AppDialog, finishAction } from '../core/nav/AppNav'
 import { AppViewModel, MainTab, PendingMediaUpload } from '../core/data/AppViewModel'
 import { CoupleMood, SoleilMood, Colors, FontSizes, Radii } from '../core/design/Theme'
 import type { MoodPalette } from '../core/design/Theme'
@@ -63,9 +63,16 @@ const LETTER_HISTORY_FILTERS: LetterHistoryFilterOption[] = [
   new LetterHistoryFilterOption(LetterHistoryFilter.CAPSULE, '时间胶囊', 'capsule'),
 ]
 
+function incomingBinds(vm: AppViewModel): IncomingBindRequest[] {
+  if (vm.data.linked) return []
+  const list = vm.data.pendingIncomingBinds ?? []
+  return list.length > 0 ? list : (vm.data.couple?.pendingIncomingBinds ?? [])
+}
+
 @Entry
 @Component
 struct MainPage {
+  @Provide mainVisible: boolean = false
   @State currentIndex: number = 0
   @State mood: MoodPalette = CoupleMood
   @State uiEpoch: number = 0
@@ -81,6 +88,7 @@ struct MainPage {
   @State sessionUserId: string = ''
   @State postponedBindIds: string[] = []
   @State bindPromptLabel: string = ''
+  private bindPromptId: string = ''
   @State showBindPrompt: boolean = false
   @State ballX: number = 0
   @State ballY: number = 0
@@ -93,6 +101,10 @@ struct MainPage {
   private ballStartX: number = 0
   private ballStartY: number = 0
   private glowLooping: boolean = false
+  private glowEpoch: number = 0
+  private redirecting: boolean = false
+  @State redirectFailed: boolean = false
+  private disposed: boolean = false
   private vm: AppViewModel = AppViewModel.getInstance()
   private syncTimer: number = -1
 
@@ -103,19 +115,27 @@ struct MainPage {
     if ((this.vm.selectedTab as number) >= 0 && (this.vm.selectedTab as number) <= 4) {
       this.currentIndex = this.vm.selectedTab as number
     }
-    this.startSyncTimer()
   }
 
   /** 从 AvatarEditPage 等子页返回时 aboutToAppear 不一定再触发，用 onPageShow 拉最新状态 */
   onPageShow(): void {
-    this.syncFromVm()
+    this.mainVisible = true
     this.startSyncTimer()
     // 从去哪玩返回时刷新邀约列表，首页才能轮播到刚发出或刚取消的卡
     this.vm.bumpUi()
     this.syncFromVm()
   }
 
+  onPageHide(): void {
+    this.mainVisible = false
+    this.glowLooping = false
+    this.glowEpoch++
+    this.stopSyncTimer()
+  }
+
   aboutToDisappear(): void {
+    this.disposed = true
+    this.glowLooping = false
     this.stopSyncTimer()
   }
 
@@ -135,7 +155,9 @@ struct MainPage {
       return
     }
     this.syncTimer = setInterval(() => {
+      if (!this.mainVisible) return
       if (this.uiEpoch !== this.vm.uiEpoch ||
+        !this.vm.data.accessToken ||
         this.uploadEpoch !== this.vm.uploadEpoch ||
         this.errorMessage !== this.vm.errorMessage ||
         this.successMessage !== this.vm.successMessage ||
@@ -154,6 +176,19 @@ struct MainPage {
   }
 
   syncFromVm(): void {
+    // 退出、注销、会话失效统一由栈顶主页处理，子组件的异步回调不替换其他页面。
+    if (this.mainVisible && !this.vm.data.accessToken) {
+      if (!this.redirecting && !this.redirectFailed) {
+        this.redirecting = true
+        finishAction(AppNav.replaceChecked('pages/AuthPage').then((ok: boolean) => {
+          if (!ok && !this.disposed) {
+            this.redirecting = false
+            this.redirectFailed = true
+          }
+        }))
+      }
+      return
+    }
     this.uiEpoch = this.vm.uiEpoch
     this.uploadEpoch = this.vm.uploadEpoch
     const uid = this.vm.data.user?.id ?? ''
@@ -182,24 +217,9 @@ struct MainPage {
     }
   }
 
-  private incomingBind(): IncomingBindRequest | null {
-    if (this.vm.data.linked) {
-      return null
-    }
-    const list = this.vm.data.pendingIncomingBinds
-    if (list.length > 0 && list[0].id.length > 0) {
-      return list[0]
-    }
-    const fromCouple = this.vm.data.couple?.pendingIncomingBinds ?? []
-    if (fromCouple.length > 0 && fromCouple[0].id.length > 0) {
-      return fromCouple[0]
-    }
-    return null
-  }
-
   private refreshBindPrompt(): void {
-    const incoming = this.incomingBind()
-    if (!incoming || this.currentIndex === (MainTab.PROFILE as number)) {
+    const incoming = incomingBinds(this.vm)[0]
+    if (!incoming?.id || this.currentIndex === (MainTab.PROFILE as number)) {
       this.showBindPrompt = false
       this.bindPromptLabel = ''
       return
@@ -208,28 +228,20 @@ struct MainPage {
       this.showBindPrompt = false
       return
     }
+    this.bindPromptId = incoming.id
     this.bindPromptLabel = bindInviterLabel(incoming.requesterNickname, incoming.requesterPhone)
     this.showBindPrompt = true
   }
 
   private postponeIncoming(): void {
-    const incoming = this.incomingBind()
-    if (!incoming) {
-      this.showBindPrompt = false
-      return
-    }
-    if (this.postponedBindIds.indexOf(incoming.id) < 0) {
-      const next: string[] = []
-      for (let i = 0; i < this.postponedBindIds.length; i++) {
-        next.push(this.postponedBindIds[i])
-      }
-      next.push(incoming.id)
-      this.postponedBindIds = next
+    if (this.bindPromptId && this.postponedBindIds.indexOf(this.bindPromptId) < 0) {
+      this.postponedBindIds = [...this.postponedBindIds, this.bindPromptId]
     }
     this.showBindPrompt = false
   }
 
   private finishReveal(): void {
+    if (this.disposed || !this.mainVisible) return
     const id = this.revealLinkId
     this.revealVisible = false
     this.revealLinkId = ''
@@ -294,8 +306,9 @@ struct MainPage {
   }
 
   private syncGlow(): void {
-    if (!this.incomingOuting()) {
+    if (!this.mainVisible || this.currentIndex !== MainTab.HOME || !this.incomingOuting()) {
       this.glowLooping = false
+      this.glowEpoch++
       this.glowAlpha = 0
       this.glowScale = 1
       return
@@ -315,11 +328,12 @@ struct MainPage {
     }
     this.glowScale = 1
     this.glowAlpha = 0.55
+    const epoch = this.glowEpoch
     this.getUIContext().animateTo({
       duration: 1400,
       curve: Curve.EaseInOut,
       onFinish: (): void => {
-        this.runGlow()
+        if (this.glowLooping && epoch === this.glowEpoch) this.runGlow()
       },
     }, () => {
       this.glowScale = 1.48
@@ -578,10 +592,7 @@ struct MainPage {
                 .backgroundColor(this.mood.soft)
                 .fontColor(Colors.white)
                 .borderRadius(Radii.small)
-                .onClick(async () => {
-                  await this.vm.saveTogetherDate(this.togetherDraft)
-                  this.syncFromVm()
-                })
+                .onClick(() => finishAction(this.vm.saveTogetherDate(this.togetherDraft)))
             }
             .width('100%')
           }
@@ -641,11 +652,24 @@ struct MainPage {
         .backgroundColor('rgba(0,0,0,0.35)')
       }
 
-      if (this.revealVisible) {
+      if (this.revealVisible && this.mainVisible) {
         ThemeTransitionOverlay({
           visible: true,
           onComplete: () => this.finishReveal(),
         })
+      }
+      if (this.redirectFailed) {
+        Column({ space: 16 }) {
+          Text('打开页面失败，请重试').fontColor(Colors.stone)
+          Button('重试').backgroundColor(this.mood.soft).onClick(() => {
+            this.redirectFailed = false
+            this.syncFromVm()
+          })
+        }
+        .width('100%')
+        .height('100%')
+        .justifyContent(FlexAlign.Center)
+        .backgroundColor(Colors.warmBackground)
       }
     }
     .width('100%')
@@ -672,6 +696,7 @@ struct MainPage {
 
 @Component
 struct HomeTabContent {
+  @Consume @Watch('onVisibility') mainVisible: boolean
   @Prop mood: MoodPalette
   @Prop @Watch('onEpoch') uiEpoch: number
   @Prop fontEpoch: number = 0
@@ -679,14 +704,14 @@ struct HomeTabContent {
   onGoProfile: () => void = () => {}
   @State mediaPreview: MediaItem[] = []
   // 首页邀约轮播（对齐安卓 MainScreen）：多条待回应 5s 自动翻页 + 圆点；acceptedFlash 停留 2.5s
-  @State invites: OutingInvite[] = []
-  @State renderedInvites: OutingInvite[] = []
   @State shownInvites: OutingInvite[] = []
   @State acceptedFlash: OutingInvite | null = null
   @State page: number = 0
   @State inviteSlot: number = 0
   @State outingBusy: boolean = false
   private lastOutingStatus: string = ''
+  private lastOutingId: string = ''
+  private disposed: boolean = false
   private flashTimer: number = -1
   private vm: AppViewModel = AppViewModel.getInstance()
 
@@ -695,6 +720,18 @@ struct HomeTabContent {
   }
 
   aboutToDisappear(): void {
+    this.disposed = true
+    this.stopFlash()
+  }
+
+  onVisibility(): void {
+    if (!this.mainVisible) {
+      this.stopFlash()
+      this.acceptedFlash = null
+    }
+  }
+
+  private stopFlash(): void {
     if (this.flashTimer >= 0) {
       clearTimeout(this.flashTimer)
       this.flashTimer = -1
@@ -705,17 +742,11 @@ struct HomeTabContent {
 
   reload(): void {
     this.mediaPreview = this.vm.data.media.slice(0, 8)
-    const pendings = this.vm.data.pendingOutings
-    this.invites = [...pendings]
-    // 退出动画期间保留最后一帧邀请列表，避免收起过程中内容空掉（对齐安卓 renderedInvites）
-    if (pendings.length > 0) {
-      this.renderedInvites = [...pendings]
-    }
-    const shown = this.displayInvites().length
+    this.shownInvites = [...this.vm.data.pendingOutings]
+    const shown = this.shownInvites.length
     if (this.page >= shown) {
       this.page = Math.max(0, shown - 1)
     }
-    this.shownInvites = this.displayInvites()
     this.syncFlash()
   }
 
@@ -730,24 +761,19 @@ struct HomeTabContent {
     }
   }
 
-  private displayInvites(): OutingInvite[] {
-    if (this.acceptedFlash !== null && this.invites.length === 0) {
-      return []
-    }
-    return this.invites.length === 0 ? this.renderedInvites : this.invites
-  }
-
   /** 仅在 pending→accepted 跳变时触发成功条，避免重进首页重复闪现（对齐安卓）。 */
   private syncFlash(): void {
     const outing = this.vm.data.currentOuting
     const previous = this.lastOutingStatus
+    const previousId = this.lastOutingId
+    this.lastOutingId = outing?.id ?? ''
     this.lastOutingStatus = outing !== null ? outing.status : ''
-    if (outing !== null && outing.status === 'accepted' && previous === 'pending') {
+    if (this.mainVisible && outing !== null && outing.id === previousId &&
+      outing.status === 'accepted' && previous === 'pending') {
       this.acceptedFlash = outing
-      if (this.flashTimer >= 0) {
-        clearTimeout(this.flashTimer)
-      }
+      this.stopFlash()
       this.flashTimer = setTimeout(() => {
+        if (this.disposed || !this.mainVisible) return
         this.acceptedFlash = null
         this.flashTimer = -1
       }, 2500)
@@ -765,17 +791,24 @@ struct HomeTabContent {
     return null
   }
 
-  private act(work: () => Promise<void>): void {
-    if (this.outingBusy) {
+  private act(id: string, work: () => Promise<void>): void {
+    if (this.outingBusy || !this.mainVisible || this.disposed || !id ||
+      !this.vm.data.pendingOutings.some((pending: OutingInvite) => pending.id === id)) {
       return
     }
     this.outingBusy = true
-    work().then(() => {
-      this.outingBusy = false
+    finishAction(this.runOuting(work))
+  }
+
+  private async runOuting(work: () => Promise<void>): Promise<void> {
+    try {
+      await work()
       this.vm.bumpUi()
-    }).catch(() => {
-      this.outingBusy = false
-    })
+    } catch (e) {
+      if (!this.disposed && this.mainVisible) AppDialog.toast(e instanceof Error ? e.message : '操作失败')
+    } finally {
+      if (!this.disposed) this.outingBusy = false
+    }
   }
 
   @Builder
@@ -791,9 +824,9 @@ struct HomeTabContent {
         ? (this.vm.data.user?.avatarUrl ?? '')
         : (this.partner()?.avatarUrl ?? ''),
       busy: this.outingBusy,
-      onAccept: () => { this.act(() => this.vm.repository.acceptOuting(invite.id)) },
-      onDecline: () => { this.act(() => this.vm.repository.declineOuting(invite.id)) },
-      onCancel: () => { this.act(() => this.vm.repository.cancelOuting(invite.id)) },
+      onAccept: () => { this.act(invite.id, () => this.vm.repository.acceptOuting(invite.id)) },
+      onDecline: () => { this.act(invite.id, () => this.vm.repository.declineOuting(invite.id)) },
+      onCancel: () => { this.act(invite.id, () => this.vm.repository.cancelOuting(invite.id)) },
       onOpen: () => { AppNav.push('pages/OutingPage') },
       onMeasured: (height: number) => { this.noteInviteHeight(height) },
     })
@@ -815,7 +848,9 @@ struct HomeTabContent {
         if (this.shownInvites.length > 0 || this.acceptedFlash !== null) {
           Column({ space: 8 }) {
             if (this.shownInvites.length === 1) {
-              this.inviteCard(this.shownInvites[0])
+              ForEach(this.shownInvites, (invite: OutingInvite) => {
+                this.inviteCard(invite)
+              }, (invite: OutingInvite) => invite.id)
             } else if (this.shownInvites.length > 1) {
               // 用状态数组驱动 Swiper，并交给组件自己每 5 秒翻页。不要用 index 把页码钉在 0。
               Swiper() {
@@ -823,7 +858,7 @@ struct HomeTabContent {
                   this.inviteCard(invite)
                 }, (invite: OutingInvite) => invite.id)
               }
-              .autoPlay(true)
+              .autoPlay(this.mainVisible)
               .interval(5000)
               .duration(900)
               .loop(true)
@@ -952,7 +987,7 @@ struct TimelineTabContent {
           years: this.years,
           selectedYear: this.selectedYear,
           onYearSelected: (year: number | null) => {
-            void this.vm.setMediaYearFilter(year)
+            finishAction(this.vm.setMediaYearFilter(year))
           },
         })
       }
@@ -982,7 +1017,7 @@ struct TimelineTabContent {
           pendingUploads: this.pendingUploads,
           pendingOutings: this.pendingOutings,
           hasMore: this.hasMore,
-          onLoadMore: () => this.vm.loadMoreMedia(),
+          onLoadMore: () => finishAction(this.vm.loadMoreMedia()),
           onRetryUpload: (id: string) => {
             this.vm.retryTimelineUpload(id)
             this.reload()
@@ -1033,7 +1068,7 @@ struct TimelineTabContent {
         AppNav.pushMediaDetail(item.id)
       },
       onMarkAllRead: () => {
-        void this.vm.markAllUnreadMediaRead()
+        finishAction(this.vm.markAllUnreadMediaRead())
       },
     })
   }
@@ -1091,14 +1126,20 @@ struct UnreadMediaSheet {
   @State loading: boolean = true
   @State loadingMore: boolean = false
   private vm: AppViewModel = AppViewModel.getInstance()
+  private disposed: boolean = false
 
   aboutToAppear(): void {
-    void this.refreshFirstPage()
+    finishAction(this.refreshFirstPage())
+  }
+
+  aboutToDisappear(): void {
+    this.disposed = true
   }
 
   async refreshFirstPage(): Promise<void> {
     this.loading = true
-    const page = await this.vm.loadUnreadMediaPage(null)
+    const page = await this.vm.loadUnreadMediaPage(null).catch(() => null)
+    if (this.disposed) return
     this.items = page?.items ?? []
     this.nextCursor = page?.nextCursor ?? null
     this.totalCount = page?.count ?? 0
@@ -1114,7 +1155,8 @@ struct UnreadMediaSheet {
       return
     }
     this.loadingMore = true
-    const page = await this.vm.loadUnreadMediaPage(this.nextCursor)
+    const page = await this.vm.loadUnreadMediaPage(this.nextCursor).catch(() => null)
+    if (this.disposed) return
     if (page) {
       const existingIds: string[] = []
       for (let i = 0; i < this.items.length; i++) {
@@ -1214,7 +1256,7 @@ struct UnreadMediaSheet {
                   .height(22)
                   .color(this.mood.soft)
                   .onAppear(() => {
-                    void this.loadMore()
+                    finishAction(this.loadMore())
                   })
               } else {
                 Text('没有更多未读')
@@ -1328,24 +1370,29 @@ struct AnniversaryTabContent {
   @Prop @Watch('onEpoch') uiEpoch: number
   @State anniversaries: Anniversary[] = []
   @State coverUrls: string[] = []
+  private coverGeneration: number = 0
   private vm: AppViewModel = AppViewModel.getInstance()
 
   aboutToAppear(): void { this.reload() }
+  aboutToDisappear(): void { this.coverGeneration++ }
   onEpoch(): void { this.reload() }
   reload(): void {
     this.anniversaries = [...this.vm.data.anniversaries]
     this.coverUrls = this.anniversaries.map(() => '')
-    this.loadCovers([...this.anniversaries])
+    this.coverGeneration++
+    finishAction(this.loadCovers([...this.anniversaries], this.coverGeneration))
   }
 
-  async loadCovers(items: Anniversary[]): Promise<void> {
+  async loadCovers(items: Anniversary[], generation: number): Promise<void> {
     for (let i = 0; i < items.length; i++) {
+      if (generation !== this.coverGeneration) return
       const assetId = items[i].coverAssetId ?? ''
       if (assetId.length === 0) {
         continue
       }
       try {
         const signed = await this.vm.signAssetUrl(assetId)
+        if (generation !== this.coverGeneration) return
         if (this.anniversaries[i]?.id === items[i].id) {
           const next = [...this.coverUrls]
           next[i] = signed
@@ -1491,12 +1538,20 @@ struct AnniversaryTabContent {
 
 @Component
 struct LettersTabContent {
+  @Consume @Watch('onVisibility') mainVisible: boolean
   @Prop mood: MoodPalette
   @Prop @Watch('onEpoch') uiEpoch: number
   @State letters: Letter[] = []
+  private openGeneration: number = 0
+  private disposed: boolean = false
   private vm: AppViewModel = AppViewModel.getInstance()
 
   aboutToAppear(): void { this.reload() }
+  aboutToDisappear(): void {
+    this.disposed = true
+    this.openGeneration++
+  }
+  onVisibility(): void { this.openGeneration++ }
   onEpoch(): void { this.reload() }
   reload(): void { this.letters = [...this.vm.data.letters] }
 
@@ -1508,16 +1563,19 @@ struct LettersTabContent {
     if (this.vm.letterHistoryFilter === option.apiValue) {
       return
     }
-    if (await this.vm.setLetterHistoryFilter(option.apiValue)) {
+    if (await this.vm.setLetterHistoryFilter(option.apiValue) && !this.disposed && this.mainVisible) {
       this.reload()
     }
   }
 
   private async onLetterClick(item: Letter): Promise<void> {
+    if (this.disposed || !this.mainVisible) return
+    this.openGeneration++
+    const generation = this.openGeneration
     const sealed = Letter.isSealedFor(item, this.viewerId())
     if (sealed) {
       const opened = await this.vm.openLetter(item.id)
-      if (opened) {
+      if (opened && generation === this.openGeneration && this.mainVisible && this.vm.data.accessToken) {
         AppNav.pushLetterDetail(opened.id, true)
       }
       return
@@ -1567,7 +1625,7 @@ struct LettersTabContent {
                 color: this.vm.letterHistoryFilter === option.apiValue ? this.mood.soft : this.mood.softOutline,
               })
               .onClick(() => {
-                void this.selectHistoryFilter(option)
+                finishAction(this.selectHistoryFilter(option))
               })
           }, (option: LetterHistoryFilterOption) => `letter_filter_${option.value}`)
         }
@@ -1674,7 +1732,7 @@ struct LettersTabContent {
               .borderRadius(Radii.medium)
               .border({ width: 1, color: this.mood.softOutline })
               .onClick(() => {
-                void this.onLetterClick(item)
+                finishAction(this.onLetterClick(item))
               })
             }
           }, (item: Letter) => `${item.id}_${item.isOpened}_${item.deliveryStatus}_${this.uiEpoch}`)
@@ -1694,6 +1752,7 @@ struct LettersTabContent {
 
 @Component
 struct ProfileTabContent {
+  @Consume @Watch('onVisibility') mainVisible: boolean
   @Prop mood: MoodPalette
   @Prop @Watch('onEpoch') uiEpoch: number
   @State confirmAction: string = ''
@@ -1709,6 +1768,13 @@ struct ProfileTabContent {
   @State togetherDateState: string = ''
   @State boundSpaceName: string = '我们'
   @State hasPartnerState: boolean = false
+  @State incomingCard: IncomingBindRequest = new IncomingBindRequest()
+  @State outgoingCard: OutgoingBindRequest = new OutgoingBindRequest()
+  @State unbindCard: UnbindingRequest = new UnbindingRequest()
+  @State bindBusy: boolean = false
+  private confirmUnbindId: string = ''
+  private disposed: boolean = false
+  private accountBusy: boolean = false
   @State versionName: string = '1.0.0'
   @State termsUrl: string = `${Constants.API_BASE_URL}legal/terms`
   @State privacyUrl: string = `${Constants.API_BASE_URL}legal/privacy`
@@ -1724,8 +1790,11 @@ struct ProfileTabContent {
   @State nextPhone: string = ''
   @State phoneCode: string = ''
   @State phoneCooldown: number = 0
+  @State phoneBusy: boolean = false
+  private phoneGeneration: number = 0
   private phoneTimer: number = -1
-  private currentTimer: number = -1
+  private currentUntil: number = 0
+  private phoneUntil: number = 0
   private vm: AppViewModel = AppViewModel.getInstance()
 
   private openIcp(): void {
@@ -1741,7 +1810,7 @@ struct ProfileTabContent {
 
   aboutToAppear(): void {
     this.reload()
-    void this.loadLegalLinks()
+    finishAction(this.loadLegalLinks())
     try {
       this.versionName = bundleManager
         .getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION)
@@ -1750,14 +1819,28 @@ struct ProfileTabContent {
       this.versionName = '1.0.0'
     }
   }
+  aboutToDisappear(): void {
+    this.disposed = true
+    this.phoneGeneration++
+    this.stopCooldown()
+  }
+
+  onVisibility(): void {
+    if (this.mainVisible) {
+      this.syncCooldown()
+    } else {
+      this.stopCooldown()
+    }
+  }
+
   onEpoch(): void {
     this.reload()
-    void this.loadLegalLinks()
   }
 
   private async loadLegalLinks(): Promise<void> {
     try {
       const links = await this.vm.repository.legalLinks()
+      if (this.disposed) return
       if ((links.termsUrl ?? '').length > 0) {
         this.termsUrl = links.termsUrl ?? this.termsUrl
       }
@@ -1770,6 +1853,13 @@ struct ProfileTabContent {
   }
 
   reload(): void {
+    this.incomingCard = incomingBinds(this.vm)[0] ?? new IncomingBindRequest()
+    this.outgoingCard = this.outgoing() ?? new OutgoingBindRequest()
+    this.unbindCard = this.vm.data.couple?.pendingUnbinding ?? new UnbindingRequest()
+    if ((this.confirmAction === 'confirm' || this.confirmAction === 'cancel') &&
+      this.confirmUnbindId !== this.unbindCard.id) {
+      this.confirmAction = ''
+    }
     const nextAvatar = this.vm.data.user?.avatarUrl ?? ''
     // 先清空再赋值，确保 @State 即使 URL 相近也能驱动子组件刷新
     if (this.meAvatarUrl === nextAvatar && nextAvatar.length > 0) {
@@ -1811,19 +1901,8 @@ struct ProfileTabContent {
     return null
   }
 
-  private incoming(): IncomingBindRequest | null {
-    const list = this.vm.data.pendingIncomingBinds
-    if (list && list.length > 0 && list[0].id.length > 0) {
-      return list[0]
-    }
-    const fromCouple = this.vm.data.couple?.pendingIncomingBinds
-    if (fromCouple && fromCouple.length > 0 && fromCouple[0].id.length > 0) {
-      return fromCouple[0]
-    }
-    return null
-  }
-
   private outgoing(): OutgoingBindRequest | null {
+    if (this.vm.data.linked) return null
     const o = this.vm.data.pendingOutgoingBind ?? this.vm.data.couple?.pendingOutgoingBind ?? null
     if (o && o.id.length > 0) {
       return o
@@ -1831,8 +1910,38 @@ struct ProfileTabContent {
     return null
   }
 
-  private pendingUnbind(): UnbindingRequest | null {
-    return this.vm.data.couple?.pendingUnbinding ?? null
+  private async handleBind(id: string, action: string): Promise<void> {
+    if (!id || this.bindBusy || this.disposed || !this.mainVisible) return
+    // 只校验当前请求是否仍有效，绝不用刷新后的列表首项替换用户点击的 ID。
+    const pending = action === 'cancel' ? this.outgoing()?.id === id :
+      incomingBinds(this.vm).some((request: IncomingBindRequest) => request.id === id)
+    if (!pending) {
+      this.reload()
+      return
+    }
+    this.bindBusy = true
+    try {
+      if (action === 'accept') {
+        await this.vm.acceptBind(id)
+      } else if (action === 'reject') {
+        await this.vm.rejectBind(id)
+      } else {
+        await this.vm.cancelBind(id)
+      }
+    } finally {
+      if (!this.disposed) this.bindBusy = false
+    }
+  }
+
+  private openUnbindConfirm(action: string): void {
+    this.confirmUnbindId = this.unbindCard.id
+    this.confirmAction = action
+  }
+
+  private cancelUnbind(id: string): void {
+    if (id && id === this.vm.data.couple?.pendingUnbinding?.id) {
+      finishAction(this.vm.cancelUnbinding(id))
+    }
   }
 
   build() {
@@ -1846,22 +1955,21 @@ struct ProfileTabContent {
           })
 
           if (!this.hasPartner()) {
-            if (this.incoming() !== null) {
+            if (this.incomingCard.id.length > 0) {
               IncomingBindCard({
                 mood: this.mood,
+                requestId: this.incomingCard.id,
+                busy: this.bindBusy,
                 spaceName: this.spaceNameState,
                 meNickname: this.meNicknameState,
                 meAvatarUrl: this.meAvatarUrl,
-                inviterNickname: this.incoming()!.requesterNickname,
-                inviterAvatarUrl: this.incoming()!.requesterAvatarUrl ?? '',
-                inviterLabel: bindInviterLabel(
-                  this.incoming()!.requesterNickname,
-                  this.incoming()!.requesterPhone,
-                ),
+                inviterNickname: this.incomingCard.requesterNickname,
+                inviterAvatarUrl: this.incomingCard.requesterAvatarUrl ?? '',
+                inviterLabel: bindInviterLabel(this.incomingCard.requesterNickname, this.incomingCard.requesterPhone),
                 onEdit: () => AppNav.push('pages/SpaceEditPage'),
                 onMeAvatarClick: () => AppNav.push('pages/AvatarEditPage'),
-                onAccept: () => this.vm.acceptBind(this.incoming()!.id),
-                onReject: () => this.vm.rejectBind(this.incoming()!.id),
+                onAccept: (id: string) => finishAction(this.handleBind(id, 'accept')),
+                onReject: (id: string) => finishAction(this.handleBind(id, 'reject')),
               })
             } else {
               EmptyCoupleCard({
@@ -1869,21 +1977,15 @@ struct ProfileTabContent {
                 spaceName: this.spaceNameState,
                 meNickname: this.meNicknameState,
                 meAvatarUrl: this.meAvatarUrl,
-                hasOutgoing: this.outgoing() !== null,
-                outgoingNickname: this.outgoing()?.targetNickname ?? '',
-                outgoingAvatarUrl: this.outgoing()?.targetAvatarUrl ?? '',
-                outgoingLabel: this.outgoing() !== null
-                  ? bindInviterLabel(this.outgoing()!.targetNickname, this.outgoing()!.targetPhone)
-                  : '',
+                outgoingId: this.outgoingCard.id,
+                busy: this.bindBusy,
+                outgoingNickname: this.outgoingCard.targetNickname,
+                outgoingAvatarUrl: this.outgoingCard.targetAvatarUrl ?? '',
+                outgoingLabel: bindInviterLabel(this.outgoingCard.targetNickname, this.outgoingCard.targetPhone),
                 onEdit: () => AppNav.push('pages/SpaceEditPage'),
                 onMeAvatarClick: () => AppNav.push('pages/AvatarEditPage'),
                 onBind: () => AppNav.push('pages/CouplePage'),
-                onCancelOutgoing: () => {
-                  const id = this.outgoing()?.id
-                  if (id) {
-                    this.vm.cancelBind(id)
-                  }
-                },
+                onCancelOutgoing: (id: string) => finishAction(this.handleBind(id, 'cancel')),
               })
             }
           } else {
@@ -1945,8 +2047,7 @@ struct ProfileTabContent {
           .border({ width: 1, color: this.mood.softOutline })
 
           Column({ space: 10 }) {
-            if (this.hasPartner() && this.pendingUnbind() !== null &&
-              this.pendingUnbind()!.requestedBy === this.vm.data.user?.id) {
+            if (this.hasPartner() && this.unbindCard.id && this.unbindCard.requestedBy === this.vm.data.user?.id) {
               Text('你提出了分开，还在等对方。在那之前，你们还在一起。')
                 .fontSize(FontSizes.bodyMedium)
                 .fontFamily(Fonts.LATO)
@@ -1959,8 +2060,8 @@ struct ProfileTabContent {
                 .backgroundColor(Color.Transparent)
                 .fontColor(this.mood.stone)
                 .fontFamily(Fonts.LATO)
-                .onClick(() => { this.confirmAction = 'cancel' })
-            } else if (this.hasPartner() && this.pendingUnbind() !== null) {
+                .onClick(() => this.openUnbindConfirm('cancel'))
+            } else if (this.hasPartner() && this.unbindCard.id) {
               Column({ space: 10 }) {
                 Text('对方提起了分开')
                   .fontSize(FontSizes.titleLarge)
@@ -1979,19 +2080,14 @@ struct ProfileTabContent {
                   .backgroundColor(this.mood.soft)
                   .fontColor(Colors.white)
                   .fontFamily(Fonts.LATO)
-                  .onClick(() => {
-                    const id = this.pendingUnbind()?.id
-                    if (id) {
-                      void this.vm.cancelUnbinding(id)
-                    }
-                  })
+                  .onClick(() => this.cancelUnbind(this.unbindCard.id))
                 Button('若也决定分开')
                   .width('100%')
                   .height(44)
                   .backgroundColor(Color.Transparent)
                   .fontColor(this.mood.stone)
                   .fontFamily(Fonts.LATO)
-                  .onClick(() => { this.confirmAction = 'confirm' })
+                  .onClick(() => this.openUnbindConfirm('confirm'))
               }
               .width('100%')
               .padding(22)
@@ -2151,20 +2247,20 @@ struct ProfileTabContent {
               .height(44)
               .backgroundColor(Color.Transparent)
               .fontColor(this.mood.soft)
-              .onClick(() => { void this.runConfirm() })
+              .onClick(() => finishAction(this.runConfirm()))
           } else {
             Button(this.confirmLeaveLabel())
               .layoutWeight(1)
               .height(44)
               .backgroundColor(Color.Transparent)
               .fontColor(this.mood.stone)
-              .onClick(() => { void this.runLeave() })
+              .onClick(() => finishAction(this.runLeave()))
             Button(this.confirmStayLabel())
               .layoutWeight(1)
               .height(44)
               .backgroundColor(Color.Transparent)
               .fontColor(this.mood.soft)
-              .onClick(() => { void this.runStay() })
+              .onClick(() => this.runStay())
           }
         }
         .width('100%')
@@ -2235,14 +2331,11 @@ struct ProfileTabContent {
     return '先留着'
   }
 
-  private async runStay(): Promise<void> {
+  private runStay(): void {
     const action = this.confirmAction
     this.confirmAction = ''
     if (action === 'confirm' || action === 'cancel') {
-      const id = this.pendingUnbind()?.id
-      if (id) {
-        await this.vm.cancelUnbinding(id)
-      }
+      this.cancelUnbind(this.confirmUnbindId)
     }
   }
 
@@ -2256,8 +2349,8 @@ struct ProfileTabContent {
       return
     }
     if (action === 'confirm') {
-      const id = this.pendingUnbind()?.id
-      if (id) {
+      const id = this.confirmUnbindId
+      if (id && id === this.vm.data.couple?.pendingUnbinding?.id) {
         await this.vm.confirmUnbinding(id)
       }
     }
@@ -2266,22 +2359,21 @@ struct ProfileTabContent {
   private async runConfirm(): Promise<void> {
     const action = this.confirmAction
     this.confirmAction = ''
-    if (action === 'delete-blocked') {
-      return
-    }
-    if (action === 'delete') {
-      try {
+    if (this.accountBusy || (action !== 'delete' && action !== 'logout')) return
+    this.accountBusy = true
+    try {
+      if (action === 'delete') {
         await this.vm.deleteAccount()
-        this.accountOpen = false
-        AppNav.replace('pages/AuthPage')
-      } catch (error) {
-        this.vm.errorMessage = error instanceof Error ? error.message : '注销失败'
-        this.vm.bumpUi()
+      } else {
+        await this.vm.logout()
       }
-      return
+    } catch (error) {
+      if (this.disposed || !this.mainVisible) return
+      this.vm.errorMessage = error instanceof Error ? error.message : (action === 'delete' ? '注销失败' : '退出失败')
+      this.vm.bumpUi()
+    } finally {
+      this.accountBusy = false
     }
-    await this.vm.logout()
-    AppNav.replace('pages/AuthPage')
   }
 
   @Builder
@@ -2353,7 +2445,10 @@ struct ProfileTabContent {
             title: '修改手机号',
             detail: '先验证当前号码，再验证新号码',
             iconGlyph: '☎',
-            onTap: () => { this.phoneEditor = true },
+            onTap: () => {
+              this.phoneEditor = true
+              this.syncCooldown()
+            },
           })
           Text('登录')
             .fontSize(FontSizes.titleMedium)
@@ -2368,8 +2463,7 @@ struct ProfileTabContent {
             iconGlyph: '↪',
             onTap: () => { this.confirmAction = 'logout' },
           })
-          if (this.hasPartner() && this.pendingUnbind() !== null &&
-            this.pendingUnbind()!.requestedBy === this.vm.data.user?.id) {
+          if (this.hasPartner() && this.unbindCard.id && this.unbindCard.requestedBy === this.vm.data.user?.id) {
             Text('你提出了分开，还在等对方。')
               .fontSize(FontSizes.bodySmall)
               .fontFamily(Fonts.LATO)
@@ -2384,8 +2478,8 @@ struct ProfileTabContent {
               .textAlign(TextAlign.Center)
               .width('100%')
               .padding({ top: 8, bottom: 8 })
-              .onClick(() => { this.confirmAction = 'cancel' })
-          } else if (this.hasPartner() && this.pendingUnbind() !== null) {
+              .onClick(() => this.openUnbindConfirm('cancel'))
+          } else if (this.hasPartner() && this.unbindCard.id) {
             Text('对方提起了分开。')
               .fontSize(FontSizes.bodySmall)
               .fontFamily(Fonts.LATO)
@@ -2400,12 +2494,7 @@ struct ProfileTabContent {
               .textAlign(TextAlign.Center)
               .width('100%')
               .padding({ top: 8, bottom: 4 })
-              .onClick(() => {
-                const id = this.pendingUnbind()?.id
-                if (id) {
-                  void this.vm.cancelUnbinding(id)
-                }
-              })
+              .onClick(() => this.cancelUnbind(this.unbindCard.id))
             Text('若也决定分开')
               .fontSize(FontSizes.bodySmall)
               .fontFamily(Fonts.LATO)
@@ -2413,7 +2502,7 @@ struct ProfileTabContent {
               .opacity(0.72)
               .textAlign(TextAlign.Center)
               .width('100%')
-              .onClick(() => { this.confirmAction = 'confirm' })
+              .onClick(() => this.openUnbindConfirm('confirm'))
           } else if (this.hasPartner()) {
             Text('如果有一天真的要分开')
               .fontSize(FontSizes.bodySmall)
@@ -2458,11 +2547,6 @@ struct ProfileTabContent {
             .fontFamily(Fonts.LATO)
             .fontColor(this.mood.stone)
             .padding({ top: 8, bottom: 8 })
-            .onClick(() => { this.phoneEditor = false })
-          Text('修改手机号')
-            .fontSize(FontSizes.headlineMedium)
-            .fontFamily(Fonts.GARAMOND)
-            .fontColor(this.mood.accent)
             .onClick(() => { this.backFromPhoneChange() })
           Text('修改手机号')
             .fontSize(FontSizes.headlineMedium)
@@ -2496,8 +2580,8 @@ struct ProfileTabContent {
                 Button(this.currentCooldown > 0 ? `${this.currentCooldown}s` : '获取')
                   .height(56)
                   .margin({ top: 8 })
-                  .enabled(this.currentCooldown === 0)
-                  .onClick(() => { void this.sendCurrentPhoneCode() })
+                  .enabled(!this.phoneBusy && this.currentCooldown === 0)
+                  .onClick(() => finishAction(this.runPhoneAction('sendCurrent')))
               }
               .width('100%')
               .alignItems(VerticalAlign.Bottom)
@@ -2505,10 +2589,10 @@ struct ProfileTabContent {
                 .width('100%')
                 .height(48)
                 .margin({ top: 12 })
-                .enabled(this.currentCode.length === 6)
+                .enabled(!this.phoneBusy && this.currentCode.length === 6)
                 .backgroundColor(this.mood.soft)
                 .fontColor(this.mood.onSurface)
-                .onClick(() => { void this.verifyCurrentPhone() })
+                .onClick(() => finishAction(this.runPhoneAction('verify')))
             } else {
               Text('当前手机号已验证')
                 .fontSize(FontSizes.bodyMedium)
@@ -2567,8 +2651,8 @@ struct ProfileTabContent {
               Button(this.phoneCooldown > 0 ? `${this.phoneCooldown}s` : '获取')
                 .height(56)
                 .margin({ top: 8 })
-                .enabled(this.nextPhone.length === 11 && this.phoneCooldown === 0)
-                .onClick(() => { void this.sendPhoneCode() })
+                .enabled(!this.phoneBusy && this.nextPhone.length === 11 && this.phoneCooldown === 0)
+                .onClick(() => finishAction(this.runPhoneAction('sendNext')))
             }
             .width('100%')
             .alignItems(VerticalAlign.Bottom)
@@ -2576,10 +2660,10 @@ struct ProfileTabContent {
               .width('100%')
               .height(48)
               .margin({ top: 12 })
-              .enabled(this.nextPhone.length === 11 && this.phoneCode.length === 6)
+              .enabled(!this.phoneBusy && this.nextPhone.length === 11 && this.phoneCode.length === 6)
               .backgroundColor(this.mood.soft)
               .fontColor(this.mood.onSurface)
-              .onClick(() => { void this.submitPhoneChange() })
+              .onClick(() => finishAction(this.runPhoneAction('submit')))
           }
         }
         .width('100%')
@@ -2596,6 +2680,8 @@ struct ProfileTabContent {
 
   private backFromPhoneChange(): void {
     if (this.phoneStep === 1) {
+      this.phoneGeneration++
+      this.phoneBusy = false
       this.phoneStep = 0
       return
     }
@@ -2603,6 +2689,9 @@ struct ProfileTabContent {
   }
 
   private closePhoneEditor(): void {
+    this.phoneGeneration++
+    this.phoneBusy = false
+    this.stopCooldown()
     this.phoneEditor = false
     this.phoneStep = 0
     this.currentCode = ''
@@ -2620,93 +2709,65 @@ struct ProfileTabContent {
     return true
   }
 
-  private startCooldown(kind: string, seconds: number): void {
-    const wait = seconds > 0 ? seconds : 60
-    if (kind === 'current') {
-      this.currentCooldown = wait
-      if (this.currentTimer !== -1) {
-        clearInterval(this.currentTimer)
-      }
-      this.currentTimer = setInterval(() => {
-        this.currentCooldown--
-        if (this.currentCooldown <= 0) {
-          clearInterval(this.currentTimer)
-          this.currentTimer = -1
-        }
-      }, 1000)
-      return
-    }
-    this.phoneCooldown = wait
+  private stopCooldown(): void {
     if (this.phoneTimer !== -1) {
       clearInterval(this.phoneTimer)
+      this.phoneTimer = -1
     }
-    this.phoneTimer = setInterval(() => {
-      this.phoneCooldown--
-      if (this.phoneCooldown <= 0) {
-        clearInterval(this.phoneTimer)
-        this.phoneTimer = -1
+  }
+
+  private syncCooldown(): void {
+    if (this.disposed || !this.mainVisible || !this.phoneEditor) return
+    const now = Date.now()
+    this.currentCooldown = Math.max(0, Math.ceil((this.currentUntil - now) / 1000))
+    this.phoneCooldown = Math.max(0, Math.ceil((this.phoneUntil - now) / 1000))
+    if (this.currentCooldown === 0 && this.phoneCooldown === 0) {
+      this.stopCooldown()
+    } else if (this.phoneTimer === -1) {
+      this.phoneTimer = setInterval(() => this.syncCooldown(), 1000)
+    }
+  }
+
+  private async runPhoneAction(action: string): Promise<void> {
+    if (this.phoneBusy || !this.phoneEditor || !this.mainVisible || this.disposed) return
+    const generation = this.phoneGeneration
+    this.phoneBusy = true
+    try {
+      if (action === 'verify') {
+        if (this.currentCode.length !== 6) return
+        const proof = await this.vm.repository.verifyCurrentPhone(this.currentCode)
+        if (generation !== this.phoneGeneration) return
+        this.phoneProof = proof
+        this.currentCode = ''
+        this.phoneStep = 1
+      } else if (action === 'submit') {
+        if (this.nextPhone.length !== 11 || this.phoneCode.length !== 6 || !this.phoneProof) return
+        await this.vm.repository.changePhone(this.nextPhone, this.phoneCode, this.phoneProof)
+        if (generation !== this.phoneGeneration) return
+        this.closePhoneEditor()
+        this.vm.bumpUi()
+      } else {
+        const current = action === 'sendCurrent'
+        if (current ? this.currentCooldown > 0 : this.nextPhone.length !== 11 || this.phoneCooldown > 0 ||
+          !this.phoneProof) return
+        const resp = current ? await this.vm.repository.sendCurrentPhoneCode() :
+          await this.vm.repository.sendPhoneCode(this.nextPhone, this.phoneProof)
+        if (generation !== this.phoneGeneration) return
+        const until = Date.now() + (resp.cooldownSeconds > 0 ? resp.cooldownSeconds : 60) * 1000
+        if (current) this.currentUntil = until
+        else this.phoneUntil = until
+        this.syncCooldown()
       }
-    }, 1000)
-  }
-
-  private async sendCurrentPhoneCode(): Promise<void> {
-    if (this.currentCooldown > 0) {
-      return
-    }
-    try {
-      const resp = await this.vm.repository.sendCurrentPhoneCode()
-      this.vm.errorMessage = null
-      this.startCooldown('current', resp.cooldownSeconds)
-    } catch (error) {
-      this.vm.errorMessage = error instanceof Error ? error.message : '发送失败'
-      this.vm.bumpUi()
-    }
-  }
-
-  private async verifyCurrentPhone(): Promise<void> {
-    if (this.currentCode.length !== 6) {
-      return
-    }
-    try {
-      this.phoneProof = await this.vm.repository.verifyCurrentPhone(this.currentCode)
-      this.currentCode = ''
-      this.phoneStep = 1
       this.vm.errorMessage = null
     } catch (error) {
-      this.vm.errorMessage = error instanceof Error ? error.message : '验证失败'
-      this.vm.bumpUi()
-    }
-  }
-
-  private async sendPhoneCode(): Promise<void> {
-    if (this.nextPhone.length !== 11 || this.phoneCooldown > 0 || this.phoneProof.length === 0) {
-      return
-    }
-    try {
-      const resp = await this.vm.repository.sendPhoneCode(this.nextPhone, this.phoneProof)
-      this.vm.errorMessage = null
-      this.startCooldown('next', resp.cooldownSeconds)
-    } catch (error) {
-      const message = error instanceof Error ? error.message : '发送失败'
+      if (generation !== this.phoneGeneration) return
+      const fallback = action === 'verify' ? '验证失败' : (action === 'submit' ? '更换失败' : '发送失败')
+      const message = error instanceof Error ? error.message : fallback
       this.phoneProofExpired(message)
       this.vm.errorMessage = message
       this.vm.bumpUi()
-    }
-  }
-
-  private async submitPhoneChange(): Promise<void> {
-    if (this.nextPhone.length !== 11 || this.phoneCode.length !== 6 || this.phoneProof.length === 0) {
-      return
-    }
-    try {
-      await this.vm.repository.changePhone(this.nextPhone, this.phoneCode, this.phoneProof)
-      this.closePhoneEditor()
-      this.vm.errorMessage = null
-    } catch (error) {
-      const message = error instanceof Error ? error.message : '更换失败'
-      this.phoneProofExpired(message)
-      this.vm.errorMessage = message
-      this.vm.bumpUi()
+    } finally {
+      if (generation === this.phoneGeneration) this.phoneBusy = false
     }
   }
 }

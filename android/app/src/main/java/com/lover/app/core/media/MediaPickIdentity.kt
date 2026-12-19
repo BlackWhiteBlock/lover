@@ -3,8 +3,20 @@ package com.lover.app.core.media
 import android.content.Context
 import android.net.Uri
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.security.MessageDigest
+import kotlinx.coroutines.CancellationException
+
+/** 可恢复的媒体读取错误交给调用者处理，协程取消必须继续向上传递。 */
+internal inline fun <T> mediaResult(block: () -> T): Result<T> = try {
+    Result.success(block())
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (error: Exception) {
+    Result.failure(error)
+}
 
 /** 一张本地照片或视频的判重身份。相册地址和内容摘要任一相同，就算同一项。 */
 data class MediaPickIdentity(
@@ -39,16 +51,23 @@ fun mediaPickIdentity(context: Context, uri: Uri, known: MediaPickIdentity = Med
 }
 
 fun mediaContentDigest(context: Context, uri: Uri): String {
+    return openMediaStream(context, uri).use { digestMedia(it) }
+}
+
+/** 保存草稿时对实际落盘的字节计算摘要，避免再次打开相册或沿用过期摘要。 */
+internal fun digestMedia(input: InputStream, copyTo: OutputStream? = null): String {
     val digest = MessageDigest.getInstance("SHA-256")
-    val opened = openMediaStream(context, uri) ?: return ""
-    opened.use { input ->
-        val buffer = ByteArray(64 * 1024)
-        while (true) {
-            val read = input.read(buffer)
-            if (read <= 0) break
-            digest.update(buffer, 0, read)
-        }
+    val buffer = ByteArray(64 * 1024)
+    var hasContent = false
+    while (true) {
+        val read = input.read(buffer)
+        if (read == -1) break
+        if (read <= 0) throw IOException("无法读取所选照片或视频")
+        copyTo?.write(buffer, 0, read)
+        digest.update(buffer, 0, read)
+        hasContent = true
     }
+    if (!hasContent) throw IOException("所选照片或视频为空")
     return digest.digest().joinToString("") { byte -> "%02x".format(byte) }
 }
 
@@ -66,9 +85,12 @@ fun mergeMediaPicks(
     var skipped = 0
     for (uri in incoming) {
         if (uris.size >= limit) break
+        if (uri in uris || identities.any { it.source == uri.toString() && it.source.isNotBlank() }) {
+            skipped += 1
+            continue
+        }
         val identity = mediaPickIdentity(context, uri)
-        val duplicate = identities.any { it.matches(identity) } || uris.any { it == uri }
-        if (duplicate) {
+        if (identities.any { it.matches(identity) }) {
             skipped += 1
             continue
         }
@@ -78,10 +100,10 @@ fun mergeMediaPicks(
     return MediaMergeResult(uris, identities, skipped)
 }
 
-private fun openMediaStream(context: Context, uri: Uri): InputStream? {
+internal fun openMediaStream(context: Context, uri: Uri): InputStream {
     if (uri.scheme == "file") {
-        val path = uri.path ?: return null
-        return runCatching { File(path).inputStream() }.getOrNull()
+        val path = uri.path ?: throw IOException("无法读取所选照片或视频")
+        return File(path).inputStream()
     }
-    return runCatching { context.contentResolver.openInputStream(uri) }.getOrNull()
+    return context.contentResolver.openInputStream(uri) ?: throw IOException("无法读取所选照片或视频")
 }

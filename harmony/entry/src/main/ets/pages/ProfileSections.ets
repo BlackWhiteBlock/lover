@@ -161,15 +161,24 @@ struct PersonAvatarWithName {
 
 @Component
 struct LinkingPulse {
+  @Consume @Watch('onVisibility') mainVisible: boolean
   @Prop mood: MoodPalette
   @State private travel: number = 0
   @State private glow: number = 0.35
   private running: boolean = false
+  private epoch: number = 0
 
   aboutToAppear(): void {
-    this.running = true
-    this.loopTravel()
-    this.loopGlow()
+    this.onVisibility()
+  }
+
+  onVisibility(): void {
+    this.epoch++
+    this.running = this.mainVisible
+    if (this.running) {
+      this.loopTravel()
+      this.loopGlow()
+    }
   }
 
   aboutToDisappear(): void {
@@ -180,12 +189,13 @@ struct LinkingPulse {
     if (!this.running) {
       return
     }
+    const epoch = this.epoch
     this.travel = 0
     animateTo({
       duration: 1400,
       curve: curves.cubicBezierCurve(0, 0, 1, 1),
       onFinish: () => {
-        if (this.running) {
+        if (this.running && epoch === this.epoch) {
           this.loopTravel()
         }
       },
@@ -198,12 +208,13 @@ struct LinkingPulse {
     if (!this.running) {
       return
     }
+    const epoch = this.epoch
     const next = this.glow > 0.6 ? 0.35 : 1
     animateTo({
       duration: 900,
       curve: curves.cubicBezierCurve(0.33, 0, 0.2, 1),
       onFinish: () => {
-        if (this.running) {
+        if (this.running && epoch === this.epoch) {
           this.loopGlow()
         }
       },
@@ -377,22 +388,21 @@ export struct EmptyCoupleCard {
   @Prop spaceName: string = '我的小宇宙'
   @Prop meNickname: string = '我'
   @Prop @Watch('onMeAvatar') meAvatarUrl: string = ''
-  @Prop @Watch('onOutgoing') hasOutgoing: boolean = false
+  @Prop outgoingId: string = ''
+  @Prop busy: boolean = false
   @Prop outgoingNickname: string = ''
   @Prop outgoingAvatarUrl: string = ''
   @Prop outgoingLabel: string = ''
   onEdit: () => void = () => {}
   onMeAvatarClick: () => void = () => {}
   onBind: () => void = () => {}
-  onCancelOutgoing: () => void = () => {}
-
-  onOutgoing(): void {}
+  onCancelOutgoing: (id: string) => void = (_id: string) => {}
   onMeAvatar(): void {}
 
   build() {
     Stack({ alignContent: Alignment.TopEnd }) {
       Column({ space: 14 }) {
-        if (this.hasOutgoing) {
+        if (this.outgoingId.length > 0) {
           CoupleBondVisual({
             mood: this.mood,
             mode: CoupleBondMode.Linking,
@@ -420,7 +430,7 @@ export struct EmptyCoupleCard {
           .fontColor(this.mood.onSurface)
           .textAlign(TextAlign.Center)
 
-        if (this.hasOutgoing && this.outgoingLabel.length > 0) {
+        if (this.outgoingId.length > 0 && this.outgoingLabel.length > 0) {
           Text(`已向 ${this.outgoingLabel} 发送绑定邀请`)
             .fontSize(FontSizes.bodyLarge)
             .fontFamily(Fonts.LATO)
@@ -435,7 +445,8 @@ export struct EmptyCoupleCard {
             .fontFamily(Fonts.LATO)
             .fontColor(this.mood.accent)
             .padding({ top: 4, bottom: 4 })
-            .onClick(() => this.onCancelOutgoing())
+            .enabled(!this.busy)
+            .onClick(() => this.onCancelOutgoing(this.outgoingId))
         } else {
           Text('现在还没有我们喔，快去绑定另一半吧')
             .fontSize(FontSizes.bodyLarge)
@@ -466,6 +477,8 @@ export struct EmptyCoupleCard {
 @Component
 export struct IncomingBindCard {
   @Prop mood: MoodPalette
+  @Prop requestId: string = ''
+  @Prop busy: boolean = false
   @Prop spaceName: string = '我的小宇宙'
   @Prop meNickname: string = '我'
   @Prop @Watch('onMeAvatar') meAvatarUrl: string = ''
@@ -474,8 +487,8 @@ export struct IncomingBindCard {
   @Prop inviterLabel: string = '对方'
   onEdit: () => void = () => {}
   onMeAvatarClick: () => void = () => {}
-  onAccept: () => void = () => {}
-  onReject: () => void = () => {}
+  onAccept: (id: string) => void = (_id: string) => {}
+  onReject: (id: string) => void = (_id: string) => {}
 
   onMeAvatar(): void {}
 
@@ -510,7 +523,8 @@ export struct IncomingBindCard {
             .fontColor(this.mood.onSurface)
             .border({ width: 1, color: this.mood.softOutline })
             .fontFamily(Fonts.LATO)
-            .onClick(() => this.onReject())
+            .enabled(!this.busy && this.requestId.length > 0)
+            .onClick(() => this.onReject(this.requestId))
           Button('同意')
             .layoutWeight(1)
             .height(48)
@@ -518,7 +532,8 @@ export struct IncomingBindCard {
             .backgroundColor(this.mood.soft)
             .fontColor(Colors.white)
             .fontFamily(Fonts.LATO)
-            .onClick(() => this.onAccept())
+            .enabled(!this.busy && this.requestId.length > 0)
+            .onClick(() => this.onAccept(this.requestId))
         }
         .width('100%')
       }

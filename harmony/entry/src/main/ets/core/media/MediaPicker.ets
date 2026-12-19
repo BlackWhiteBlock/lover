@@ -1,19 +1,22 @@
 /**
- * MediaPicker — PhotoViewPicker + sandbox copy + upload-ready bytes.
+ * MediaPicker — PhotoViewPicker + sandbox copy. Batch results are path-based.
  *
  * PhotoViewPicker returns temporary read-only URIs (安全访问图库).
  * They are NOT filesystem paths — must open with READ_ONLY then copy by FD.
  */
 import { photoAccessHelper } from '@kit.MediaLibraryKit'
 import { fileIo as fs } from '@kit.CoreFileKit'
+import { util } from '@kit.ArkTS'
 import type { common } from '@kit.AbilityKit'
 import { MediaFileInput } from '../model/Models'
 import { VideoThumb } from './VideoThumb'
 import { ImageNormalizer } from './ImageNormalizer'
 import { sha256File } from './MediaDigest'
+import { ensureDirectory, mediaSizeProblem, removeTemp, writeNewFile } from './MediaFileAccess'
 
 export interface PickedMediaFile {
   data: ArrayBuffer
+  sizeBytes: number
   fileName: string
   mimeType: string
   isVideo: boolean
@@ -28,7 +31,6 @@ export interface PickedMediaFile {
 }
 
 const VIDEO_MIME_PREFIX = 'video/'
-const MAX_INLINE_BYTES = 80 * 1024 * 1024 // 80MB soft cap for in-memory upload path
 
 function mimeFromExtension(ext: string): string {
   switch (ext.toLowerCase()) {
@@ -108,57 +110,54 @@ function ensureExtension(fileName: string, mimeType: string, isVideo: boolean): 
   return `${fileName}.jpg`
 }
 
-function ensureCacheDir(context: common.UIAbilityContext): string {
-  const dir = `${context.cacheDir}/picked_media`
+async function importMedia(dir: string, uri: string): Promise<PickedMediaFile> {
+  let fileName = extractFileName(uri)
+  let mimeType = detectMimeType(uri, fileName)
+  const isVideo = mimeType.startsWith(VIDEO_MIME_PREFIX)
+  fileName = ensureExtension(fileName, mimeType, isVideo)
+  const copied = `${dir}/${util.generateRandomUUID()}_${fileName.replace(/[^\w.\-]/g, '_')}`
+  const preview = `${copied}.cover.jpg`
   try {
-    fs.mkdirSync(dir, true)
-  } catch (_e) {
-    // already exists
-  }
-  return dir
-}
-
-/**
- * Copy picker URI → app sandbox.
- * Must use openSync(uri, READ_ONLY) + copyFileSync(fd, destPath).
- * String-to-string copyFileSync(uri, dest) throws "No such file or directory".
- */
-function copyUriToCache(context: common.UIAbilityContext, uri: string, fileName: string): string {
-  const dir = ensureCacheDir(context)
-  const safeName = fileName.replace(/[^\w.\-]/g, '_')
-  const dest = `${dir}/${Date.now()}_${safeName}`
-
-  let srcFile: fs.File | null = null
-  try {
-    srcFile = fs.openSync(uri, fs.OpenMode.READ_ONLY)
-    fs.copyFileSync(srcFile.fd, dest)
-  } finally {
-    if (srcFile !== null) {
-      try {
-        fs.closeSync(srcFile)
-      } catch (_closeErr) {
-        // ignore
+    const src = await fs.open(uri, fs.OpenMode.READ_ONLY)
+    try {
+      const size = (await fs.stat(src.fd)).size
+      const problem = mediaSizeProblem(size, isVideo)
+      if (problem !== null) {
+        throw new Error(problem)
       }
+      await fs.copyFile(src.fd, copied)
+      if ((await fs.stat(copied)).size !== size) {
+        throw new Error('媒体复制不完整，请重新选择')
+      }
+    } finally {
+      await fs.close(src)
     }
-  }
-  return dest
-}
-
-function readFileData(path: string): ArrayBuffer {
-  let file: fs.File | null = null
-  try {
-    file = fs.openSync(path, fs.OpenMode.READ_ONLY)
-    const stat = fs.statSync(file.fd)
-    if (stat.size > MAX_INLINE_BYTES) {
-      throw new Error(`文件过大（超过 ${Math.floor(MAX_INLINE_BYTES / 1024 / 1024)}MB），请选择更小的文件`)
+    const path = isVideo ? copied : await ImageNormalizer.fit(copied)
+    if (path !== copied) {
+      mimeType = 'image/jpeg'
+      fileName = `${fileName.replace(/\.[^.]+$/, '')}.jpg`
+      await removeTemp(copied)
     }
-    const buf = new ArrayBuffer(stat.size)
-    fs.readSync(file.fd, buf)
-    return buf
-  } finally {
-    if (file !== null) {
-      fs.closeSync(file)
+    const sizeBytes = (await fs.stat(path)).size
+    const problem = mediaSizeProblem(sizeBytes, isVideo)
+    if (problem !== null) {
+      throw new Error(problem)
     }
+    if (isVideo) {
+      await writeNewFile(preview, await VideoThumb.extract(path))
+    }
+    return {
+      fileName: fileName, mimeType: mimeType, isVideo: isVideo, cachePath: path,
+      previewPath: isVideo ? preview : path, sourceUri: uri, sizeBytes: sizeBytes,
+      data: new ArrayBuffer(0), thumbData: null, thumbFileName: '',
+      contentDigest: await sha256File(path),
+    }
+  } catch (e) {
+    await removeTemp(copied)
+    await removeTemp(`${copied}.fitted.jpg`)
+    await removeTemp(preview)
+    throw new Error(e instanceof Error && /[\u4e00-\u9fff]/.test(e.message) ?
+      e.message : '无法读取媒体，请检查存储空间后重新选择')
   }
 }
 
@@ -173,12 +172,17 @@ function deferAfterPicker(): Promise<void> {
 
 export class MediaPicker {
   private context: common.UIAbilityContext
+  warning: string = ''
 
   constructor(context: common.UIAbilityContext) {
     this.context = context
   }
 
   async pickMedia(maxItems: number = 20, allowVideo: boolean = true): Promise<PickedMediaFile[]> {
+    this.warning = ''
+    if (maxItems <= 0) {
+      return []
+    }
     const picker = new photoAccessHelper.PhotoViewPicker()
     const selectOptions: photoAccessHelper.PhotoSelectOptions = new photoAccessHelper.PhotoSelectOptions()
     selectOptions.MIMEType = allowVideo
@@ -198,65 +202,14 @@ export class MediaPicker {
     const files: PickedMediaFile[] = []
     const errors: string[] = []
 
-    for (let i = 0; i < uris.length; i++) {
-      const uri: string = uris[i]
+    const dir = `${this.context.cacheDir}/picked_media`
+    await ensureDirectory(dir)
+    for (let i = 0; i < Math.min(maxItems, uris.length); i++) {
       try {
-        let fileName = extractFileName(uri)
-        const mimeType = detectMimeType(uri, fileName)
-        const isVideo = mimeType.startsWith(VIDEO_MIME_PREFIX) ||
-          fileName.toLowerCase().endsWith('.mp4') ||
-          fileName.toLowerCase().endsWith('.mov')
-        fileName = ensureExtension(fileName, mimeType, isVideo)
-
-        const copiedPath = copyUriToCache(this.context, uri, fileName)
-        let cachePath = copiedPath
-        if (!isVideo) {
-          cachePath = await ImageNormalizer.fit(copiedPath)
-        }
-        const data = readFileData(cachePath)
-        let resolvedMime = isVideo && !mimeType.startsWith(VIDEO_MIME_PREFIX)
-          ? 'video/mp4'
-          : (!isVideo && mimeType === 'application/octet-stream' ? 'image/jpeg' : mimeType)
-        if (!isVideo && cachePath !== copiedPath) {
-          resolvedMime = 'image/jpeg'
-          const dot = fileName.lastIndexOf('.')
-          const stem = dot > 0 ? fileName.substring(0, dot) : fileName
-          fileName = `${stem}.jpg`
-          try {
-            fs.unlinkSync(copiedPath)
-          } catch (_e) {
-            // 原图副本删不掉不影响上传压缩后的文件
-          }
-        }
-
-        let previewPath = cachePath
-        let thumbData: ArrayBuffer | null = null
-        let thumbFileName = ''
-        if (isVideo) {
-          const thumb = await VideoThumb.extract(this.context, cachePath, fileName)
-          if (thumb !== null) {
-            previewPath = thumb.cachePath
-            thumbData = thumb.data
-            thumbFileName = thumb.fileName
-          }
-        }
-
-        files.push({
-          data,
-          fileName: fileName.length > 0 ? fileName : `media_${Date.now()}.jpg`,
-          mimeType: resolvedMime,
-          isVideo,
-          cachePath,
-          previewPath,
-          thumbData,
-          thumbFileName,
-          sourceUri: uri,
-          contentDigest: sha256File(cachePath),
-        })
+        files.push(await importMedia(dir, uris[i]))
       } catch (readErr) {
         const msg = readErr instanceof Error ? readErr.message : String(readErr)
         errors.push(msg)
-        console.error(`Failed to read picked file: ${uri} — ${msg}`)
       }
     }
 
@@ -264,7 +217,7 @@ export class MediaPicker {
       throw new Error(errors[0])
     }
     if (errors.length > 0 && files.length > 0) {
-      console.warn(`部分媒体读取失败: ${errors.length}`)
+      this.warning = `有 ${errors.length} 项未能添加：${errors[0]}`
     }
     return files
   }
@@ -279,6 +232,7 @@ export class MediaPicker {
       const p = picked[index]
       const input = new MediaFileInput()
       input.data = p.data
+      input.sizeBytes = p.sizeBytes
       input.fileName = p.fileName
       input.mimeType = p.mimeType
       input.isVideo = p.isVideo
@@ -288,7 +242,7 @@ export class MediaPicker {
       input.thumbFileName = p.thumbFileName
       input.sourceUri = p.sourceUri
       input.contentDigest = p.contentDigest
-      input.draftId = `${Date.now()}_${index}_${p.fileName}`
+      input.draftId = util.generateRandomUUID()
       result.push(input)
     }
     return result

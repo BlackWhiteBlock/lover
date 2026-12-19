@@ -8,19 +8,24 @@ import com.lover.app.core.media.VideoThumbnailExtractor
 import com.lover.app.core.model.*
 import com.lover.app.core.network.ApiService
 import com.lover.app.core.network.AssetUploader
+import com.lover.app.core.network.SessionFence
 import com.lover.app.core.network.isUnauthorized
 import com.lover.app.core.network.toUserFacing
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -44,6 +49,12 @@ class AppRepository @Inject constructor(
     /** 登录后后台补齐时光/纪念/信封，不阻塞 sessionReady */
     private val warmScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    private fun requireSession(epoch: Long) {
+        if (state.value.sessionEpoch != epoch || state.value.accessToken == null) {
+            throw CancellationException("登录状态已变更")
+        }
+    }
+
     suspend fun sendSms(phone: String): SendSmsResponse =
         call { api.sendSms(SendSmsRequest(phone.trim())) }
 
@@ -63,40 +74,44 @@ class AppRepository @Inject constructor(
     private suspend fun applyAuthSession(auth: AuthResponse) {
         letterHistoryFilter = "all"
         tokenStore.saveTokens(auth.accessToken, auth.refreshToken)
+        val epoch = state.value.sessionEpoch
         try {
-            applyMe(call { api.me() }, clearContent = true)
+            applyMe(call { api.me() }, clearContent = true, epoch)
+            requireSession(epoch)
             if (tokenStore.snapshot.profileCompleted) {
                 refreshHomeEssentials(fetchMe = false)
                 warmSecondaryHomeData()
             } else {
-                tokenStore.update { it.copy(sessionReady = true) }
+                tokenStore.update(epoch) { it.copy(sessionReady = true) }
             }
         } catch (error: Throwable) {
-            tokenStore.clearSession()
+            tokenStore.clearSession(epoch)
             throw error
         }
     }
 
     suspend fun restoreSession() {
-        if (tokenStore.snapshot.accessToken == null) return
-        tokenStore.update { it.copy(sessionReady = false) }
+        val before = state.value
+        if (before.accessToken == null) return
+        val epoch = before.sessionEpoch
         try {
-            applyMe(call { api.me() }, clearContent = false)
+            applyMe(call { api.me() }, clearContent = false, epoch)
+            requireSession(epoch)
             if (tokenStore.snapshot.profileCompleted) {
                 refreshHomeEssentials(fetchMe = false)
                 warmSecondaryHomeData()
             } else {
-                tokenStore.update { it.copy(sessionReady = true) }
+                tokenStore.update(epoch) { it.copy(sessionReady = true) }
             }
         } catch (error: Throwable) {
             // 失败时仍放行主界面（展示缓存），避免一直转圈
-            tokenStore.update { it.copy(sessionReady = true) }
+            tokenStore.update(epoch) { it.copy(sessionReady = true) }
             throw error
         }
     }
 
-    private suspend fun applyMe(me: MeResponse, clearContent: Boolean) {
-        tokenStore.update {
+    private suspend fun applyMe(me: MeResponse, clearContent: Boolean, epoch: Long) {
+        tokenStore.update(epoch) {
             it.copy(
                 user = me.user,
                 activeSpaceId = me.activeSpaceId,
@@ -123,7 +138,8 @@ class AppRepository @Inject constructor(
         spaceName: String,
         avatarUri: Uri? = null,
     ) {
-        tokenStore.update { it.copy(sessionReady = false) }
+        // 由建档页自己的 submitting 控制提交态，不提前卸载表单。
+        val epoch = state.value.sessionEpoch
         val result = call {
             api.onboarding(
                 OnboardingRequest(
@@ -136,24 +152,27 @@ class AppRepository @Inject constructor(
             )
         }
         var user = result.user
-        tokenStore.update {
+        requireSession(epoch)
+        tokenStore.update(epoch) {
             it.copy(
                 user = user,
                 personalSpaceId = result.personalSpaceId,
                 activeSpaceId = result.personalSpaceId,
                 profileCompleted = true,
+                sessionReady = true,
                 linked = false,
             )
         }
         var avatarError: Throwable? = null
         if (avatarUri != null) {
             runCatching {
-                val assetId = uploadAvatar(avatarUri)
-                user = call { api.patchMe(PatchMeRequest(assetId)) }.user
-                tokenStore.update { it.copy(user = user) }
+                val assetId = uploadAvatar(avatarUri, epoch)
+                user = call { api.patchMe(PatchMeRequest(assetId), SessionFence(epoch)) }.user
+                tokenStore.update(epoch) { it.copy(user = user) }
             }.onFailure { avatarError = it }
         }
-        refreshAll()
+        requireSession(epoch)
+        refreshAfterCommit { refreshAll() }
         avatarError?.let { throw IllegalStateException(it.message ?: "头像上传失败，可稍后在资料里重试") }
     }
 
@@ -221,22 +240,24 @@ class AppRepository @Inject constructor(
 
     /** 未绑定：改个人空间名 + 可选头像 */
     suspend fun updatePersonalCard(spaceName: String, avatarUri: Uri? = null) {
+        val epoch = state.value.sessionEpoch
         val trimmed = spaceName.trim()
         require(trimmed.isNotEmpty()) { "请填写空间名称" }
         call { api.updateCoupleSpace(UpdateCoupleSpaceRequest(name = trimmed)) }
         if (avatarUri != null) {
-            val assetId = uploadAvatar(avatarUri)
-            val user = call { api.patchMe(PatchMeRequest(avatarAssetId = assetId)) }.user
-            tokenStore.update { it.copy(user = user) }
+            val assetId = uploadAvatar(avatarUri, epoch)
+            val user = call { api.patchMe(PatchMeRequest(avatarAssetId = assetId), SessionFence(epoch)) }.user
+            tokenStore.update(epoch) { it.copy(user = user) }
         }
         refreshAll()
     }
 
     /** 仅更新本账号个人头像（绑定 / 未绑定均可） */
     suspend fun updateAvatar(avatarUri: Uri) {
-        val assetId = uploadAvatar(avatarUri)
-        val user = call { api.patchMe(PatchMeRequest(avatarAssetId = assetId)) }.user
-        tokenStore.update { it.copy(user = user) }
+        val epoch = state.value.sessionEpoch
+        val assetId = uploadAvatar(avatarUri, epoch)
+        val user = call { api.patchMe(PatchMeRequest(avatarAssetId = assetId), SessionFence(epoch)) }.user
+        tokenStore.update(epoch) { it.copy(user = user) }
         refreshAll()
     }
 
@@ -250,6 +271,7 @@ class AppRepository @Inject constructor(
         coverUri: Uri? = null,
         clearCover: Boolean = false,
     ) {
+        val epoch = state.value.sessionEpoch
         val trimmedName = name?.trim()?.takeIf { it.isNotEmpty() }
         if (trimmedName != null || togetherDate != null) {
             call {
@@ -263,13 +285,13 @@ class AppRepository @Inject constructor(
         }
         when {
             clearCover -> {
-                val user = call { api.patchMe(PatchMeRequest(clearCoupleCover = true)) }.user
-                tokenStore.update { it.copy(user = user) }
+                val user = call { api.patchMe(PatchMeRequest(clearCoupleCover = true), SessionFence(epoch)) }.user
+                tokenStore.update(epoch) { it.copy(user = user) }
             }
             coverUri != null -> {
-                val assetId = uploadCoupleCover(coverUri)
-                val user = call { api.patchMe(PatchMeRequest(coupleCoverAssetId = assetId)) }.user
-                tokenStore.update { it.copy(user = user) }
+                val assetId = uploadCoupleCover(coverUri, epoch)
+                val user = call { api.patchMe(PatchMeRequest(coupleCoverAssetId = assetId), SessionFence(epoch)) }.user
+                tokenStore.update(epoch) { it.copy(user = user) }
             }
         }
         refreshAll()
@@ -289,6 +311,7 @@ class AppRepository @Inject constructor(
      * 不再请求 media?limit=100 并对全部 asset 签原图。
      */
     suspend fun refreshHomeEssentials(fetchMe: Boolean = true) = coroutineScope {
+        val epoch = state.value.sessionEpoch
         val meDeferred = if (fetchMe) {
             async { runCatching { call { api.me() } }.getOrNull() }
         } else {
@@ -334,7 +357,9 @@ class AppRepository @Inject constructor(
             )
         }
 
-        val media = if (bootstrap != null && bootstrap.recentMedia.isNotEmpty()) {
+        val media = if (bootstrap != null && bootstrap.recentMedia.isNotEmpty() &&
+            previous.media.isEmpty() && mediaPages.year.value == null
+        ) {
             runCatching {
                 signMediaCovers(sortMediaByRecordDate(bootstrap.recentMedia), previous.media)
             }.getOrDefault(previous.media)
@@ -342,7 +367,8 @@ class AppRepository @Inject constructor(
             previous.media
         }
 
-        tokenStore.update {
+        requireSession(epoch)
+        tokenStore.update(epoch) {
             it.copy(
                 user = me?.user ?: it.user,
                 activeSpaceId = me?.activeSpaceId
@@ -365,21 +391,25 @@ class AppRepository @Inject constructor(
                 lovingDays = bootstrap?.lovingJourney?.days ?: it.lovingDays,
                 needsTogetherDate = bootstrap?.lovingJourney?.needsTogetherDate ?: it.needsTogetherDate,
                 dailyQuote = bootstrap?.dailyQuote ?: it.dailyQuote,
-                media = media,
+                // 首页预览仅用于首屏占位，不覆盖已经提交的年份分页。
+                media = if (it.media.isEmpty() && mediaPages.year.value == null) media else it.media,
                 sessionReady = true,
             )
         }
+        requireSession(epoch)
         val linkedNow = me?.linked == true || bootstrap?.linked == true || couple?.linked == true
         refreshOutingState(linkedNow)
     }
 
     private fun warmSecondaryHomeData() {
+        val epoch = state.value.sessionEpoch
         warmScope.launch {
-            runCatching { awaitSecondaryHomeData() }
+            if (state.value.sessionEpoch == epoch) runCatching { awaitSecondaryHomeData() }
         }
     }
 
     private suspend fun awaitSecondaryHomeData() = coroutineScope {
+        val epoch = state.value.sessionEpoch
         val mediaJob = async { runCatching { refreshMedia() } }
         val yearsJob = async { runCatching { refreshMediaYears() } }
         val unreadJob = async { runCatching { refreshMediaUnreadSummary() } }
@@ -397,7 +427,7 @@ class AppRepository @Inject constructor(
         val anniversaries = annJob.await()
         val letters = lettersJob.await()
         if (anniversaries != null || letters != null) {
-            tokenStore.update {
+            tokenStore.update(epoch) {
                 it.copy(
                     anniversaries = anniversaries ?: it.anniversaries,
                     letters = letters ?: it.letters,
@@ -406,41 +436,30 @@ class AppRepository @Inject constructor(
         }
     }
 
-    private var mediaCursor: String? = null
-    private var mediaYearFilter: Int? = null
-    private var loadingMore = false
-    private val _mediaHasMore = MutableStateFlow(false)
-    val mediaHasMore = _mediaHasMore.asStateFlow()
+    private val mediaPages = MediaPages { state.value.sessionEpoch }
+    val mediaHasMore = mediaPages.hasMore
     private val _mediaYears = MutableStateFlow<List<Int>>(emptyList())
     val mediaYears = _mediaYears.asStateFlow()
     private val _mediaUnreadCount = MutableStateFlow(0)
     val mediaUnreadCount = _mediaUnreadCount.asStateFlow()
-    private val _mediaYearFilterFlow = MutableStateFlow<Int?>(null)
-    val mediaYearFilterState = _mediaYearFilterFlow.asStateFlow()
+    val mediaYearFilterState = mediaPages.year
+
+    suspend fun resetMediaSession() {
+        mediaPages.resetIfChanged()
+        _mediaUnreadCount.value = 0
+        _letterUnreadCount.value = 0
+        _mediaYears.value = emptyList()
+    }
 
     /** 仅刷新时光列表（首屏 30 条 + 封面签名），保留已有缩略图签名 */
-    suspend fun refreshMedia(year: Int? = mediaYearFilter) {
-        mediaYearFilter = year
-        _mediaYearFilterFlow.value = year
-        val previous = tokenStore.snapshot.media
-        val page = call { api.media(limit = 30, year = year) }
-        mediaCursor = page.nextCursor
-        _mediaHasMore.value = page.nextCursor != null
-        val signed = runCatching {
-            signMediaCovers(sortMediaByRecordDate(page.items), previous)
-        }.getOrDefault(previous)
-        tokenStore.update { it.copy(media = signed) }
-        if (tokenStore.snapshot.linked) refreshOutingState(true)
-    }
+    suspend fun refreshMedia() = fetchMediaPage(mediaPages.first())
 
-    suspend fun setMediaYearFilter(year: Int?) {
-        if (mediaYearFilter == year) return
-        refreshMedia(year)
-    }
+    suspend fun setMediaYearFilter(year: Int?) = fetchMediaPage(mediaPages.first(year, changeFilter = true))
 
     suspend fun refreshMediaYears() {
+        val epoch = state.value.sessionEpoch
         val years = runCatching { call { api.mediaYears() }.years }.getOrDefault(emptyList())
-        _mediaYears.value = years
+        if (state.value.sessionEpoch == epoch) _mediaYears.value = years
     }
 
     /** 这一天对方已经发布的时光。未绑定或查询失败时由调用方决定是否继续新建。 */
@@ -502,11 +521,13 @@ class AppRepository @Inject constructor(
     }
 
     suspend fun fetchUnreadMedia(cursor: String? = null, limit: Int = 30): MediaUnreadPage {
+        val epoch = state.value.sessionEpoch
         val page = call { api.mediaUnread(cursor = cursor, limit = limit) }
         val previous = tokenStore.snapshot.media
         val signed = runCatching {
             signMediaCovers(sortMediaByRecordDate(page.items), previous)
         }.getOrDefault(page.items)
+        requireSession(epoch)
         _mediaUnreadCount.value = page.count
         return page.copy(items = signed)
     }
@@ -525,29 +546,26 @@ class AppRepository @Inject constructor(
 
     /** 加载更多媒体（cursor 分页）；返回是否成功加载了更多数据 */
     suspend fun loadMoreMedia(): Boolean {
-        val cursor = mediaCursor ?: run {
-            _mediaHasMore.value = false
-            return false
-        }
-        if (loadingMore) return false
-        loadingMore = true
+        return fetchMediaPage(mediaPages.next() ?: return false)
+    }
+
+    private suspend fun fetchMediaPage(request: MediaPages.Request): Boolean {
         try {
-            val page = call { api.media(cursor = cursor, limit = 30, year = mediaYearFilter) }
-            mediaCursor = page.nextCursor
-            _mediaHasMore.value = page.nextCursor != null
-            if (page.items.isEmpty()) {
-                _mediaHasMore.value = false
-                return false
+            requireSession(request.owner)
+            val page = call { api.media(cursor = request.cursor, limit = 30, year = request.year) }
+            requireSession(request.owner)
+            val signed = signMediaCovers(page.items, tokenStore.snapshot.media)
+            currentCoroutineContext().ensureActive()
+            val accepted = mediaPages.commit(request, page.nextCursor.takeIf { signed.isNotEmpty() }) {
+                tokenStore.update(request.owner) { current ->
+                    val items = if (request.cursor == null) signed else current.media + signed
+                    current.copy(media = sortMediaByRecordDate(items.distinctBy { it.id }))
+                }
             }
-            val previous = tokenStore.snapshot.media
-            val signed = runCatching {
-                signMediaCovers(page.items, previous)
-            }.getOrDefault(page.items)
-            val merged = previous + signed
-            tokenStore.update { it.copy(media = sortMediaByRecordDate(merged)) }
-            return true
+            if (accepted && request.cursor == null && state.value.linked) refreshOutingState(true)
+            return accepted && signed.isNotEmpty()
         } finally {
-            loadingMore = false
+            mediaPages.finish(request)
         }
     }
 
@@ -674,6 +692,7 @@ class AppRepository @Inject constructor(
 
     suspend fun addMedia(uri: Uri, caption: String, date: String) {
         addMediaBatch(listOf(uri), caption, date)
+        refreshAfterCommit { refreshMedia() }
     }
 
     data class MediaUploadProgress(
@@ -688,6 +707,8 @@ class AppRepository @Inject constructor(
         uris: List<Uri>,
         caption: String,
         date: String,
+        requestId: String = UUID.randomUUID().toString(),
+        epoch: Long = state.value.sessionEpoch,
         onProgress: (MediaUploadProgress) -> Unit = {},
     ) {
         require(uris.isNotEmpty()) { "请选择至少一张照片或视频" }
@@ -696,12 +717,14 @@ class AppRepository @Inject constructor(
         onProgress(MediaUploadProgress(0, uris.size, 0f, "准备上传"))
         val assets = ArrayList<CreateMediaAssetRequest>(uris.size)
         uris.forEachIndexed { index, uri ->
-            assets += uploadMediaPart(uri) { fraction, phase ->
+            requireSession(epoch)
+            assets += uploadMediaPart(uri, SessionFence(epoch)) { fraction, phase ->
                 onProgress(MediaUploadProgress(index, uris.size, fraction, phase))
             }
             onProgress(MediaUploadProgress(index + 1, uris.size, 1f, "本项已完成"))
         }
         onProgress(MediaUploadProgress(uris.size, uris.size, 1f, "正在保存"))
+        requireSession(epoch)
         call {
             api.createMedia(
                 CreateMediaRequest(
@@ -709,13 +732,16 @@ class AppRepository @Inject constructor(
                     mediaDate = date,
                     assets = assets,
                 ),
+                requestId,
+                SessionFence(epoch),
             )
         }
-        refreshMedia()
+        // POST 已确认。调用方先移除队列，再独立刷新；刷新失败绝不能重发。
     }
 
     private suspend fun uploadMediaPart(
         uri: Uri,
+        fence: SessionFence = SessionFence(state.value.sessionEpoch),
         onPartProgress: (fraction: Float, phase: String) -> Unit = { _, _ -> },
     ): CreateMediaAssetRequest {
         onPartProgress(0.02f, "读取文件")
@@ -730,6 +756,7 @@ class AppRepository @Inject constructor(
                 mimeType = "image/jpeg",
                 sizeBytes = thumbnail.bytes.size.toLong(),
                 body = thumbnail.bytes.toRequestBody("image/jpeg".toMediaType()),
+                fence = fence,
                 onBytes = { written, total ->
                     val f = if (total > 0) written.toFloat() / total else 0f
                     onPartProgress(0.08f + f * 0.12f, "上传封面")
@@ -741,7 +768,7 @@ class AppRepository @Inject constructor(
         val base = if (source.isVideo) 0.22f else 0.05f
         val span = if (source.isVideo) 0.72f else 0.9f
         onPartProgress(base, "上传媒体")
-        val assetId = uploadAsset(source, onBytes = { written, total ->
+        val assetId = uploadAsset(source, fence = fence, onBytes = { written, total ->
             val f = if (total > 0) written.toFloat() / total else 0f
             onPartProgress(base + f * span, "上传媒体")
         })
@@ -763,11 +790,12 @@ class AppRepository @Inject constructor(
         date: String? = null,
         assetOrder: List<MediaEditOrderItem>? = null,
     ) {
+        val epoch = state.value.sessionEpoch
         val orderPayload = assetOrder?.map { item ->
             when (item) {
                 is MediaEditOrderItem.Existing -> MediaAssetOrderItem(partId = item.partId)
                 is MediaEditOrderItem.New -> {
-                    val uploaded = uploadMediaPart(item.uri)
+                    val uploaded = uploadMediaPart(item.uri, SessionFence(epoch))
                     MediaAssetOrderItem(
                         type = uploaded.type,
                         assetId = uploaded.assetId,
@@ -776,6 +804,7 @@ class AppRepository @Inject constructor(
                 }
             }
         }
+        requireSession(epoch)
         call {
             api.updateMedia(
                 id,
@@ -784,9 +813,10 @@ class AppRepository @Inject constructor(
                     mediaDate = date,
                     assetOrder = orderPayload,
                 ),
+                SessionFence(epoch),
             )
         }
-        refreshMedia()
+        refreshAfterCommit { refreshMedia() }
     }
 
     sealed class MediaEditOrderItem {
@@ -818,8 +848,12 @@ class AppRepository @Inject constructor(
     }
 
     suspend fun deleteMedia(id: String) {
-        call { api.deleteMedia(id) }
-        refreshMedia()
+        val epoch = state.value.sessionEpoch
+        call { api.deleteMedia(id, SessionFence(epoch)) }
+        refreshAfterCommit {
+            tokenStore.update(epoch) { s -> s.copy(media = s.media.filterNot { it.id == id }) }
+            refreshMedia()
+        }
     }
 
     suspend fun addAnniversary(title: String, date: String, type: AnniversaryType) {
@@ -896,20 +930,21 @@ class AppRepository @Inject constructor(
         refreshAll()
     }
 
-    suspend fun registerPushDevice(registrationId: String, vendor: String) {
+    suspend fun registerPushDevice(registrationId: String, vendor: String, epoch: Long = state.value.sessionEpoch) {
         if (tokenStore.snapshot.accessToken == null || registrationId.isBlank() || vendor.isBlank()) return
-        call { api.registerPushDevice(RegisterPushRequest(registrationId, "android", vendor)) }
+        call { api.registerPushDevice(RegisterPushRequest(registrationId, "android", vendor), SessionFence(epoch)) }
     }
 
-    suspend fun unregisterPushDevice(registrationId: String) {
+    suspend fun unregisterPushDevice(registrationId: String, epoch: Long = state.value.sessionEpoch) {
         if (tokenStore.snapshot.accessToken == null || registrationId.isBlank()) return
-        runCatching { call { api.unregisterPushDevice(UnregisterPushRequest(registrationId)) } }
+        runCatching { call { api.unregisterPushDevice(UnregisterPushRequest(registrationId), SessionFence(epoch)) } }
     }
 
-    suspend fun logout() {
-        runCatching { call { api.logout() } }
+    suspend fun logout(epoch: Long = state.value.sessionEpoch) {
+        runCatching { call { api.logout(SessionFence(epoch)) } }
+        if (state.value.sessionEpoch != epoch) return
         letterHistoryFilter = "all"
-        tokenStore.clearSession()
+        tokenStore.clearSession(epoch)
     }
 
     suspend fun sendCurrentPhoneCode(): SendSmsResponse =
@@ -927,30 +962,32 @@ class AppRepository @Inject constructor(
         refreshAll()
     }
 
-    suspend fun deleteAccount() {
-        call { api.deleteAccount(DeleteAccountRequest()) }
+    suspend fun deleteAccount(epoch: Long = state.value.sessionEpoch) {
+        requireSession(epoch)
+        call { api.deleteAccount(DeleteAccountRequest(), SessionFence(epoch)) }
         letterHistoryFilter = "all"
-        tokenStore.clearSession()
+        tokenStore.clearSession(epoch)
     }
 
-    private suspend fun uploadAvatar(uri: Uri): String {
+    private suspend fun uploadAvatar(uri: Uri, epoch: Long): String {
         val source = withContext(Dispatchers.IO) { mediaResolver.resolve(uri) }
         require(!source.isVideo) { "头像仅支持图片" }
-        return uploadAsset(source, purpose = "avatar")
+        return uploadAsset(source, purpose = "avatar", fence = SessionFence(epoch))
     }
 
-    private suspend fun uploadCoupleCover(uri: Uri): String {
+    private suspend fun uploadCoupleCover(uri: Uri, epoch: Long): String {
         val source = withContext(Dispatchers.IO) { mediaResolver.resolve(uri) }
         require(!source.isVideo) { "情侣头像仅支持图片" }
-        return uploadAsset(source, purpose = "cover")
+        return uploadAsset(source, purpose = "cover", fence = SessionFence(epoch))
     }
 
     private suspend fun uploadAsset(
         source: ResolvedMedia,
         purpose: String = "media",
+        fence: SessionFence = SessionFence(state.value.sessionEpoch),
         onBytes: ((Long, Long) -> Unit)? = null,
     ): String =
-        uploadAsset(source.fileName, source.mimeType, source.sizeBytes, source.body, purpose, onBytes)
+        uploadAsset(source.fileName, source.mimeType, source.sizeBytes, source.body, purpose, fence, onBytes)
 
     private suspend fun uploadAsset(
         fileName: String,
@@ -958,25 +995,30 @@ class AppRepository @Inject constructor(
         sizeBytes: Long,
         body: RequestBody,
         purpose: String = "media",
+        fence: SessionFence,
         onBytes: ((Long, Long) -> Unit)? = null,
     ): String {
+        requireSession(fence.epoch)
         val token = call {
-            api.assetToken(TokenAssetRequest(fileName, mimeType, sizeBytes, purpose))
+            api.assetToken(TokenAssetRequest(fileName, mimeType, sizeBytes, purpose), fence)
         }
+        requireSession(fence.epoch)
         call { assetUploader.upload(token, fileName, body, onBytes) }
-        call { api.completeAsset(AssetRequest(token.assetId)) }
+        requireSession(fence.epoch)
+        call { api.completeAsset(AssetRequest(token.assetId), fence) }
         return token.assetId
     }
 
     suspend fun refreshOutingState(linked: Boolean = tokenStore.snapshot.linked) {
+        val epoch = state.value.sessionEpoch
         if (!linked) {
-            tokenStore.update { it.copy(currentOuting = null, pendingOutingMemories = emptyList(), pendingOutings = emptyList()) }
+            tokenStore.update(epoch) { it.copy(currentOuting = null, pendingOutingMemories = emptyList(), pendingOutings = emptyList()) }
             return
         }
         val current = runCatching { call { api.currentOuting() } }
         val pending = runCatching { call { api.pendingOutingMemories() } }
         val pendings = runCatching { call { api.pendingOutings() } }
-        tokenStore.update {
+        tokenStore.update(epoch) {
             it.copy(
                 currentOuting = if (current.isSuccess) current.getOrNull()?.invite else it.currentOuting,
                 pendingOutingMemories = if (pending.isSuccess) {
@@ -1091,10 +1133,26 @@ class AppRepository @Inject constructor(
         }
     }
 
+    private suspend fun refreshAfterCommit(block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w(SESSION_LOG, "操作已提交，后续刷新失败 ${error.javaClass.simpleName}")
+        }
+    }
+
     private suspend fun <T> call(block: suspend () -> T): T {
+        currentCoroutineContext().ensureActive()
+        val epoch = state.value.sessionEpoch
         val sentAccessToken = tokenStore.sessionTokens.accessToken
         return try {
-            block()
+            block().also {
+                if (state.value.sessionEpoch != epoch) throw CancellationException("登录状态已变更")
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Throwable) {
             val facing = error.toUserFacing(json)
             if (facing.isUnauthorized()) {

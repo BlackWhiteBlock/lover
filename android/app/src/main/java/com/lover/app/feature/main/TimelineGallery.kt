@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -29,7 +31,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -136,9 +140,7 @@ internal fun TimelineGalleryContent(
     val restPlans = remember(media) {
         planTimelineCards(media.drop(1))
     }
-    val leftPlans = restPlans.filterIndexed { index, _ -> index % 2 == 0 }
-    val rightPlans = restPlans.filterIndexed { index, _ -> index % 2 == 1 }
-    val listState = rememberLazyListState()
+    val listState = rememberLazyStaggeredGridState()
     val leadUploadId = pendingUploads.firstOrNull()?.id
     LaunchedEffect(leadUploadId) {
         if (leadUploadId != null) {
@@ -146,82 +148,72 @@ internal fun TimelineGalleryContent(
         }
     }
 
-    LazyColumn(
+    val loadMore by rememberUpdatedState(onLoadMore)
+    val footerIndex = pendingUploads.size + pendingOutings.size + media.size
+    LaunchedEffect(listState, footerIndex, media.size, hasMore) {
+        if (!hasMore || media.isEmpty()) return@LaunchedEffect
+        snapshotFlow {
+            listState.layoutInfo.visibleItemsInfo.any { it.index == footerIndex && it.key == "timeline-footer" }
+        }.collect { visible -> if (visible) loadMore() }
+    }
+
+    LazyVerticalStaggeredGrid(
+        columns = StaggeredGridCells.Fixed(2),
         state = listState,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 120.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalItemSpacing = 12.dp,
         modifier = Modifier.fillMaxSize(),
     ) {
-        if (pendingUploads.isNotEmpty()) {
-            item(key = "pending-stack") {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    pendingUploads.forEach { pending ->
-                        uploadingCard(pending)
-                    }
-                }
+        items(
+            count = pendingUploads.size,
+            key = { "upload-${pendingUploads[it].id}" },
+            span = { StaggeredGridItemSpan.FullLine },
+            contentType = { "upload" },
+        ) { index ->
+            Box(modifier = Modifier.padding(bottom = if (index == pendingUploads.lastIndex) 8.dp else 0.dp)) {
+                uploadingCard(pendingUploads[index])
             }
         }
 
-        if (pendingOutings.isNotEmpty()) {
-            item(key = "outing-pending") {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    pendingOutings.forEach { outing ->
-                        PendingOutingCard(outing = outing, onClick = { onOpenOuting(outing) })
-                    }
-                }
+        items(
+            count = pendingOutings.size,
+            key = { "outing-${pendingOutings[it].id}" },
+            span = { StaggeredGridItemSpan.FullLine },
+            contentType = { "outing" },
+        ) { index ->
+            val outing = pendingOutings[index]
+            Box(modifier = Modifier.padding(bottom = if (index == pendingOutings.lastIndex) 8.dp else 0.dp)) {
+                PendingOutingCard(outing = outing, onClick = { onOpenOuting(outing) })
             }
         }
 
         if (featured != null) {
-            item(key = "featured-${featured.id}") {
-                FeaturedTimelineCard(
-                    item = featured,
-                    onClick = { onMedia(featured) },
-                )
+            item(key = "featured-${featured.id}", span = StaggeredGridItemSpan.FullLine) {
+                Box(modifier = Modifier.padding(bottom = 8.dp)) {
+                    FeaturedTimelineCard(item = featured, onClick = { onMedia(featured) })
+                }
             }
         }
 
-        if (restPlans.isNotEmpty()) {
-            item(key = "stagger-columns") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        leftPlans.forEach { plan ->
-                            TimelineVariantCard(
-                                plan = plan,
-                                onClick = { onMedia(plan.item) },
-                            )
-                        }
-                    }
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(top = 40.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        rightPlans.forEach { plan ->
-                            TimelineVariantCard(
-                                plan = plan,
-                                onClick = { onMedia(plan.item) },
-                            )
-                        }
-                    }
-                }
+        items(
+            count = restPlans.size,
+            key = { "media-${restPlans[it].item.id}" },
+            contentType = { restPlans[it].variant },
+        ) { index ->
+            val plan = restPlans[index]
+            Box(modifier = Modifier.padding(top = if (index == 1) 40.dp else 0.dp)) {
+                TimelineVariantCard(plan = plan, onClick = { onMedia(plan.item) })
             }
         }
 
         // 触底：有下一页才加载；否则显示「没有更多」
         if (media.isNotEmpty()) {
-            item(key = "timeline-footer") {
+            item(key = "timeline-footer", span = StaggeredGridItemSpan.FullLine) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(top = if (restPlans.isEmpty()) 0.dp else 8.dp)
                         .height(56.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -231,7 +223,6 @@ internal fun TimelineGalleryContent(
                             strokeWidth = 2.dp,
                             color = LocalMood.current.soft,
                         )
-                        LaunchedEffect(media.size, hasMore) { onLoadMore() }
                     } else {
                         Text(
                             "没有更多时光记录",

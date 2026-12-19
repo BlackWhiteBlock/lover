@@ -16,7 +16,8 @@ export type PnvsTokenCallback = (ok: boolean, tokenOrMsg: string) => void
 
 class LoginTokenListener implements TokenResultListener {
   private helperRef: PhoneNumberAuthHelper | undefined = undefined
-  private callback: PnvsTokenCallback
+  private callback: PnvsTokenCallback | undefined
+  private pageOpened: boolean = false
 
   constructor(callback: PnvsTokenCallback) {
     this.callback = callback
@@ -26,53 +27,88 @@ class LoginTokenListener implements TokenResultListener {
     this.helperRef = helper
   }
 
+  private finish(ok: boolean, value: string): void {
+    // quitLoginPage 也可能同步触发取消事件，先摘下回调再关闭授权页。
+    const callback = this.callback
+    if (!callback) return
+    this.callback = undefined
+    this.close(ok || this.pageOpened)
+    callback(ok, value)
+  }
+
+  dispose(): void {
+    this.callback = undefined
+    this.close(this.pageOpened)
+  }
+
+  private close(quit: boolean): void {
+    const helper = this.helperRef
+    this.helperRef = undefined
+    if (!helper) return
+    try {
+      helper.clearAuthListener()
+      if (quit) helper.quitLoginPage().catch(() => {})
+    } catch (_e) {
+      // SDK 已关闭授权页。
+    }
+  }
+
   onSuccess(msg: string): void {
+    if (!this.callback) return
     try {
       const result: Record<string, Object> = JSON.parse(msg) as Record<string, Object>
       const code: string = `${result['_code'] ?? result['code'] ?? ''}`
-      const token: string = `${result['_token'] ?? result['token'] ?? ''}`
+      const token: string = `${result['_token'] ?? result['token'] ?? ''}`.trim()
       if (code === '600001') {
+        this.pageOpened = true
         return
       }
       if (code === '600000' && token.length > 0) {
-        try {
-          this.helperRef?.quitLoginPage()
-        } catch {
-          // ignore
-        }
-        this.callback(true, token)
+        this.finish(true, token)
         return
       }
       if (code === '700000' || code === '700001') {
-        this.callback(false, '已取消本机号登录')
+        this.finish(false, '已取消本机号登录')
         return
       }
-      this.callback(false, '本机号登录失败，请使用短信验证码')
+      this.finish(false, '本机号登录失败，请使用短信验证码')
     } catch {
-      this.callback(false, '本机号登录解析失败')
+      this.finish(false, '本机号登录解析失败')
     }
   }
 
   onFailure(ret: string): void {
-    hilog.error(DOMAIN, TAG, 'failure %{public}s', ret)
-    this.callback(false, '本机号登录失败，请使用短信验证码')
+    if (!this.callback) return
+    if (ret.length > 0) {
+      try {
+        const result = JSON.parse(ret) as Record<string, Object>
+        const code = `${result['_code'] ?? result['code'] ?? ret}`
+        if (code === '700000' || code === '700001') {
+          this.finish(false, '已取消本机号登录')
+          return
+        }
+      } catch (_e) {
+        // 非结构化 SDK 错误不展示原文。
+      }
+    }
+    this.finish(false, '本机号登录失败，请使用短信验证码')
   }
 }
 
 export class PnvsAuthHelper {
-  private static inst: PnvsAuthHelper = new PnvsAuthHelper()
+  private listener: LoginTokenListener | undefined = undefined
   private prepared: boolean = false
   private context: common.UIAbilityContext | undefined = undefined
   private secretInfo: string = ''
   private privacyUrl: string = ''
   private termsUrl: string = ''
 
-  static getInstance(): PnvsAuthHelper {
-    return PnvsAuthHelper.inst
-  }
-
-  isPrepared(): boolean {
-    return this.prepared
+  dispose(): void {
+    this.listener?.dispose()
+    this.listener = undefined
+    this.context = undefined
+    this.secretInfo = ''
+    this.prepared = false
   }
 
   prepare(
@@ -110,19 +146,22 @@ export class PnvsAuthHelper {
   }
 
   getLoginToken(timeoutMs: number, onResult: PnvsTokenCallback): void {
-    if (!this.context || this.secretInfo.length === 0) {
+    if (!this.prepared || !this.context || this.secretInfo.length === 0) {
       onResult(false, '本机号登录不可用，请使用短信验证码')
       return
     }
+    this.listener?.dispose()
+    const listener = new LoginTokenListener(onResult)
+    this.listener = listener
     try {
-      const listener: LoginTokenListener = new LoginTokenListener(onResult)
       const helper: PhoneNumberAuthHelper = PhoneNumberAuthHelper.getInstance(this.context, listener)
       listener.bindHelper(helper)
+      helper.setAuthListener(listener)
       helper.setAuthSDKInfo(this.secretInfo)
       helper.setAuthConfig(PnvsAuthHelper.buildUiConfig(this.privacyUrl, this.termsUrl))
-      helper.getLoginToken(timeoutMs)
+      helper.getLoginToken(timeoutMs).catch(() => listener.onFailure(''))
     } catch {
-      onResult(false, '本机号登录失败')
+      listener.onFailure('')
     }
   }
 

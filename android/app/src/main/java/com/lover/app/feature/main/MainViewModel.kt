@@ -17,17 +17,23 @@ import java.time.LocalDate
 import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class MainTab { HOME, TIMELINE, ANNIVERSARY, LETTERS, PROFILE }
 
@@ -41,6 +47,9 @@ enum class LetterHistoryFilter(val apiValue: String, val label: String) {
 /** 时光页展示中的本地上传任务（未入库前） */
 data class PendingMediaUpload(
     val id: String,
+    val ownerUserId: String,
+    val epoch: Long,
+    val requestId: String,
     val caption: String,
     val mediaDate: String,
     val previewUri: Uri,
@@ -79,20 +88,35 @@ class MainViewModel @Inject constructor(
     private val _pendingMediaUploads = MutableStateFlow<List<PendingMediaUpload>>(emptyList())
     val pendingMediaUploads = _pendingMediaUploads.asStateFlow()
     private val uploadJobs = mutableMapOf<String, Job>()
+    private val foreground = MutableStateFlow(false)
+    @Volatile private var leavingSession = false
     private val _letterHistoryFilter = MutableStateFlow(LetterHistoryFilter.ALL)
     val letterHistoryFilter = _letterHistoryFilter.asStateFlow()
     private val _coupleRevealEvent = MutableSharedFlow<String>(extraBufferCapacity = 1)
     val coupleRevealEvent = _coupleRevealEvent.asSharedFlow()
 
     private var bindPollJob: Job? = null
+    private var pushRegisterJob: Job? = null
+
+    fun setForeground(visible: Boolean) {
+        foreground.value = visible
+    }
 
     init {
         // 登出后 Tab 立刻回到 HOME，避免再次登录时先闪「我们」再切「空间」
         viewModelScope.launch {
+            var epoch = data.value.sessionEpoch
             repository.state.collect { state ->
+                if (state.sessionEpoch != epoch) {
+                    epoch = state.sessionEpoch
+                    clearUploads()
+                    pushRegisterJob?.cancel()
+                    repository.resetMediaSession()
+                }
                 if (state.accessToken == null) {
                     _selectedTab.value = MainTab.HOME
                     _letterHistoryFilter.value = LetterHistoryFilter.ALL
+                    _promptTogetherDate.value = false
                 }
             }
         }
@@ -136,7 +160,7 @@ class MainViewModel @Inject constructor(
                 when {
                     prev == null && state.linked && !linkId.isNullOrBlank() &&
                         state.coupleThemeRevealShownLinkId != linkId -> {
-                        repository.markCoupleThemeRevealShown(linkId)
+                        markRevealSafely(linkId)
                     }
                     prev == false && state.linked && !linkId.isNullOrBlank() &&
                         state.coupleThemeRevealShownLinkId != linkId -> {
@@ -148,11 +172,13 @@ class MainViewModel @Inject constructor(
         // 发起人：有未完成的出站绑定时轮询，以便对方确认后立刻进入恋爱转场
         viewModelScope.launch {
             repository.state
-                .map { it.pendingOutgoingBind?.id to it.linked }
+                .combine(foreground) { state, visible ->
+                    state.pendingOutgoingBind?.id.takeIf { visible && !state.linked && state.accessToken != null }
+                }
                 .distinctUntilChanged()
-                .collect { (outgoingId, linked) ->
+                .collect { outgoingId ->
                     bindPollJob?.cancel()
-                    if (outgoingId != null && !linked) {
+                    if (outgoingId != null) {
                         bindPollJob = viewModelScope.launch {
                             while (isActive) {
                                 delay(4_000)
@@ -171,23 +197,26 @@ class MainViewModel @Inject constructor(
     }
 
     fun refreshSessionQuietly() = viewModelScope.launch {
-        if (repository.state.value.accessToken == null) return@launch
+        val session = data.value
+        if (!_restoreComplete.value || !session.sessionReady || !session.profileCompleted ||
+            session.accessToken == null || leavingSession) return@launch
         runCatching { repository.refreshAll() }
+        if (session.sessionEpoch != data.value.sessionEpoch || leavingSession) return@launch
         refreshMediaUnreadBadge()
         refreshLetterUnreadBadge()
         registerPushIfLoggedIn()
         surfacePartnerNotices()
     }
 
-    private var pushRegisterJob: Job? = null
-
     private fun registerPushIfLoggedIn() {
         if (repository.state.value.accessToken == null) return
         if (pushRegisterJob?.isActive == true) return
+        val epoch = data.value.sessionEpoch
         pushRegisterJob = viewModelScope.launch {
             runCatching {
                 val token = LoverPush.registration(appContext) ?: return@runCatching
-                repository.registerPushDevice(token.id, token.vendor)
+                if (!isActive || leavingSession || data.value.sessionEpoch != epoch) return@runCatching
+                repository.registerPushDevice(token.id, token.vendor, epoch)
             }.onFailure { error ->
                 android.util.Log.i("LoverPush", "登记请求失败 ${error.message}")
             }
@@ -279,7 +308,17 @@ class MainViewModel @Inject constructor(
     }
 
     fun markCoupleThemeRevealShown(linkId: String) = viewModelScope.launch {
-        repository.markCoupleThemeRevealShown(linkId)
+        markRevealSafely(linkId)
+    }
+
+    private suspend fun markRevealSafely(linkId: String) {
+        try {
+            repository.markCoupleThemeRevealShown(linkId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            android.util.Log.w("LoverTheme", "转场标记未保存 ${error.javaClass.simpleName}")
+        }
     }
 
     fun selectTab(tab: MainTab) {
@@ -293,37 +332,28 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    fun openMediaDetail(item: MediaItem, onReady: (MediaItem) -> Unit) = viewModelScope.launch {
-        // 打开即视为已读（对方发布/修改的时光）
-        runCatching { repository.markMediaRead(item.id) }
-        runCatching { repository.ensureMediaOriginals(item) }
-            .onSuccess(onReady)
-            .onFailure { error ->
-                if (error.isUnauthorized() || repository.state.value.accessToken == null) {
-                    noticeStore.clear()
-                } else {
-                    // 原图签发失败时仍打开详情（可用缩略图预览）
-                    noticeStore.error(error.message ?: "原图加载失败")
-                    onReady(item)
-                }
-            }
+    /** 请求跟随发起页面；页面离开或再次点击时由调用方取消，避免迟到结果重新打开详情。 */
+    suspend fun loadMediaDetail(id: String, cached: MediaItem?): MediaItem? {
+        val epoch = data.value.sessionEpoch
+        var item = cached
+        return try {
+            val found = cached ?: repository.loadMedia(id)
+            item = found
+            repository.markMediaRead(id)
+            if (epoch != data.value.sessionEpoch) return null
+            val signed = repository.ensureMediaOriginals(found)
+            signed.takeIf { epoch == data.value.sessionEpoch }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (epoch != data.value.sessionEpoch || error.isUnauthorized() || data.value.accessToken == null) return null
+            noticeStore.error(error.message ?: if (item == null) "时光加载失败" else "原图加载失败")
+            item
+        }
     }
 
     suspend fun partnerMediaOnDate(date: String): List<SameDayMediaHint> =
         repository.partnerMediaOnDate(date)
-
-    /** 邀约记录卡入口：按 id 加载时光后复用详情打开链路 */
-    fun openMediaDetailById(id: String, onReady: (MediaItem) -> Unit) = viewModelScope.launch {
-        runCatching { repository.loadMedia(id) }
-            .onSuccess { item -> openMediaDetail(item, onReady) }
-            .onFailure { error ->
-                if (error.isUnauthorized() || repository.state.value.accessToken == null) {
-                    noticeStore.clear()
-                } else {
-                    noticeStore.error(error.message ?: "时光加载失败")
-                }
-            }
-    }
 
     fun requestBind(phone: String) = launchAction("已发送绑定请求") {
         require(phone.trim().length == 11) { "请输入对方手机号" }
@@ -389,9 +419,6 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    fun timelineDraftUserId(): String =
-        repository.state.value.user?.id?.takeIf { it.isNotBlank() } ?: "local"
-
     fun timelineDraftStore(): MediaDraftStore = mediaDraftStore
 
     fun mediaRejection(uri: Uri): String? =
@@ -406,19 +433,23 @@ class MainViewModel @Inject constructor(
     }
 
     /** 大小检查通过后调用。立刻入队并返回，上传在时光页顶部继续。 */
-    fun enqueueTimeline(uris: List<Uri>, caption: String, date: String) {
-        if (!repository.state.value.profileCompleted || repository.state.value.personalSpaceId == null) {
+    fun enqueueTimeline(uris: List<Uri>, caption: String, date: String, draftOwner: String, editorEpoch: Long) {
+        val owner = data.value
+        check(owner.sessionEpoch == editorEpoch && owner.user?.id == draftOwner) { "登录状态已变更" }
+        if (leavingSession || !owner.profileCompleted || owner.personalSpaceId == null) {
             error("请先完成空间创建")
         }
         if (uris.isEmpty()) error("请选择至少一张照片或视频")
         runCatching { LocalDate.parse(date) }.getOrElse { error("日期无效") }
-        val userId = timelineDraftUserId()
+        val userId = owner.user?.id?.takeIf { it.isNotBlank() } ?: error("登录状态已变更")
         val jobId = UUID.randomUUID().toString()
-        val adopted = mediaDraftStore.save(userId, caption, date, uris)
-            ?.let { mediaDraftStore.adopt(userId, jobId) }
+        val adopted = mediaDraftStore.prepareUpload(userId, jobId, caption, date, uris)
             ?: error("无法开始上传")
         val pending = PendingMediaUpload(
             id = jobId,
+            ownerUserId = userId,
+            epoch = owner.sessionEpoch,
+            requestId = adopted.requestId,
             caption = adopted.caption,
             mediaDate = adopted.date.ifBlank { date },
             previewUri = adopted.uris.first(),
@@ -426,14 +457,54 @@ class MainViewModel @Inject constructor(
             assetCount = adopted.uris.size,
             total = adopted.uris.size,
         )
-        _pendingMediaUploads.value = listOf(pending) + _pendingMediaUploads.value
-        startTimelineUpload(jobId)
+        // 编辑器在 IO 上交接目录。任务表只在 Main 访问，写流回调只做原子列表更新。
+        viewModelScope.launch {
+            if (!owns(pending)) {
+                mediaDraftStore.markIdle(userId, jobId)
+                return@launch
+            }
+            _pendingMediaUploads.update { listOf(pending) + it }
+            startTimelineUpload(jobId)
+        }.invokeOnCompletion { failure ->
+            if (failure != null) mediaDraftStore.markIdle(userId, jobId)
+        }
+    }
+
+    private fun owns(task: PendingMediaUpload): Boolean {
+        val state = data.value
+        return !leavingSession && state.sessionEpoch == task.epoch &&
+            state.accessToken != null && state.user?.id == task.ownerUserId
+    }
+
+    private fun clearUploads() {
+        val pending = _pendingMediaUploads.value
+        _pendingMediaUploads.value = emptyList()
+        pending.forEach { item ->
+            val job = uploadJobs.remove(item.id)
+            if (job == null) mediaDraftStore.markIdle(item.ownerUserId, item.id)
+            else {
+                job.invokeOnCompletion { mediaDraftStore.markIdle(item.ownerUserId, item.id) }
+                job.cancel()
+            }
+        }
+    }
+
+    override fun onCleared() {
+        clearUploads()
+        super.onCleared()
+    }
+
+    private fun updateUpload(jobId: String, transform: (PendingMediaUpload) -> PendingMediaUpload) {
+        _pendingMediaUploads.update { list ->
+            list.map { item -> if (item.id == jobId) transform(item) else item }
+        }
     }
 
     fun retryTimelineUpload(jobId: String) {
-        val current = _pendingMediaUploads.value.firstOrNull { it.id == jobId && it.failed } ?: return
-        _pendingMediaUploads.value = _pendingMediaUploads.value.map { item ->
-            if (item.id != jobId) item else item.copy(
+        val current = _pendingMediaUploads.value.firstOrNull { it.id == jobId && it.failed && owns(it) } ?: return
+        if (uploadJobs[jobId]?.isActive == true) return
+        updateUpload(jobId) { item ->
+            item.copy(
                 failed = false,
                 errorText = null,
                 phase = "正在存下",
@@ -445,19 +516,30 @@ class MainViewModel @Inject constructor(
     }
 
     fun abandonTimelineUpload(jobId: String) {
-        uploadJobs.remove(jobId)?.cancel()
-        mediaDraftStore.release(timelineDraftUserId(), jobId)
-        _pendingMediaUploads.value = _pendingMediaUploads.value.filter { it.id != jobId }
+        val task = _pendingMediaUploads.value.firstOrNull { it.id == jobId && it.failed && owns(it) } ?: return
+        _pendingMediaUploads.update { list -> list.filterNot { it.id == jobId } }
+        viewModelScope.launch { releaseUpload(task) }
+    }
+
+    private suspend fun releaseUpload(task: PendingMediaUpload) = withContext(NonCancellable + Dispatchers.IO) {
+        try {
+            mediaDraftStore.release(task.ownerUserId, task.id)
+        } catch (error: Exception) {
+            android.util.Log.w("LoverUpload", "清理本地任务失败 ${error.javaClass.simpleName}")
+        }
     }
 
     private fun startTimelineUpload(jobId: String) {
         if (uploadJobs[jobId]?.isActive == true) return
         val snapshot = _pendingMediaUploads.value.firstOrNull { it.id == jobId } ?: return
-        uploadJobs[jobId] = viewModelScope.launch {
+        if (!owns(snapshot)) return
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
-                repository.addMediaBatch(snapshot.uris, snapshot.caption, snapshot.mediaDate) { progress ->
-                    _pendingMediaUploads.value = _pendingMediaUploads.value.map { item ->
-                        if (item.id != jobId) item else item.copy(
+                repository.addMediaBatch(
+                    snapshot.uris, snapshot.caption, snapshot.mediaDate, snapshot.requestId, snapshot.epoch,
+                ) { progress ->
+                    updateUpload(jobId) { item ->
+                        item.copy(
                             completed = progress.completedFiles,
                             total = progress.totalFiles.coerceAtLeast(1),
                             fileFraction = progress.fileFraction,
@@ -467,20 +549,18 @@ class MainViewModel @Inject constructor(
                         )
                     }
                 }
-                mediaDraftStore.release(timelineDraftUserId(), jobId)
-                _pendingMediaUploads.value = _pendingMediaUploads.value.filter { it.id != jobId }
-                noticeStore.success("已保存")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
+                if (!owns(snapshot)) return@launch
                 if (error.isUnauthorized() || repository.state.value.accessToken == null) {
                     noticeStore.clear()
                 }
                 val message = error.message ?: "上传失败"
                 val stillThere = _pendingMediaUploads.value.any { it.id == jobId }
                 if (stillThere) {
-                    _pendingMediaUploads.value = _pendingMediaUploads.value.map { item ->
-                        if (item.id != jobId) item else item.copy(
+                    updateUpload(jobId) { item ->
+                        item.copy(
                             failed = true,
                             phase = "没有存下",
                             errorText = message,
@@ -488,8 +568,24 @@ class MainViewModel @Inject constructor(
                     }
                     noticeStore.error(message)
                 }
+                return@launch
+            } finally {
+                uploadJobs.remove(jobId)
+            }
+            _pendingMediaUploads.update { list -> list.filterNot { it.id == jobId } }
+            releaseUpload(snapshot)
+            if (!owns(snapshot)) return@launch
+            noticeStore.success("已保存")
+            try {
+                repository.refreshMedia()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (owns(snapshot)) noticeStore.info("已保存，列表刷新失败，请稍后刷新")
             }
         }
+        uploadJobs[jobId] = job
+        job.start()
     }
 
     fun updateMedia(
@@ -612,24 +708,29 @@ class MainViewModel @Inject constructor(
             }
     }
 
-    fun deleteAccount() = viewModelScope.launch {
-        noticeStore.clear()
-        runCatching { repository.unregisterPushDevice(LoverPush.savedId(appContext)) }
-        runCatching { repository.deleteAccount() }
-            .onFailure { error ->
-                noticeStore.error(error.message ?: "注销失败")
-            }
-    }
+    fun deleteAccount() = leaveSession(delete = true)
 
-    fun logout() = viewModelScope.launch {
+    fun logout() = leaveSession(delete = false)
+
+    private fun leaveSession(delete: Boolean) = viewModelScope.launch {
+        if (leavingSession) return@launch
+        val epoch = data.value.sessionEpoch
+        leavingSession = true
+        pushRegisterJob?.cancel()
+        clearUploads()
         noticeStore.clear()
-        runCatching { repository.unregisterPushDevice(LoverPush.savedId(appContext)) }
-        runCatching { repository.logout() }
-            .onFailure { error ->
-                if (!error.isUnauthorized() && repository.state.value.accessToken != null) {
-                    noticeStore.error(error.message ?: "退出失败")
-                }
+        try {
+            runCatching { repository.unregisterPushDevice(LoverPush.savedId(appContext), epoch) }
+            if (delete) repository.deleteAccount(epoch) else repository.logout(epoch)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (!error.isUnauthorized() && data.value.accessToken != null) {
+                noticeStore.error(error.message ?: if (delete) "注销失败" else "退出失败")
             }
+        } finally {
+            leavingSession = false
+        }
     }
 
     fun requestUnbinding(reason: String?) = launchAction("已提交") {
@@ -648,13 +749,16 @@ class MainViewModel @Inject constructor(
         successMessage: String?,
         block: suspend () -> Unit,
     ) = viewModelScope.launch {
+        val epoch = data.value.sessionEpoch
         runCatching { block() }
             .onSuccess {
+                if (!isActive || epoch != data.value.sessionEpoch) return@onSuccess
                 if (!successMessage.isNullOrBlank()) {
                     noticeStore.success(successMessage)
                 }
             }
             .onFailure { error ->
+                if (error is CancellationException || epoch != data.value.sessionEpoch) return@onFailure
                 if (error.isUnauthorized() || repository.state.value.accessToken == null) {
                     noticeStore.clear()
                 } else {

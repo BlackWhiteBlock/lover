@@ -2,7 +2,7 @@
  * Media compose — mirrors Android MediaComposeScreen.
  * FAB opens this page first; picker runs inside (empty-state / continue add).
  */
-import { AppDialog, AppNav } from '../core/nav/AppNav'
+import { AppDialog, AppNav, MediaDetailParams, PageScope } from '../core/nav/AppNav'
 import { AppViewModel } from '../core/data/AppViewModel'
 import { CoupleMood, SoleilMood, Colors, FontSizes, Radii } from '../core/design/Theme'
 import type { MoodPalette } from '../core/design/Theme'
@@ -12,7 +12,9 @@ import { MediaFileInput } from '../core/model/Models'
 import { DateUtils } from '../core/util/DateUtils'
 import { MediaTakenDateReader } from '../core/media/MediaTakenDateReader'
 import { TimelineDraftStore } from '../core/media/TimelineDraftStore'
-import { duplicateMediaNotice } from '../core/media/MediaDigest'
+import { appendUniqueMedia, duplicateMediaNotice } from '../core/media/MediaDigest'
+import { MediaPicker } from '../core/media/MediaPicker'
+import { MediaFileAccess } from '../core/media/MediaFileAccess'
 import { LoverNoticeBar, NoticeKind } from '../core/design/LoverNotice'
 import type { common } from '@kit.AbilityKit'
 import { relocateItem } from '../core/util/ListReorder'
@@ -23,8 +25,11 @@ const MAX_MEDIA_PICK: number = 20
 @Component
 struct MediaComposePage {
   @State mood: MoodPalette = CoupleMood
-  @State caption: string = ''
-  @State date: string = ''
+  @State @Watch('textChanged') caption: string = ''
+  @State @Watch('textChanged') date: string = ''
+  @State loading: boolean = true
+  @State loadFailed: boolean = false
+  @State writing: boolean = false
   @State saving: boolean = false
   @State picking: boolean = false
   @State errorMsg: string = ''
@@ -38,65 +43,108 @@ struct MediaComposePage {
   @State problemId: string = ''
   @State notice: string = ''
   @State noticeKind: NoticeKind = 'info'
-  private dropped: boolean = false
+  private owner: string = ''
+  private ownerEpoch: number = -1
+  private active: boolean = false
+  private page: PageScope = new PageScope()
+  private draftTimer: number = -1
+  private sameDaySnapshot: string = ''
   private noticeTimer: number = -1
   private vm: AppViewModel = AppViewModel.getInstance()
 
+  onPageShow(): void { this.page.show() }
+  onPageHide(): void { this.page.hide() }
+
   aboutToAppear(): void {
+    this.active = true
+    this.owner = this.vm.data.user?.id ?? 'local'
+    this.ownerEpoch = this.vm.sessionEpoch
     this.mood = this.vm.data.linked ? CoupleMood : SoleilMood
     this.date = this.vm.todayIso()
-    const context = getContext(this) as common.UIAbilityContext
-    const userId = this.vm.data.user?.id ?? 'local'
-    const saved = TimelineDraftStore.load(context, userId)
-    if (saved !== null) {
-      this.caption = saved.caption
-      if (saved.date.length > 0) {
-        this.date = saved.date
+    void this.restore()
+  }
+
+  private current(): boolean {
+    return this.active && this.ownerEpoch === this.vm.sessionEpoch && this.owner === (this.vm.data.user?.id ?? 'local')
+  }
+
+  private blocked(): boolean {
+    return !this.current() || this.loading || this.picking || this.writing || this.saving
+  }
+
+  private async restore(): Promise<void> {
+    this.loading = true
+    this.loadFailed = false
+    this.errorMsg = ''
+    try {
+      const saved = await TimelineDraftStore.load(getContext(this) as common.UIAbilityContext, this.owner)
+      if (this.current() && saved !== null) {
+        this.caption = saved.caption
+        this.date = saved.date || this.date
+        this.drafts = saved.files
+        this.resumed = true
       }
-      this.vm.pendingComposeFiles = saved.files
-      this.resumed = true
-    }
-    this.syncDrafts()
-    if (this.drafts.length > 0 && !this.resumed) {
-      this.prefillDateFromFirst()
+    } catch (e) {
+      if (this.current()) {
+        this.loadFailed = true
+        this.errorMsg = e instanceof Error ? e.message : '草稿读取失败，请重试'
+      }
+    } finally {
+      if (this.current()) {
+        this.loading = false
+      }
     }
   }
 
   aboutToDisappear(): void {
+    this.active = false
+    this.page.dispose()
+    this.cancelDraftTimer()
     if (this.noticeTimer >= 0) {
       clearTimeout(this.noticeTimer)
       this.noticeTimer = -1
     }
-    if (!this.dropped) {
-      this.persist()
+  }
+
+  onBackPress(): boolean {
+    if (this.confirmAbandon || this.sameDayOpen) {
+      this.confirmAbandon = false
+      this.sameDayOpen = false
+    } else {
+      void this.close()
+    }
+    return true
+  }
+
+  private cancelDraftTimer(): void {
+    if (this.draftTimer >= 0) {
+      clearTimeout(this.draftTimer)
+      this.draftTimer = -1
     }
   }
 
-  private syncDrafts(): void {
-    this.drafts = [...this.vm.pendingComposeFiles]
-    if (!this.dropped) {
-      this.persist()
-    }
-  }
-
-  /**
-   * Android: only when list was empty before pick — use first asset taken date.
-   * User can still change LoverDateField manually.
-   */
-  private async prefillDateFromFirst(): Promise<void> {
-    const first = this.vm.pendingComposeFiles.length > 0
-      ? this.vm.pendingComposeFiles[0]
-      : null
-    if (!first || first.cachePath.length === 0) {
+  private textChanged(): void {
+    this.cancelDraftTimer()
+    if (this.blocked() || this.loadFailed) {
       return
     }
-    try {
-      const iso = await MediaTakenDateReader.readIsoDate(first.cachePath, first.isVideo)
-      if (iso && iso.length >= 8) {
-        this.date = iso
+    this.draftTimer = setTimeout(() => {
+      this.draftTimer = -1
+      if (!this.blocked() && !this.confirmAbandon && !this.sameDayOpen) {
+        void this.saveText()
       }
-    } catch (_e) {
-      // keep current date (usually today)
+    }, 700)
+  }
+
+  /** 仅落盘，不在输入过程中禁用控件或回填已过期的日期。显式操作由同一存储队列接续。 */
+  private async saveText(): Promise<void> {
+    const snapshot = this.snapshotKey()
+    try {
+      await this.persist(this.drafts.slice(), this.date)
+    } catch (e) {
+      if (!this.blocked() && snapshot === this.snapshotKey()) {
+        this.errorMsg = e instanceof Error ? e.message : '草稿保存失败，请重试'
+      }
     }
   }
 
@@ -160,7 +208,11 @@ struct MediaComposePage {
 
       Scroll() {
         Column({ space: 18 }) {
-          if (this.drafts.length === 0) {
+          if (this.loading) {
+            LoadingProgress().width(40).height(40).color(this.mood.soft)
+          } else if (this.loadFailed) {
+            Button('重新读取草稿').onClick(() => { void this.restore() })
+          } else if (this.drafts.length === 0) {
             // Empty pick surface
             Column({ space: 12 }) {
               Stack({ alignContent: Alignment.Center }) {
@@ -296,28 +348,30 @@ struct MediaComposePage {
             }
           }
 
-          SoftTextField({
-            mood: this.mood,
-            label: '这一刻想说…',
-            value: $caption,
-            placeholder: '写给这段时光的一句话',
-            maxLength: 200,
-            multiline: true,
-            areaHeight: 110,
-          })
+          if (!this.loading && !this.loadFailed) {
+            SoftTextField({
+              mood: this.mood,
+              label: '这一刻想说…',
+              value: $caption,
+              placeholder: '写给这段时光的一句话',
+              maxLength: 200,
+              multiline: true,
+              areaHeight: 110,
+            })
 
-          LoverDateField({
-            mood: this.mood,
-            label: '记录日期',
-            value: $date,
-            maxDate: DateUtils.formatDate(new Date()),
-          })
+            LoverDateField({
+              mood: this.mood,
+              label: '记录日期',
+              value: $date,
+              maxDate: DateUtils.formatDate(new Date()),
+            })
 
-          Text('优先使用第一张照片的拍摄日期，可手动修改')
-            .fontSize(FontSizes.bodySmall)
-            .fontFamily(Fonts.LATO)
-            .fontColor(this.mood.stone)
-            .width('100%')
+            Text('优先使用第一张照片的拍摄日期，可手动修改')
+              .fontSize(FontSizes.bodySmall)
+              .fontFamily(Fonts.LATO)
+              .fontColor(this.mood.stone)
+              .width('100%')
+          }
 
           if (this.errorMsg.length > 0) {
             Text(this.errorMsg)
@@ -332,12 +386,13 @@ struct MediaComposePage {
       }
       .layoutWeight(1)
       .scrollBar(BarState.Off)
+      .enabled(!this.saving && !this.writing && !this.picking && !this.sameDayOpen && !this.confirmAbandon)
 
       Column() {
         SoftPrimaryButton({
           mood: this.mood,
           label: this.saving ? '上传中…' : '存下这段时光',
-          isEnabled: !this.saving && !this.picking && this.drafts.length > 0,
+          isEnabled: !this.blocked() && !this.loadFailed && this.drafts.length > 0,
           onTap: () => {
             this.save()
           },
@@ -351,7 +406,7 @@ struct MediaComposePage {
           .textAlign(TextAlign.Center)
           .margin({ top: 4 })
           .onClick(() => {
-            if (!this.saving) {
+            if (!this.blocked()) {
               this.confirmAbandon = true
             }
           })
@@ -515,82 +570,144 @@ struct MediaComposePage {
   }
 
   private onComposeDrop(from: number, insertIndex: number, isSuccess: boolean): void {
-    if (!isSuccess || insertIndex < 0 || from === insertIndex) {
+    if (this.blocked() || !isSuccess || insertIndex < 0 || from === insertIndex) {
       return
     }
-    this.vm.pendingComposeFiles = relocateItem(this.vm.pendingComposeFiles, from, insertIndex)
-    this.syncDrafts()
+    void this.replaceDrafts(relocateItem(this.drafts, from, insertIndex), this.date)
   }
 
-  private userId(): string {
-    return this.vm.data.user?.id ?? 'local'
-  }
-
-  private persist(): void {
+  private async persist(files: MediaFileInput[], date: string): Promise<MediaFileInput[]> {
+    this.cancelDraftTimer()
     const context = getContext(this) as common.UIAbilityContext
-    TimelineDraftStore.save(context, this.userId(), this.caption, this.date, this.vm.pendingComposeFiles)
+    return await TimelineDraftStore.save(context, this.owner, this.caption, date, files)
   }
 
-  private close(): void {
-    if (this.saving) {
+  private async replaceDrafts(files: MediaFileInput[], date: string): Promise<void> {
+    this.writing = true
+    this.errorMsg = ''
+    try {
+      const stored = await this.persist(files, date)
+      if (this.current()) {
+        this.drafts = stored
+        this.date = date
+        this.problemId = ''
+      }
+    } catch (e) {
+      for (const file of files) {
+        await MediaFileAccess.removePicked(file)
+      }
+      if (this.current()) {
+        this.errorMsg = e instanceof Error ? e.message : '草稿保存失败，请重试'
+        AppDialog.toast(this.errorMsg)
+      }
+    } finally {
+      if (this.current()) {
+        this.writing = false
+      }
+    }
+  }
+
+  private async close(discard: boolean = false, detailId: string = ''): Promise<void> {
+    if (this.blocked() || !this.page.visible) {
       return
     }
-    this.persist()
-    this.dropped = true
-    this.vm.clearComposePending()
-    AppNav.back()
+    const epoch = this.page.epoch
+    this.writing = true
+    this.confirmAbandon = false
+    this.sameDayOpen = false
+    this.cancelDraftTimer()
+    try {
+      if (discard) {
+        await TimelineDraftStore.discard(getContext(this) as common.UIAbilityContext, this.owner)
+      } else if (!this.loadFailed) {
+        await this.persist(this.drafts.slice(), this.date)
+      }
+      if (!this.current()) {
+        return
+      }
+      if (!this.page.current(epoch)) {
+        if (discard) {
+          this.clearCommitted()
+        }
+        this.writing = false
+        return
+      }
+      this.vm.clearComposePending()
+      if (detailId.length > 0) {
+        const opened = await AppNav.replaceChecked('pages/MediaDetailPage', new MediaDetailParams(detailId))
+        if (!opened && this.current()) {
+          this.errorMsg = '打开时光失败，请重试'
+          this.writing = false
+        }
+      } else {
+        this.active = false
+        this.page.back(epoch)
+      }
+    } catch (e) {
+      if (this.current()) {
+        this.errorMsg = discard ? '草稿删除失败，请重试' : (e instanceof Error ? e.message : '草稿保存失败，请重试')
+        this.writing = false
+        AppDialog.toast(this.errorMsg)
+      }
+    }
   }
 
   private abandon(): void {
-    this.dropped = true
-    const context = getContext(this) as common.UIAbilityContext
-    TimelineDraftStore.discard(context, this.userId())
-    this.vm.clearComposePending()
-    this.confirmAbandon = false
-    AppNav.back()
+    void this.close(true)
   }
 
   private removeById(draftId: string): void {
-    const list = this.vm.pendingComposeFiles
-    let idx = -1
-    for (let i = 0; i < list.length; i++) {
-      if (list[i].draftId === draftId) {
-        idx = i
-        break
-      }
+    if (this.blocked()) {
+      return
     }
-    if (idx >= 0) {
-      this.vm.removeComposeFileAt(idx)
-      this.syncDrafts()
-    }
+    void this.replaceDrafts(this.drafts.filter((file: MediaFileInput) => file.draftId !== draftId), this.date)
   }
 
   async pickMore(): Promise<void> {
-    if (this.picking || this.remaining() <= 0) {
+    if (this.blocked() || this.loadFailed || this.remaining() <= 0) {
       return
     }
     this.picking = true
     this.errorMsg = ''
-    const wasEmpty = this.drafts.length === 0
+    const before = this.drafts.slice()
+    const previousDate = this.date
+    let inputs: MediaFileInput[] = []
     try {
-      const n = await this.vm.pickForCompose(MAX_MEDIA_PICK, true)
-      this.syncDrafts()
-      const duplicate = duplicateMediaNotice(this.vm.composePickSkipped)
-      if (duplicate.length > 0) {
-        this.showNotice(duplicate)
+      const picker = new MediaPicker(getContext(this) as common.UIAbilityContext)
+      inputs = MediaPicker.toMediaInputs(await picker.pickMedia(this.remaining()))
+      if (!this.current()) {
+        return
       }
-      if (n === 0 && this.vm.errorMessage) {
-        this.errorMsg = this.vm.errorMessage
-        this.vm.errorMessage = null
+      const merged = appendUniqueMedia(before, inputs, MAX_MEDIA_PICK)
+      const notice = picker.warning || duplicateMediaNotice(merged.skipped)
+      if (notice.length > 0) {
+        this.showNotice(notice)
       }
-      // Align Android MediaComposeScreen.mergePicked: prefill only on first batch
-      if (wasEmpty && n > 0) {
-        await this.prefillDateFromFirst()
+      if (before.length === merged.files.length) {
+        return
       }
+      let date = this.date
+      if (before.length === 0) {
+        const first = merged.files[0]
+        const iso = await MediaTakenDateReader.readIsoDate(first.cachePath, first.isVideo)
+        if (!this.current()) {
+          return
+        }
+        date = iso && this.date === previousDate ? iso : this.date
+      }
+      await this.replaceDrafts(merged.files, date)
+      inputs = []
     } catch (e) {
-      this.errorMsg = e instanceof Error ? e.message : '选择媒体失败'
+      if (this.current()) {
+        this.errorMsg = e instanceof Error ? e.message : '选择媒体失败'
+      }
     } finally {
-      this.picking = false
+      for (const input of inputs) {
+        await MediaFileAccess.removePicked(input)
+      }
+      if (this.current()) {
+        this.picking = false
+      }
     }
   }
 
@@ -604,12 +721,24 @@ struct MediaComposePage {
     return '有照片尺寸过大，请上传 30MB 以下的图片'
   }
 
-  async save(): Promise<void> {
-    if (this.drafts.length === 0 || this.saving) {
+  private snapshotKey(): string {
+    return JSON.stringify([this.caption, this.date, this.vm.data.coupleLinkId ?? '',
+      this.drafts.map((item: MediaFileInput) => item.draftId).join('|')])
+  }
+
+  private clearCommitted(): void {
+    this.drafts = []
+    this.caption = ''
+    this.date = this.vm.todayIso()
+    this.resumed = false
+  }
+
+  async save(confirmed: boolean = false): Promise<void> {
+    if (this.drafts.length === 0 || this.blocked() || this.loadFailed || !this.page.visible) {
       return
     }
-    const files = [...this.vm.pendingComposeFiles]
-    const caption = this.caption
+    const files = this.drafts.slice()
+    const caption = this.caption.trim()
     const date = this.date.length > 0 ? this.date : this.vm.todayIso()
     const parsedDate = DateUtils.parseDate(date)
     if (Number.isNaN(parsedDate.getTime())) {
@@ -639,43 +768,54 @@ struct MediaComposePage {
       AppDialog.toast(summary)
       return
     }
-    if (this.vm.data.linked) {
-      this.saving = true
-      const items = await this.vm.partnerTimelinesOnDate(date)
-      if (items.length > 0 && items[0].id.length > 0) {
-        this.sameDayId = items[0].id
-        this.sameDayCaption = items[0].caption
-        this.sameDayCount = items.length
-        this.sameDayOpen = true
-        this.saving = false
-        return
-      }
-      this.saving = false
-    }
-    this.commitSave(files, caption, date)
-  }
-
-  private commitSave(files: MediaFileInput[], caption: string, date: string): void {
+    this.saving = true
     this.problemId = ''
     this.errorMsg = ''
     this.sameDayOpen = false
-    this.persist()
-    const before = this.vm.pendingMediaUploads.length
-    this.vm.addMedia(files, caption, date)
-    if (this.vm.pendingMediaUploads.length === before) {
-      this.errorMsg = this.vm.errorMessage ?? '上传失败'
-      return
+    const snapshot = this.snapshotKey()
+    const epoch = this.page.epoch
+    try {
+      const stored = await this.persist(files, date)
+      if (!this.current() || !this.page.current(epoch) || snapshot !== this.snapshotKey()) {
+        return
+      }
+      if (this.vm.data.linked && (!confirmed || this.sameDaySnapshot !== snapshot)) {
+        const items = await this.vm.partnerTimelinesOnDate(date)
+        if (!this.current() || !this.page.current(epoch) || snapshot !== this.snapshotKey()) {
+          return
+        }
+        if (items.length > 0 && items[0].id.length > 0) {
+          this.sameDaySnapshot = snapshot
+          this.sameDayId = items[0].id
+          this.sameDayCaption = items[0].caption
+          this.sameDayCount = items.length
+          this.sameDayOpen = true
+          return
+        }
+      }
+      await this.vm.addMedia(stored, caption, date)
+      if (this.current()) {
+        if (this.page.current(epoch)) {
+          this.active = false
+          this.page.back(epoch)
+        } else {
+          this.clearCommitted()
+        }
+      }
+    } catch (e) {
+      if (this.current()) {
+        this.errorMsg = e instanceof Error ? e.message : '无法创建上传任务，请重试'
+        AppDialog.toast(this.errorMsg)
+      }
+    } finally {
+      if (this.current()) {
+        this.saving = false
+      }
     }
-    this.dropped = true
-    AppNav.back()
   }
 
   private createAnyway(): void {
-    const files = [...this.vm.pendingComposeFiles]
-    const caption = this.caption
-    const date = this.date.length > 0 ? this.date : this.vm.todayIso()
-    this.sameDayOpen = false
-    this.commitSave(files, caption, date)
+    void this.save(true)
   }
 
   private browsePartner(): void {
@@ -684,10 +824,7 @@ struct MediaComposePage {
       this.sameDayOpen = false
       return
     }
-    this.persist()
-    this.dropped = true
-    this.sameDayOpen = false
-    AppNav.replaceMediaDetail(id)
+    void this.close(false, id)
   }
 
   private sameDayMessage(): string {
@@ -707,7 +844,7 @@ struct MediaComposePage {
     if (item.previewPath.length > 0) {
       return item.previewPath
     }
-    return item.cachePath
+    return item.isVideo ? '' : item.cachePath
   }
 
   private previewSrc(path: string): string {

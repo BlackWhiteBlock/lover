@@ -6,9 +6,10 @@ import android.content.Context
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Bundle
 import android.os.Looper
 import android.util.Log
-import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -88,6 +89,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -127,20 +129,16 @@ import com.lover.app.core.design.LoverLogoPhoto
 import com.lover.app.core.design.LoverTimeField
 import com.lover.app.core.design.SoftTextField
 import com.lover.app.core.data.AppRepository
-import com.lover.app.core.media.PickGalleryImageAndVideoMultiple
-import com.lover.app.core.media.PickGalleryImageOrVideo
-import com.lover.app.core.media.isLocalVideoUri
+import com.lover.app.core.media.mediaResult
 import com.lover.app.core.media.signedMediaImageRequest
-import com.lover.app.core.model.MediaAssetPart
-import com.lover.app.core.model.MediaType
 import com.lover.app.core.model.OutingCompleteResult
 import com.lover.app.core.model.OutingHistoryItem
 import com.lover.app.core.model.OutingInvite
 import com.lover.app.core.model.OutingPlace
 import com.lover.app.core.model.PendingOutingMemory
-import com.lover.app.core.media.duplicateMediaNotice
 import com.lover.app.feature.main.ComposerMaxMediaPick
-import com.lover.app.feature.main.mergeLocalMediaCells
+import com.lover.app.feature.main.mediaPreviewAssets
+import com.lover.app.feature.main.rememberMediaCellPicker
 import com.lover.app.feature.main.ComposerScaffold
 import com.lover.app.feature.main.MediaDraftCell
 import com.lover.app.feature.main.MediaPreviewDialog
@@ -151,11 +149,11 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import kotlin.coroutines.resume
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -226,7 +224,9 @@ fun OutingScreen(
     fun checkCity() {
         scope.launch {
             hereLog("开始读取当前位置")
-            val reading = withContext(Dispatchers.IO) { preciseLocation(context) }
+            val reading = mediaResult {
+                withContext(Dispatchers.IO) { preciseLocation(context) }
+            }.getOrDefault(HereReading(null, false))
             val location = reading.location
             if (location == null) {
                 hereDetail = ""
@@ -240,7 +240,7 @@ fun OutingScreen(
                 "定位点 provider=${location.provider} accuracy=${location.accuracy}米 age=${ageSeconds}秒 " +
                     "lat=${"%.4f".format(location.latitude)} lng=${"%.4f".format(location.longitude)}",
             )
-            val described = runCatching {
+            val described = mediaResult {
                 viewModel.describeHere(location.latitude, location.longitude)
             }.onFailure { error ->
                 hereLog("地址接口失败 ${error.message ?: error.javaClass.simpleName}")
@@ -650,10 +650,35 @@ fun OutingMemoryScreen(
     initialCaption: String,
     onClose: () -> Unit,
     viewModel: OutingViewModel = hiltViewModel(),
+) = key(inviteId, mediaId, viewModel) {
+    OutingMemoryContent(
+        inviteId, mediaId, placeName, area, address, placeImageUrl, initialDate, initialCaption, onClose, viewModel,
+    )
+}
+
+@Composable
+private fun OutingMemoryContent(
+    inviteId: String,
+    mediaId: String,
+    placeName: String,
+    area: String,
+    address: String,
+    placeImageUrl: String?,
+    initialDate: String,
+    initialCaption: String,
+    onClose: () -> Unit,
+    viewModel: OutingViewModel,
 ) {
     val busy by viewModel.busy.collectAsStateWithLifecycle()
-    var date by rememberSaveable(initialDate) { mutableStateOf(initialDate) }
-    var caption by rememberSaveable(initialCaption) { mutableStateOf(initialCaption) }
+    val epoch = remember { viewModel.data.value.sessionEpoch }
+    var date by rememberSaveable { mutableStateOf(initialDate) }
+    var caption by rememberSaveable { mutableStateOf(initialCaption) }
+    var textEdited by rememberSaveable { mutableStateOf(false) }
+    var dateEdited by rememberSaveable { mutableStateOf(false) }
+    var ready by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    var attempt by remember { mutableStateOf(0) }
+    var closed by remember { mutableStateOf(false) }
     var cells by remember { mutableStateOf<List<MediaDraftCell>>(emptyList()) }
     var previewIndex by remember { mutableStateOf<Int?>(null) }
     var confirmDeleteDraft by remember { mutableStateOf(false) }
@@ -663,41 +688,46 @@ fun OutingMemoryScreen(
     val scope = rememberCoroutineScope()
     val remaining = (ComposerMaxMediaPick - cells.size).coerceAtLeast(0)
 
-    val pickMultiple = rememberLauncherForActivityResult(
-        PickGalleryImageAndVideoMultiple(ComposerMaxMediaPick),
-    ) { more ->
-        if (more.isEmpty()) return@rememberLauncherForActivityResult
-        val snapshot = cells
-        scope.launch {
-            val merged = withContext(Dispatchers.IO) {
-                mergeLocalMediaCells(context, snapshot, more, ComposerMaxMediaPick)
-            }
-            cells = merged.first
-            duplicateMediaNotice(merged.second)?.let(viewModel::info)
+    fun current() = !closed && scope.isActive && epoch == viewModel.data.value.sessionEpoch
+    fun close() {
+        if (current()) {
+            closed = true
+            onClose()
         }
     }
-    val pickSingle = rememberLauncherForActivityResult(PickGalleryImageOrVideo()) { uri ->
-        if (uri == null || remaining <= 0) return@rememberLauncherForActivityResult
-        val snapshot = cells
-        scope.launch {
-            val merged = withContext(Dispatchers.IO) {
-                mergeLocalMediaCells(context, snapshot, listOf(uri), ComposerMaxMediaPick)
-            }
-            cells = merged.first
-            duplicateMediaNotice(merged.second)?.let(viewModel::info)
-        }
-    }
-    fun launchPick() {
-        if (remaining <= 0) return
-        if (remaining == 1) pickSingle.launch(Unit) else pickMultiple.launch(Unit)
-    }
+    BackHandler { close() }
 
-    LaunchedEffect(mediaId) {
-        viewModel.loadMedia(mediaId) { item ->
+    LaunchedEffect(attempt) {
+        val ticket = attempt
+        failed = false
+        val result = mediaResult { viewModel.loadMedia(mediaId) }
+        if (!current() || ticket != attempt) return@LaunchedEffect
+        result.onSuccess { item ->
             cells = item.assets.sortedBy { it.sortOrder }.map { MediaDraftCell.Remote(it) }
-            if (caption.isBlank()) caption = item.caption
-            if (item.mediaDate.isNotBlank()) date = item.mediaDate
+            if (!textEdited) caption = item.caption.ifBlank { initialCaption }
+            if (!dateEdited) date = item.mediaDate.ifBlank { initialDate }
+            ready = true
+        }.onFailure { failed = true }
+    }
+    if (!ready) {
+        ComposerScaffold(
+            title = "补记这次时光",
+            subtitle = if (failed) "详情加载失败" else "正在读取时光详情…",
+            onClose = ::close,
+            actionEnabled = failed,
+            actionLabel = if (failed) "重试" else "加载中…",
+            onAction = { if (failed && current()) attempt++ },
+            showTopAction = false,
+        ) { padding ->
+            if (failed) {
+                Text(
+                    "暂时无法读取原有照片和文字，请重试后再编辑。",
+                    modifier = Modifier.padding(padding).padding(20.dp),
+                    color = mood.stone,
+                )
+            }
         }
+        return
     }
 
     val kept = offer
@@ -706,23 +736,34 @@ fun OutingMemoryScreen(
             placeName = kept.placeName.ifBlank { placeName },
             area = kept.area.ifBlank { area },
             busy = busy,
-            onKeep = { viewModel.keepFavorite(kept.placeId, onClose) },
-            onSkip = onClose,
+            onKeep = { if (current()) viewModel.keepFavorite(kept.placeId, ::close) },
+            onSkip = ::close,
         )
         return
     }
 
+    fun canEdit() = current() && ready && offer == null && !viewModel.busy.value
+    val picker = rememberMediaCellPicker(
+        cells = cells,
+        enabled = { canEdit() && !confirmDeleteDraft },
+        onChange = { cells = it },
+        onNotice = viewModel::info,
+    )
+    val editable = !busy && !picker.merging && canEdit()
     ComposerScaffold(
         title = "补记这次时光",
-        subtitle = if (cells.isEmpty()) {
+        subtitle = if (picker.merging) {
+            "正在读取所选照片或视频…"
+        } else if (cells.isEmpty()) {
             "添加照片或视频"
         } else {
             "已选 ${cells.size} 项 · 点击预览 · 长按排序"
         },
-        onClose = onClose,
-        actionEnabled = !busy && cells.isNotEmpty(),
+        onClose = ::close,
+        actionEnabled = editable && cells.isNotEmpty(),
         actionLabel = "完成这次时光",
         onAction = {
+            if (!canEdit() || picker.merging || cells.isEmpty()) return@ComposerScaffold
             viewModel.saveAndComplete(
                 inviteId = inviteId,
                 mediaId = mediaId,
@@ -735,7 +776,9 @@ fun OutingMemoryScreen(
                     }
                 },
                 onDone = { result ->
-                    if (result.favorited || result.placeId.isBlank()) onClose() else offer = result
+                    if (current()) {
+                        if (result.favorited || result.placeId.isBlank()) close() else offer = result
+                    }
                 },
             )
         },
@@ -830,7 +873,8 @@ fun OutingMemoryScreen(
             }
             if (cells.isEmpty()) {
                 Surface(
-                    onClick = ::launchPick,
+                    onClick = picker.launch,
+                    enabled = editable,
                     shape = RoundedCornerShape(28.dp),
                     color = mood.softSurface,
                     border = BorderStroke(1.dp, mood.softOutline),
@@ -856,19 +900,23 @@ fun OutingMemoryScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ReorderableMediaDraftGrid(
                         cells = cells,
-                        canReorder = cells.size > 1,
+                        canReorder = editable && cells.size > 1,
                         onReorder = { from, to ->
+                            if (!canEdit() || picker.merging || from !in cells.indices || to !in cells.indices) {
+                                return@ReorderableMediaDraftGrid
+                            }
                             cells = cells.toMutableList().apply { add(to, removeAt(from)) }
                         },
-                        onPreview = { previewIndex = it },
+                        onPreview = { if (editable && it in cells.indices) previewIndex = it },
                         canRemoveAt = { index ->
-                            when (val cell = cells.getOrNull(index)) {
+                            editable && when (cells.getOrNull(index)) {
                                 is MediaDraftCell.Remote -> cells.size > 1
                                 is MediaDraftCell.Local -> true
                                 null -> false
                             }
                         },
                         onRemoveAt = { index ->
+                            if (!canEdit() || picker.merging || index !in cells.indices) return@ReorderableMediaDraftGrid
                             cells = cells.toMutableList().also { it.removeAt(index) }
                         },
                     )
@@ -882,7 +930,8 @@ fun OutingMemoryScreen(
                 }
                 if (remaining > 0) {
                     TextButton(
-                        onClick = ::launchPick,
+                        onClick = picker.launch,
+                        enabled = editable,
                         colors = ButtonDefaults.textButtonColors(contentColor = mood.soft),
                     ) {
                         Icon(Icons.Rounded.AddPhotoAlternate, null, modifier = Modifier.size(18.dp))
@@ -893,7 +942,13 @@ fun OutingMemoryScreen(
             }
             SoftTextField(
                 value = caption,
-                onValueChange = { caption = it.take(200) },
+                enabled = editable,
+                onValueChange = {
+                    if (canEdit()) {
+                        textEdited = true
+                        caption = it.take(200)
+                    }
+                },
                 label = "这一次想说…",
                 placeholder = "想补一句就写在这里",
                 singleLine = false,
@@ -902,7 +957,12 @@ fun OutingMemoryScreen(
             )
             LoverDateField(
                 value = date,
-                onValueChange = { date = it },
+                onValueChange = {
+                    if (canEdit()) {
+                        dateEdited = true
+                        date = it
+                    }
+                },
                 label = "记录日期",
                 maxDate = LocalDate.now(),
                 modifier = Modifier.fillMaxWidth(),
@@ -910,7 +970,7 @@ fun OutingMemoryScreen(
             )
             OutlinedButton(
                 onClick = { confirmDeleteDraft = true },
-                enabled = !busy,
+                enabled = editable,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
                 border = BorderStroke(1.dp, Color(0xFFC45C5C).copy(alpha = 0.5f)),
@@ -923,28 +983,10 @@ fun OutingMemoryScreen(
         }
     }
 
-    previewIndex?.let { index ->
-        val previewAssets = cells.mapIndexed { i, cell ->
-            when (cell) {
-                is MediaDraftCell.Remote -> cell.part.copy(
-                    url = cell.part.url.ifBlank { cell.part.previewUrl },
-                    sortOrder = i,
-                )
-                is MediaDraftCell.Local -> {
-                    val isVideo = isLocalVideoUri(context, cell.uri)
-                    MediaAssetPart(
-                        id = "new-$i",
-                        type = if (isVideo) MediaType.VIDEO else MediaType.IMAGE,
-                        assetId = "new-$i",
-                        url = cell.uri.toString(),
-                        sortOrder = i,
-                    )
-                }
-            }
-        }
+    previewIndex?.takeIf { it in cells.indices }?.let { index ->
         MediaPreviewDialog(
-            assets = previewAssets,
-            initialIndex = index.coerceIn(0, previewAssets.lastIndex.coerceAtLeast(0)),
+            assets = mediaPreviewAssets(context, cells),
+            initialIndex = index,
             caption = caption,
             mediaDate = date,
             onDismiss = { previewIndex = null },
@@ -962,7 +1004,7 @@ fun OutingMemoryScreen(
                 TextButton(
                     onClick = {
                         confirmDeleteDraft = false
-                        viewModel.deleteDraft(mediaId, onClose)
+                        if (canEdit() && !picker.merging) viewModel.deleteDraft(mediaId, ::close)
                     },
                     colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFC45C5C)),
                 ) { Text("删除") }
@@ -2067,7 +2109,7 @@ private fun readFinePoint(context: Context): Pair<Double, Double>? {
     val manager = context.getSystemService(LocationManager::class.java) ?: return null
     val location = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
         .firstNotNullOfOrNull { provider ->
-            runCatching {
+            mediaResult {
                 if (manager.isProviderEnabled(provider)) manager.getLastKnownLocation(provider) else null
             }.getOrNull()
         } ?: return null
@@ -2100,45 +2142,43 @@ private suspend fun preciseLocation(context: Context): HereReading {
         return HereReading(null, recentCoarse(gpsKnown) != null || recentCoarse(networkKnown) != null)
     }
     val holder = LocationHold(cached, preferCoarse(recentCoarse(gpsKnown), recentCoarse(networkKnown)))
-    try {
-        withTimeoutOrNull(15_000) {
-            suspendCancellableCoroutine { cont ->
-                val listener = object : LocationListener {
-                    override fun onLocationChanged(location: Location) {
-                        if (!coordinatePresent(location)) return
-                        if (coordinateUsable(location)) {
-                            holder.best = preferFix(holder.best, location)
-                            if (location.accuracy in 1f..50f && cont.isActive) cont.resume(Unit)
-                        } else if (location.accuracy > 50f) {
-                            holder.coarse = preferCoarse(holder.coarse, location)
-                        }
-                    }
-                }
-                holder.listener = listener
-                cont.invokeOnCancellation {
-                    holder.listener?.let { manager.removeUpdates(it) }
-                }
-                var listening = false
-                listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER).forEach { provider ->
-                    if (!providerEnabled(manager, provider)) return@forEach
-                    val started = runCatching {
-                        manager.requestLocationUpdates(
-                            provider,
-                            500L,
-                            0f,
-                            listener,
-                            Looper.getMainLooper(),
-                        )
-                    }.onFailure { error ->
-                        hereLog("$provider 更新失败 ${error.message ?: error.javaClass.simpleName}")
-                    }.isSuccess
-                    listening = listening || started
-                }
-                if (!listening && cont.isActive) cont.resume(Unit)
+    val fix = CompletableDeferred<Unit>()
+    val listener = object : LocationListener {
+        override fun onLocationChanged(location: Location) {
+            if (!fix.isActive || !coordinatePresent(location)) return
+            if (coordinateUsable(location)) {
+                holder.best = preferFix(holder.best, location)
+                if (location.accuracy in 1f..50f) fix.complete(Unit)
+            } else if (location.accuracy > 50f) {
+                holder.coarse = preferCoarse(holder.coarse, location)
             }
         }
+
+        // Android 8–10 的 LocationListener 没有这些方法的默认实现。
+        override fun onProviderEnabled(provider: String) = Unit
+        override fun onProviderDisabled(provider: String) = Unit
+        @Deprecated("API 29 以后不再调用")
+        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+    }
+    try {
+        withTimeoutOrNull(15_000) {
+            var listening = false
+            for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+                if (!isActive || !fix.isActive) break
+                if (!providerEnabled(manager, provider)) continue
+                val started = mediaResult {
+                    manager.requestLocationUpdates(provider, 500L, 0f, listener, Looper.getMainLooper())
+                }.onFailure { error ->
+                    hereLog("$provider 更新失败 ${error.message ?: error.javaClass.simpleName}")
+                }.isSuccess
+                listening = listening || started
+            }
+            if (listening) fix.await()
+        }
     } finally {
-        holder.listener?.let { manager.removeUpdates(it) }
+        fix.cancel()
+        mediaResult { manager.removeUpdates(listener) }
+            .onFailure { hereLog("停止定位失败 ${it.javaClass.simpleName}") }
     }
     val best = holder.best?.takeIf { coordinateUsable(it) }
     val coarse = best == null && holder.coarse != null
@@ -2206,9 +2246,8 @@ private fun hereLog(message: String) {
 }
 
 private class LocationHold(
-    var best: Location?,
-    var coarse: Location? = null,
-    var listener: LocationListener? = null,
+    @Volatile var best: Location?,
+    @Volatile var coarse: Location? = null,
 )
 
 private const val HERE_COARSE = "当前地理定位有偏差，暂时无法使用"
@@ -2217,11 +2256,11 @@ private const val HERE_PERMISSION = "需要允许定位，才能使用当前位�
 private const val HERE_ADDRESS = "当前位置已拿到，地址没有解析出来"
 
 private fun providerEnabled(manager: LocationManager, provider: String): Boolean =
-    runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false)
+    mediaResult { manager.isProviderEnabled(provider) }.getOrDefault(false)
 
 @android.annotation.SuppressLint("MissingPermission")
 private fun knownLocation(manager: LocationManager, provider: String): Location? =
-    runCatching { if (providerEnabled(manager, provider)) manager.getLastKnownLocation(provider) else null }.getOrNull()
+    mediaResult { if (providerEnabled(manager, provider)) manager.getLastKnownLocation(provider) else null }.getOrNull()
 
 private fun matchOutingCity(located: String, cities: List<String>): String? {
     val raw = located.trim()
@@ -2320,7 +2359,7 @@ private fun FavoritePlacesScreen(
     var reloadTick by remember { mutableStateOf(0) }
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     LaunchedEffect(reloadTick) {
-        runCatching { viewModel.favorites() }
+        mediaResult { viewModel.favorites() }
             .onSuccess {
                 items = it
                 failed = false
@@ -2542,6 +2581,8 @@ private fun OutingHistoryScreen(
     onMakeUp: (String) -> Unit,
 ) {
     val mood = LocalMood.current
+    val scope = rememberCoroutineScope()
+    val epoch = remember { viewModel.data.value.sessionEpoch }
     var items by remember { mutableStateOf<List<OutingHistoryItem>>(emptyList()) }
     val kept = items.filter { it.status == "pending" || it.status == "accepted" || it.status == "cancelled" }
     var filter by remember { mutableStateOf("all") }
@@ -2561,7 +2602,7 @@ private fun OutingHistoryScreen(
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
     LaunchedEffect(reloadTick) {
-        runCatching { viewModel.history() }
+        mediaResult { viewModel.history() }
             .onSuccess {
                 items = it
                 failed = false
@@ -2662,7 +2703,13 @@ private fun OutingHistoryScreen(
                                 if (item.mediaItemId.isNotBlank()) {
                                     onOpenMemory(item.mediaItemId)
                                 } else {
-                                    viewModel.makeupMemory(item.id) { memory -> onOpenMakeUp(memory) }
+                                    viewModel.makeupMemory(item.id) { memory ->
+                                        if (scope.isActive && epoch == viewModel.data.value.sessionEpoch &&
+                                            memory.id == item.id && items.any { it.id == item.id }
+                                        ) {
+                                            onOpenMakeUp(memory)
+                                        }
+                                    }
                                 }
                             }
                         } else {

@@ -3,94 +3,17 @@
  * Field layout mirrors Android AssetUploader.kt.
  */
 import http from '@ohos.net.http'
-import util from '@ohos.util'
+import { fileIo as fs } from '@kit.CoreFileKit'
 import { BackendException } from './NetworkErrors'
 import type { TokenAssetResponse } from '../model/Models'
-
-/** A single field in a multipart form. */
-export class MultipartField {
-  name: string = ''
-  value: string | ArrayBuffer = ''
-  fileName: string | null = null
-  contentType: string | null = null
-}
-
-/** Result of building a multipart body. */
-export class MultipartResult {
-  body: ArrayBuffer = new ArrayBuffer(0)
-  boundary: string = ''
-}
-
-function encodeUtf8(text: string): Uint8Array {
-  // Use classic encode() — encodeInto(string) can return non-Uint8Array on some SDKs
-  // and corrupt the multipart body (→ storage 400).
-  return new util.TextEncoder().encode(text)
-}
 
 function safeFileName(name: string): string {
   const cleaned = name.replace(/[\r\n\"]/g, '_').trim()
   return cleaned.length > 0 ? cleaned : `upload_${Date.now()}`
 }
 
-/** Build a multipart/form-data body as ArrayBuffer. */
-function buildMultipartBody(parts: Array<MultipartField>): MultipartResult {
-  const boundary = '----LoverFormBoundary' + Date.now().toString(36)
-  const chunks: Uint8Array[] = []
-
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i]
-    chunks.push(encodeUtf8(`--${boundary}\r\n`))
-    if (part.fileName) {
-      chunks.push(encodeUtf8(
-        `Content-Disposition: form-data; name="${part.name}"; filename="${safeFileName(part.fileName)}"\r\n`))
-      if (part.contentType && part.contentType.length > 0) {
-        chunks.push(encodeUtf8(`Content-Type: ${part.contentType}\r\n`))
-      }
-    } else {
-      chunks.push(encodeUtf8(`Content-Disposition: form-data; name="${part.name}"\r\n`))
-    }
-    chunks.push(encodeUtf8('\r\n'))
-
-    if (typeof part.value === 'string') {
-      chunks.push(encodeUtf8(part.value))
-    } else {
-      chunks.push(new Uint8Array(part.value))
-    }
-    chunks.push(encodeUtf8('\r\n'))
-  }
-
-  chunks.push(encodeUtf8(`--${boundary}--\r\n`))
-
-  let totalLen = 0
-  for (let i = 0; i < chunks.length; i++) {
-    totalLen += chunks[i].byteLength
-  }
-  const result = new MultipartResult()
-  result.body = new ArrayBuffer(totalLen)
-  result.boundary = boundary
-  const resultView = new Uint8Array(result.body)
-  let offset = 0
-  for (let i = 0; i < chunks.length; i++) {
-    resultView.set(chunks[i], offset)
-    offset += chunks[i].byteLength
-  }
-  return result
-}
-
-function textField(name: string, value: string): MultipartField {
-  const f = new MultipartField()
-  f.name = name
-  f.value = value
-  return f
-}
-
-function fileField(name: string, fileName: string, data: ArrayBuffer, mimeType: string): MultipartField {
-  const f = new MultipartField()
-  f.name = name
-  f.value = data
-  f.fileName = fileName
-  f.contentType = mimeType
-  return f
+function textField(name: string, value: string): http.MultiFormData {
+  return { name: name, contentType: 'text/plain', data: value }
 }
 
 /**
@@ -150,6 +73,20 @@ function uploadErrorMessage(code: number, body: string, isVideo: boolean): strin
 }
 
 export class AssetUploader {
+  private generation: number = 0
+  private active: Set<http.HttpRequest> = new Set<http.HttpRequest>()
+
+  cancelAll(): void {
+    this.generation++
+    this.active.forEach((request: http.HttpRequest) => this.dispose(request))
+    this.active.clear()
+  }
+
+  private dispose(request: http.HttpRequest): void {
+    try { request.off('dataSendProgress') } catch (_e) { /* 可选监听 */ }
+    try { request.destroy() } catch (_e) { console.warn('释放上传请求失败') }
+  }
+
   /**
    * Upload a file to the storage backend.
    * Qiniu form order matches Android: token, key, extra fields, then file.
@@ -161,14 +98,38 @@ export class AssetUploader {
     mimeType: string,
     onProgress?: (fraction: number) => void,
   ): Promise<void> {
-    const parts: Array<MultipartField> = []
-    let bearerToken = ''
-    let hasBearer = false
+    const file: http.MultiFormData = {
+      name: 'file', remoteFileName: safeFileName(fileName), contentType: mimeType, data: fileData,
+    }
+    await this.doUpload(grant, file, onProgress)
+  }
 
+  async uploadPath(grant: TokenAssetResponse, fileName: string, path: string, mimeType: string,
+    onBytes?: (fraction: number) => void): Promise<void> {
+    const generation = this.generation
+    try {
+      const stat = await fs.stat(path)
+      if (!stat.isFile() || stat.size <= 0) {
+        throw new Error('文件为空')
+      }
+    } catch (_e) {
+      throw new BackendException('UPLOAD_FILE_MISSING', '无法读取媒体文件，请重新选择')
+    }
+    if (generation !== this.generation) {
+      throw new BackendException('SESSION_CHANGED', '登录状态已变更')
+    }
+    const file: http.MultiFormData = {
+      name: 'file', remoteFileName: safeFileName(fileName), contentType: mimeType, filePath: path,
+    }
+    await this.doUpload(grant, file, onBytes)
+  }
+
+  private async doUpload(grant: TokenAssetResponse, file: http.MultiFormData,
+    onProgress?: (fraction: number) => void): Promise<void> {
+    const parts: http.MultiFormData[] = []
+    const headerRecord: Record<string, string> = { 'Content-Type': 'multipart/form-data' }
     if (grant.provider === 'local') {
-      hasBearer = true
-      bearerToken = grant.uploadToken
-      parts.push(fileField('file', fileName, fileData, mimeType))
+      headerRecord['Authorization'] = `Bearer ${grant.uploadToken}`
     } else if (grant.provider === 'qiniu') {
       // Android: token + key (+ other fields) then file
       parts.push(textField('token', grant.uploadToken))
@@ -183,48 +144,22 @@ export class AssetUploader {
         }
         parts.push(textField(name, map[name]))
       }
-      parts.push(fileField('file', fileName, fileData, mimeType))
     } else {
       throw new BackendException('UNSUPPORTED_STORAGE_PROVIDER', `不支持的存储服务：${grant.provider}`)
     }
 
-    const mpResult = buildMultipartBody(parts)
-    await this.doUpload(
-      grant.uploadUrl,
-      mpResult.body,
-      mpResult.boundary,
-      bearerToken,
-      hasBearer,
-      mimeType.toLowerCase().startsWith('video'),
-      onProgress,
-    )
-  }
-
-  private async doUpload(
-    uploadUrl: string,
-    body: ArrayBuffer,
-    boundary: string,
-    bearerToken: string,
-    hasBearer: boolean,
-    isVideo: boolean,
-    onProgress?: (fraction: number) => void,
-  ): Promise<void> {
+    parts.push(file)
+    const isVideo = file.contentType.toLowerCase().startsWith('video')
     const httpRequest = http.createHttp()
+    this.active.add(httpRequest)
     try {
-      const headerRecord: Record<string, string> = {
-        'Content-Type': `multipart/form-data; boundary=${boundary}`,
-      }
-      if (hasBearer && bearerToken.length > 0) {
-        headerRecord['Authorization'] = `Bearer ${bearerToken}`
-      }
-
       let lastSent = -1
       const progressListener = (info: http.DataSendProgressInfo): void => {
-        if (onProgress === undefined || info.totalSize <= 0) {
+        if (!this.active.has(httpRequest) || onProgress === undefined || info.totalSize <= 0) {
           return
         }
         const fraction = Math.min(1, Math.max(0, info.sendSize / info.totalSize))
-        if (fraction < 1 && fraction - lastSent < 0.02) {
+        if (fraction >= 1 || fraction - lastSent < 0.02) {
           return
         }
         lastSent = fraction
@@ -234,22 +169,22 @@ export class AssetUploader {
         httpRequest.on('dataSendProgress', progressListener)
       }
 
-      const response = await httpRequest.request(uploadUrl, {
+      const response = await httpRequest.request(grant.uploadUrl, {
         method: http.RequestMethod.POST,
         header: headerRecord,
-        extraData: body,
+        multiFormDataList: parts,
         expectDataType: http.HttpDataType.STRING,
         connectTimeout: 900000,
         readTimeout: 900000,
       })
 
-      if (onProgress !== undefined) {
-        onProgress(1)
-      }
-
       if (response.responseCode < 200 || response.responseCode >= 300) {
         const bodyText = typeof response.result === 'string' ? response.result : String(response.result ?? '')
         throw new BackendException('UPLOAD_FAILED', uploadErrorMessage(response.responseCode, bodyText, isVideo))
+      }
+      lastSent = 1
+      if (onProgress !== undefined) {
+        onProgress(1)
       }
     } catch (e) {
       if (e instanceof BackendException) {
@@ -258,12 +193,9 @@ export class AssetUploader {
       const msg = e instanceof Error ? e.message : String(e)
       throw new BackendException('UPLOAD_NETWORK_ERROR', `无法连接媒体存储服务（${msg}）`)
     } finally {
-      try {
-        httpRequest.off('dataSendProgress')
-      } catch (_off) {
-        // 没有进度监听时忽略
+      if (this.active.delete(httpRequest)) {
+        this.dispose(httpRequest)
       }
-      httpRequest.destroy()
     }
   }
 }

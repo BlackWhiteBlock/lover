@@ -9,6 +9,7 @@ import { TokenStore } from './TokenStore'
 import { isUnauthorized } from '../network/NetworkErrors'
 import { MediaPicker, PickedMediaFile } from '../media/MediaPicker'
 import { TimelineDraftStore } from '../media/TimelineDraftStore'
+import { MediaFileAccess } from '../media/MediaFileAccess'
 import { appendUniqueMedia } from '../media/MediaDigest'
 import {
   AppState, AnniversaryType, Letter, LetterType, MediaItem, MediaFileInput, PartnerActivityEvent, SameDayMediaHint,
@@ -50,6 +51,9 @@ export class PendingMediaUpload {
 
 class HeldTimelineUpload {
   id: string = ''
+  ownerId: string = ''
+  requestId: string = ''
+  epoch: number = 0
   files: MediaFileInput[] = []
   caption: string = ''
   date: string = ''
@@ -61,7 +65,7 @@ export class AppViewModel {
 
   repository: AppRepository
   private tokenStore: TokenStore
-  private httpClient: HttpClient
+  private appContext: common.ApplicationContext
   private context: common.UIAbilityContext | null = null
   private mediaPicker: MediaPicker | null = null
 
@@ -95,16 +99,54 @@ export class AppViewModel {
   private revealBaselineReady: boolean = false
   private bindPollTimer: number = -1
   private bindPollInFlight: boolean = false
+  private foreground: boolean = false
+  private loggingIn: boolean = false
+  private leaving: boolean = false
+  private composeGeneration: number = 0
   private static readonly BIND_POLL_MS: number = 4000
 
   private constructor(
     repository: AppRepository,
     tokenStore: TokenStore,
-    httpClient: HttpClient,
+    appContext: common.ApplicationContext,
   ) {
     this.repository = repository
     this.tokenStore = tokenStore
-    this.httpClient = httpClient
+    this.appContext = appContext
+    tokenStore.onSessionChanged = () => this.resetSession()
+  }
+
+  setForeground(visible: boolean): void {
+    this.foreground = visible
+    this.syncBindPoll()
+  }
+
+  detach(context: common.UIAbilityContext): void {
+    if (this.context !== context) return
+    this.setForeground(false)
+    this.context = null
+    this.mediaPicker = null
+    this.composeGeneration++
+  }
+
+  private resetSession(): void {
+    this.repository.resetSessionLists()
+    for (const job of this.heldUploads) {
+      TimelineDraftStore.markIdle(this.appContext, job.ownerId, job.id)
+    }
+    this.heldUploads = []
+    this.runningUploads = []
+    this.pendingMediaUploads = []
+    this.pendingOpenMedia = null
+    this.clearComposePending()
+    this.promptTogetherDate = false
+    this.selectedTab = MainTab.HOME
+    this.coupleRevealEvent = null
+    this.revealBaselineReady = false
+    this.previousLinked = null
+    this.uploadEpoch++
+    this.uiEpoch++
+    this.syncBindPoll()
   }
 
   /** Show banner then auto-dismiss after 3.6 seconds. */
@@ -141,6 +183,7 @@ export class AppViewModel {
     const httpClient = new HttpClient(
       () => tokenStore.snapshot.accessToken,
       () => tokenStore.snapshot.refreshToken,
+      () => tokenStore.epoch,
     )
 
     const api = new ApiService(httpClient)
@@ -148,12 +191,11 @@ export class AppViewModel {
     const repository = new AppRepository(api, uploader, tokenStore)
 
     httpClient.setRefreshHandlers(
-      async (refreshToken) => api.refresh({ refreshToken }),
-      async (accessToken, refreshToken) => tokenStore.saveTokens(accessToken, refreshToken),
+      async (accessToken, refreshToken) => tokenStore.rotateTokens(accessToken, refreshToken),
       async () => tokenStore.clearSession(),
     )
 
-    AppViewModel.instance = new AppViewModel(repository, tokenStore, httpClient)
+    AppViewModel.instance = new AppViewModel(repository, tokenStore, context.getApplicationContext())
     AppViewModel.instance.context = context
     AppViewModel.instance.mediaPicker = new MediaPicker(context)
     repository.setSecondaryReadyListener(() => {
@@ -242,7 +284,7 @@ export class AppViewModel {
 
   private shouldPollOutgoingBind(): boolean {
     const token = this.data.accessToken ?? ''
-    return token.length > 0 &&
+    return this.foreground && !this.leaving && token.length > 0 &&
       this.outgoingBindId().length > 0 &&
       !this.data.linked
   }
@@ -274,6 +316,10 @@ export class AppViewModel {
   }
 
   // ─── Session ────────────────────────────────────────
+
+  get sessionEpoch(): number {
+    return this.tokenStore.epoch
+  }
 
   async restoreSession(): Promise<void> {
     if (!this.tokenStore.snapshot.accessToken) {
@@ -428,20 +474,30 @@ export class AppViewModel {
   }
 
   async login(phone: string, code: string): Promise<void> {
-    await this.repository.login(phone, code)
-    this.letterHistoryFilter = 'all'
-    this.uploadPushDevice()
-    this.bumpUi()
+    await this.loginOnce(() => this.repository.login(phone, code))
   }
 
   async loginWithPnvsToken(loginToken: string): Promise<void> {
-    await this.repository.loginWithPnvsToken(loginToken)
-    this.letterHistoryFilter = 'all'
-    this.uploadPushDevice()
-    this.bumpUi()
+    await this.loginOnce(() => this.repository.loginWithPnvsToken(loginToken))
+  }
+
+  private async loginOnce(action: () => Promise<void>): Promise<void> {
+    if (this.loggingIn || this.leaving) throw new Error('登录状态正在更新，请稍后重试')
+    this.loggingIn = true
+    try {
+      await action()
+      this.letterHistoryFilter = 'all'
+      this.uploadPushDevice()
+      this.bumpUi()
+    } finally {
+      this.loggingIn = false
+    }
   }
 
   async logout(): Promise<void> {
+    if (this.leaving) return
+    this.leaving = true
+    this.tokenStore.invalidatePending()
     this.clearMessages()
     try {
       await this.repository.logout()
@@ -452,15 +508,24 @@ export class AppViewModel {
         this.errorMessage = err.message ?? '退出失败'
         this.armNoticeAutoDismiss()
       }
+    } finally {
+      this.leaving = false
+      this.bumpUi()
     }
-    this.bumpUi()
   }
 
   async deleteAccount(): Promise<void> {
-    this.clearMessages()
-    await this.repository.deleteAccount()
-    this.letterHistoryFilter = 'all'
-    this.bumpUi()
+    if (this.leaving) throw new Error('正在退出，请稍后重试')
+    this.leaving = true
+    this.tokenStore.invalidatePending()
+    try {
+      this.clearMessages()
+      await this.repository.deleteAccount()
+      this.letterHistoryFilter = 'all'
+    } finally {
+      this.leaving = false
+      this.bumpUi()
+    }
   }
 
   async completeOnboarding(
@@ -526,42 +591,19 @@ export class AppViewModel {
 
   // ─── Media ──────────────────────────────────────────
 
-  /**
-   * Start media upload in background (mirrors Android MainViewModel.addMedia).
-   * Returns immediately after enqueueing — caller should navigate away.
-   */
-  /** 在创建页里等上传结束。失败时调用方留在页面上。 */
-  async publishTimeline(files: Array<MediaFileInput>, caption: string, date: string): Promise<void> {
-    if (!this.tokenStore.snapshot.profileCompleted) {
-      throw new Error('请先完成空间创建')
-    }
-    if (files.length === 0) {
-      throw new Error('请选择至少一张照片或视频')
-    }
-    await this.repository.addMediaBatch(files, caption, date)
-    this.successMessage = '已保存'
-    this.errorMessage = null
-    this.armNoticeAutoDismiss()
-    this.bumpUi()
-  }
-
-  addMedia(files: Array<MediaFileInput>, caption: string, date: string): void {
-    if (!this.tokenStore.snapshot.profileCompleted) {
-      this.errorMessage = '请先完成空间创建'
-      this.armNoticeAutoDismiss()
-      this.bumpUi()
-      return
-    }
-    if (files.length === 0) {
-      this.errorMessage = '请选择至少一张照片或视频'
-      this.armNoticeAutoDismiss()
-      this.bumpUi()
-      return
-    }
+  /** 仅等待草稿交接，传输跟随账号而不是页面。 */
+  async addMedia(files: Array<MediaFileInput>, caption: string, date: string): Promise<void> {
+    const ownerId = this.data.user?.id
+    const epoch = this.tokenStore.epoch
+    if (this.leaving || !this.data.profileCompleted || !ownerId) throw new Error('请先完成空间创建')
+    if (!files.length) throw new Error('请选择至少一张照片或视频')
     const jobId = this.generateId()
     const context = this.context
-    if (context !== null) {
-      TimelineDraftStore.adopt(context, this.draftUserId(), jobId, files)
+    if (context === null) throw new Error('页面已关闭')
+    const requestId = await TimelineDraftStore.adopt(context, ownerId, jobId, files)
+    if (epoch !== this.tokenStore.epoch || this.leaving) {
+      TimelineDraftStore.markIdle(this.appContext, ownerId, jobId)
+      throw new Error('登录状态已变更')
     }
     const pending = new PendingMediaUpload()
     pending.id = jobId
@@ -578,6 +620,9 @@ export class AppViewModel {
     }
     const held = new HeldTimelineUpload()
     held.id = jobId
+    held.requestId = requestId
+    held.ownerId = ownerId
+    held.epoch = epoch
     held.files = files
     held.caption = caption
     held.date = date
@@ -586,7 +631,7 @@ export class AppViewModel {
     this.selectedTab = MainTab.TIMELINE
     this.clearComposePending()
     this.bumpUi()
-    void this.runAddMediaJob(jobId, files, caption, date)
+    void this.runAddMediaJob(held)
   }
 
   retryTimelineUpload(jobId: string): void {
@@ -596,7 +641,7 @@ export class AppViewModel {
         held = this.heldUploads[i]
       }
     }
-    if (held === null) {
+    if (!held || !this.owns(held) || !this.pendingMediaUploads.some((u) => u.id === jobId && u.failed)) {
       return
     }
     const next: PendingMediaUpload[] = []
@@ -616,21 +661,28 @@ export class AppViewModel {
     }
     this.pendingMediaUploads = next
     this.bumpUi()
-    void this.runAddMediaJob(held.id, held.files, held.caption, held.date)
+    void this.runAddMediaJob(held)
   }
 
   abandonTimelineUpload(jobId: string): void {
-    const context = this.context
-    if (context !== null) {
-      TimelineDraftStore.release(context, this.draftUserId(), jobId)
-    }
+    const held = this.heldUploads.find((job) => job.id === jobId)
+    if (!held || !this.owns(held) || this.runningUploads.includes(jobId)) return
+    void this.releaseUpload(held)
     this.removeHeld(jobId)
     this.removePendingUpload(jobId)
     this.bumpUi()
   }
 
-  private draftUserId(): string {
-    return this.data.user?.id ?? 'local'
+  private owns(job: HeldTimelineUpload): boolean {
+    return !this.leaving && job.epoch === this.tokenStore.epoch && job.ownerId === this.data.user?.id
+  }
+
+  private async releaseUpload(job: HeldTimelineUpload): Promise<void> {
+    try {
+      await TimelineDraftStore.release(this.appContext, job.ownerId, job.id)
+    } catch (_e) {
+      console.warn('清理本地上传任务失败')
+    }
   }
 
   private copyPending(u: PendingMediaUpload): PendingMediaUpload {
@@ -649,19 +701,16 @@ export class AppViewModel {
     return updated
   }
 
-  private async runAddMediaJob(
-    jobId: string,
-    files: Array<MediaFileInput>,
-    caption: string,
-    date: string,
-  ): Promise<void> {
-    if (this.runningUploads.indexOf(jobId) >= 0) {
+  private async runAddMediaJob(job: HeldTimelineUpload): Promise<void> {
+    const jobId = job.id
+    if (!this.owns(job) || this.runningUploads.indexOf(jobId) >= 0) {
       return
     }
     this.runningUploads.push(jobId)
     try {
-      await this.repository.addMediaBatch(files, caption, date,
+      await this.repository.addMediaBatch(job.files, job.caption, job.date, job.requestId, job.epoch,
         (completed: number, total: number, fraction: number, phase: string) => {
+          if (!this.owns(job)) return
           const next: PendingMediaUpload[] = []
           for (let i = 0; i < this.pendingMediaUploads.length; i++) {
             const u = this.pendingMediaUploads[i]
@@ -678,7 +727,7 @@ export class AppViewModel {
             updated.completed = completed
             updated.total = total
             updated.fileFraction = fraction
-            updated.phase = phase.length > 0 ? '正在存下' : '正在存下'
+            updated.phase = phase || '正在存下'
             updated.failed = false
             updated.errorText = ''
             next.push(updated)
@@ -687,17 +736,8 @@ export class AppViewModel {
           this.uploadEpoch = this.uploadEpoch + 1
         }
       )
-      const context = this.context
-      if (context !== null) {
-        TimelineDraftStore.release(context, this.draftUserId(), jobId)
-      }
-      this.removeHeld(jobId)
-      this.removePendingUpload(jobId)
-      this.successMessage = '已保存'
-      this.errorMessage = null
-      this.armNoticeAutoDismiss()
-      this.bumpUi()
     } catch (error) {
+      if (!this.owns(job)) return
       const err = error instanceof Error ? error : new Error(String(error))
       const message = err.message ?? '上传失败'
       let stillThere = false
@@ -726,6 +766,7 @@ export class AppViewModel {
         }
       }
       this.bumpUi()
+      return
     } finally {
       const kept: string[] = []
       for (let i = 0; i < this.runningUploads.length; i++) {
@@ -735,6 +776,22 @@ export class AppViewModel {
       }
       this.runningUploads = kept
     }
+    if (!this.owns(job)) return
+    this.removeHeld(jobId)
+    this.removePendingUpload(jobId)
+    void this.releaseUpload(job)
+    this.successMessage = '已保存'
+    this.errorMessage = null
+    this.armNoticeAutoDismiss()
+    this.bumpUi()
+    try {
+      await this.repository.refreshMedia()
+    } catch (_e) {
+      if (!this.owns(job)) return
+      this.noticeMessage = '已保存，列表刷新失败，请稍后刷新'
+      this.armNoticeAutoDismiss()
+    }
+    if (this.owns(job)) this.bumpUi()
   }
 
   private removeHeld(jobId: string): void {
@@ -849,6 +906,7 @@ export class AppViewModel {
   }
 
   clearComposePending(): void {
+    this.composeGeneration++
     this.pendingComposeFiles = []
   }
 
@@ -864,6 +922,7 @@ export class AppViewModel {
       return 0
     }
     this.composePickSkipped = 0
+    const generation = this.composeGeneration
     const room = maxItems - this.pendingComposeFiles.length
     if (room <= 0) {
       return 0
@@ -874,6 +933,10 @@ export class AppViewModel {
         return 0
       }
       const extras = MediaPicker.toMediaInputs(picked)
+      if (generation !== this.composeGeneration) {
+        for (const item of extras) await MediaFileAccess.removePicked(item)
+        return 0
+      }
       const before = this.pendingComposeFiles.length
       const merged = appendUniqueMedia(this.pendingComposeFiles, extras, maxItems)
       this.pendingComposeFiles = merged.files
@@ -1050,8 +1113,10 @@ export class AppViewModel {
   }
 
   private async launchAction(successMsg: string | null, block: () => Promise<void>): Promise<void> {
+    const epoch = this.sessionEpoch
     try {
       await block()
+      if (epoch !== this.sessionEpoch) throw new Error('登录状态已变更')
       if (successMsg) {
         this.successMessage = successMsg
         this.errorMessage = null
@@ -1060,6 +1125,7 @@ export class AppViewModel {
       this.bumpUi()
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error))
+      if (epoch !== this.sessionEpoch) throw err
       if (isUnauthorized(err) || !this.tokenStore.snapshot.accessToken) {
         this.clearMessages()
       } else {

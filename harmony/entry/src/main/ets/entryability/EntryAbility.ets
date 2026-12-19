@@ -2,7 +2,7 @@
 import { AbilityConstant, UIAbility, Want } from '@kit.AbilityKit'
 import { hilog } from '@kit.PerformanceAnalysisKit'
 import { window } from '@kit.ArkUI'
-import { AppViewModel } from '../core/data/AppViewModel'
+import { SessionStartup } from '../core/auth/SessionStartup'
 import { ensureBrandFonts, resetBrandFontsFlag } from '../core/design/BrandFonts'
 
 const TAG = 'EntryAbility'
@@ -13,10 +13,11 @@ export default class EntryAbility extends UIAbility {
     hilog.info(DOMAIN, TAG, 'onCreate')
     resetBrandFontsFlag()
     ensureBrandFonts()
-    AppViewModel.init(this.context)
+    // 偏好存储可能暂时不可用，等 Index 已能显示重试入口后再初始化 VM。
+    SessionStartup.attach(this.context)
   }
 
-  async onWindowStageCreate(windowStage: window.WindowStage): Promise<void> {
+  onWindowStageCreate(windowStage: window.WindowStage): void {
     hilog.info(DOMAIN, TAG, 'onWindowStageCreate')
     // Match system startWindow + Index splash (#FFFCFB) so cold start feels continuous.
     try {
@@ -39,19 +40,20 @@ export default class EntryAbility extends UIAbility {
 
   onWindowStageDestroy(): void {
     hilog.info(DOMAIN, TAG, 'onWindowStageDestroy')
+    SessionStartup.setForeground(this.context, false)
   }
 
   onForeground(): void {
     hilog.info(DOMAIN, TAG, 'onForeground')
-    try {
-      const vm = AppViewModel.getInstance()
-      vm.refreshSessionQuietly()
-    } catch (_e) {
-      // not initialized
-    }
+    SessionStartup.setForeground(this.context, true)
   }
 
   onBackground(): void {
     hilog.info(DOMAIN, TAG, 'onBackground')
+    SessionStartup.setForeground(this.context, false)
+  }
+
+  onDestroy(): void {
+    SessionStartup.detach(this.context)
   }
 }

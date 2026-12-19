@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -42,6 +43,7 @@ import com.lover.app.feature.splash.SplashScreen
 import com.lover.app.feature.update.AppUpdateHost
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -80,14 +82,20 @@ class MainActivity : ComponentActivity() {
             }
 
             val lifecycleOwner = LocalLifecycleOwner.current
-            DisposableEffect(lifecycleOwner) {
+            DisposableEffect(lifecycleOwner, mainViewModel) {
                 val observer = LifecycleEventObserver { _, event ->
-                    if (event == Lifecycle.Event.ON_RESUME) {
-                        mainViewModel.refreshSessionQuietly()
+                    when (event) {
+                        Lifecycle.Event.ON_START -> mainViewModel.setForeground(true)
+                        Lifecycle.Event.ON_RESUME -> mainViewModel.refreshSessionQuietly()
+                        Lifecycle.Event.ON_STOP -> mainViewModel.setForeground(false)
+                        else -> Unit
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(observer)
-                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                onDispose {
+                    lifecycleOwner.lifecycle.removeObserver(observer)
+                    mainViewModel.setForeground(false)
+                }
             }
 
             LoverTheme(soloMode = soloMode) {
@@ -158,11 +166,16 @@ class MainActivity : ComponentActivity() {
 
     private fun requestNotificationPermission() {
         if (Build.VERSION.SDK_INT < 33) return
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            return
+        try {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.i("LoverPush", "通知权限请求不可用", error)
         }
-        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 }

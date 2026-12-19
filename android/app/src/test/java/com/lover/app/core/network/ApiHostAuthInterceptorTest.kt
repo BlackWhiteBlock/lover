@@ -5,6 +5,7 @@ import okhttp3.Request
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -12,6 +13,24 @@ class ApiHostAuthInterceptorTest {
     private val interceptor = ApiHostAuthInterceptor(
         "https://api.lover.example/api/".toHttpUrl(),
     ) { "lover-access-token" }
+
+    @Test
+    fun `upload retry keeps its session across token rotation but not account switch`() {
+        var epoch = 1L
+        var token = "first"
+        val client = ApiHostAuthInterceptor("https://api.lover.example/".toHttpUrl(), { epoch }) { token }
+        val request = Request.Builder().url("https://api.lover.example/api/media")
+            .tag(SessionFence::class.java, SessionFence(epoch))
+            .header("Idempotency-Key", "same-job")
+            .build()
+        val first = client.secureRequest(request)
+        token = "rotated"
+        val retry = client.secureRequest(first)
+        assertEquals("Bearer rotated", retry.header("Authorization"))
+        assertEquals("same-job", retry.header("Idempotency-Key"))
+        epoch++
+        assertThrows(java.io.IOException::class.java) { client.secureRequest(retry) }
+    }
 
     @Test
     fun `api origin receives bearer token`() {

@@ -187,6 +187,7 @@ export const openApiDocument = {
           uploaderId: { type: 'string', format: 'uuid' },
           assets: { type: 'array', items: { $ref: '#/components/schemas/MediaAssetPart' } },
           createdAt: { type: 'string', format: 'date-time' },
+          updatedAt: { type: 'string', format: 'date-time' },
           origin: { type: 'string', enum: ['upload', 'outing'] },
           outingMeetAt: { type: 'string', format: 'date-time', nullable: true },
           outingCompletedAt: { type: 'string', format: 'date-time', nullable: true },
@@ -309,12 +310,12 @@ export const openApiDocument = {
       },
       CreateMediaRequest: {
         type: 'object', additionalProperties: false,
-        required: ['caption', 'assets'],
+        required: ['mediaDate', 'assets'],
         properties: {
-          caption: { type: 'string' },
+          caption: { type: 'string', maxLength: 200, default: '' },
           mediaDate: { type: 'string', format: 'date' },
           assets: {
-            type: 'array',
+            type: 'array', minItems: 1, maxItems: 20,
             items: {
               type: 'object',
               required: ['assetId', 'type'],
@@ -639,8 +640,18 @@ export const openApiDocument = {
       post: {
         tags: ['Media'], summary: '创建媒体项（最多 20 个资产）',
         security: bearer,
+        parameters: [{
+          name: 'Idempotency-Key', in: 'header', required: false,
+          schema: { type: 'string', minLength: 1, maxLength: 80, pattern: '^[a-zA-Z0-9_-]{1,80}$' },
+          description: '上传任务 jobId。同一用户重试时复用此键，即使重传后资产 ID 变化也只创建和通知一次。不传时每次都创建。',
+        }],
         requestBody: jsonBody('CreateMediaRequest'),
-        responses: { '201': ok },
+        responses: {
+          '201': jsonResp('MediaItem', '创建成功，或返回同一任务已创建的媒体项'),
+          '400': { description: '幂等键、请求体或媒体资产无效', content: errorContent },
+          '401': notAuth,
+          '404': { description: '原媒体项已删除或当前不可见', content: errorContent },
+        },
       },
     },
     '/api/media/{id}': {

@@ -37,7 +37,7 @@ export class MediaTakenDateReader {
     let file: fs.File | null = null
     let source: image.ImageSource | null = null
     try {
-      file = fs.openSync(path, fs.OpenMode.READ_ONLY)
+      file = await fs.open(path, fs.OpenMode.READ_ONLY)
       source = image.createImageSource(file.fd)
       const keys: string[] = [
         image.PropertyKey.DATE_TIME_ORIGINAL,
@@ -61,14 +61,14 @@ export class MediaTakenDateReader {
     } finally {
       if (source !== null) {
         try {
-          source.release()
+          await source.release()
         } catch (_e) {
           // ignore
         }
       }
       if (file !== null) {
         try {
-          fs.closeSync(file)
+          await fs.close(file)
         } catch (_e) {
           // ignore
         }
@@ -80,7 +80,7 @@ export class MediaTakenDateReader {
     let file: fs.File | null = null
     let extractor: media.AVMetadataExtractor | null = null
     try {
-      file = fs.openSync(path, fs.OpenMode.READ_ONLY)
+      file = await fs.open(path, fs.OpenMode.READ_ONLY)
       extractor = await media.createAVMetadataExtractor()
       extractor.fdSrc = { fd: file.fd }
       const meta = await extractor.fetchMetadata()
@@ -118,7 +118,7 @@ export class MediaTakenDateReader {
       }
       if (file !== null) {
         try {
-          fs.closeSync(file)
+          await fs.close(file)
         } catch (_e) {
           // ignore
         }

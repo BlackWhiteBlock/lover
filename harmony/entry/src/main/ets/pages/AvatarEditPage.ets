@@ -1,14 +1,13 @@
 /**
  * Edit personal avatar — mirrors Android AvatarEditSheet.
  */
-import { AppNav } from '../core/nav/AppNav'
+import { finishAction, PageScope } from '../core/nav/AppNav'
 import { AppViewModel } from '../core/data/AppViewModel'
 import { CoupleMood, SoleilMood, Colors, FontSizes } from '../core/design/Theme'
 import type { MoodPalette } from '../core/design/Theme'
 import { Fonts } from '../core/design/Fonts'
 import { SoftPrimaryButton } from '../core/design/SoftInputs'
 import { MediaFileInput } from '../core/model/Models'
-import { MediaPicker } from '../core/media/MediaPicker'
 
 @Entry
 @Component
@@ -21,6 +20,12 @@ struct AvatarEditPage {
   @State hasPicked: boolean = false
   private vm: AppViewModel = AppViewModel.getInstance()
   private pickedFile: MediaFileInput | null = null
+  private page: PageScope = new PageScope()
+  private picking: boolean = false
+
+  onPageShow(): void { this.page.show() }
+  onPageHide(): void { this.page.hide() }
+  aboutToDisappear(): void { this.page.dispose() }
 
   aboutToAppear(): void {
     this.mood = this.vm.data.linked ? CoupleMood : SoleilMood
@@ -43,7 +48,7 @@ struct AvatarEditPage {
           .fontSize(28)
           .fontColor(this.mood.onSurface)
           .width(40)
-          .onClick(() => AppNav.back())
+          .onClick(() => this.page.back())
         Text('修改个人头像')
           .fontSize(FontSizes.titleLarge)
           .fontFamily(Fonts.GARAMOND)
@@ -81,13 +86,13 @@ struct AvatarEditPage {
             .borderRadius(60)
             .backgroundColor(this.mood.blush)
             .clip(true)
-            .onClick(() => this.pickImage())
+            .onClick(() => finishAction(this.pickImage()))
 
             Text('点击选择新头像')
               .fontSize(FontSizes.bodySmall)
               .fontFamily(Fonts.LATO)
               .fontColor(this.mood.stone)
-              .onClick(() => this.pickImage())
+              .onClick(() => finishAction(this.pickImage()))
           }
           .width('100%')
           .alignItems(HorizontalAlign.Center)
@@ -104,7 +109,7 @@ struct AvatarEditPage {
             mood: this.mood,
             label: this.saving ? '保存中…' : '保存头像',
             isEnabled: !this.saving && this.hasPicked,
-            onTap: () => this.save(),
+            onTap: () => finishAction(this.save()),
           })
         }
         .width('100%')
@@ -119,40 +124,41 @@ struct AvatarEditPage {
   }
 
   async pickImage(): Promise<void> {
+    if (this.picking || this.saving || !this.page.visible) return
+    this.picking = true
     try {
-      const picked = await this.vm.pickAvatarPicked()
-      if (!picked) {
-        return
-      }
-      const inputs = MediaPicker.toMediaInputs([picked])
-      this.pickedFile = inputs.length > 0 ? inputs[0] : null
-      if (!this.pickedFile) {
-        return
-      }
+      const picked = await this.vm.pickAvatarFile()
+      if (!picked || this.page.disposed) return
+      this.pickedFile = picked
       this.hasPicked = true
       this.previewUri = picked.cachePath.startsWith('file://')
         ? picked.cachePath
         : `file://${picked.cachePath}`
       this.errorMsg = ''
     } catch (e) {
+      if (this.page.disposed) return
       this.errorMsg = e instanceof Error ? e.message : '选图失败'
+    } finally {
+      this.picking = false
     }
   }
 
   async save(): Promise<void> {
-    if (!this.pickedFile) {
+    if (!this.pickedFile || this.picking || this.saving || !this.page.visible) {
       return
     }
+    const epoch = this.page.epoch
     this.saving = true
     this.errorMsg = ''
     try {
       const localPreview = this.previewUri.startsWith('file://') ? this.previewUri : ''
       await this.vm.updateAvatar(this.pickedFile, localPreview)
-      AppNav.back()
+      this.page.back(epoch)
     } catch (e) {
+      if (this.page.disposed) return
       this.errorMsg = e instanceof Error ? e.message : '保存失败'
     } finally {
-      this.saving = false
+      if (!this.page.disposed) this.saving = false
     }
   }
 }

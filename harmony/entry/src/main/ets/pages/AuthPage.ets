@@ -4,7 +4,8 @@
 import { common } from '@kit.AbilityKit'
 import { Constants } from '../common/Constants'
 import { LegalDocumentPage } from './AboutPages'
-import { AppNav } from '../core/nav/AppNav'
+import { AppDialog, AppNav, finishAction, PageScope } from '../core/nav/AppNav'
+import { SessionStartup } from '../core/auth/SessionStartup'
 import { AppViewModel } from '../core/data/AppViewModel'
 import { CoupleMood, Colors, FontSizes } from '../core/design/Theme'
 import type { MoodPalette } from '../core/design/Theme'
@@ -14,13 +15,22 @@ import { SoftTextField, SoftPrimaryButton } from '../core/design/SoftInputs'
 import { ensureBrandFonts } from '../core/design/BrandFonts'
 import { PnvsAuthHelper } from '../core/auth/PnvsAuthHelper'
 
+enum AuthAction {
+  IDLE,
+  SEND_CODE,
+  SMS_LOGIN,
+  PNVS_LAUNCH,
+  PNVS_LOGIN,
+  RESTORE,
+}
+
 @Entry
 @Component
 struct AuthPage {
   @State mood: MoodPalette = CoupleMood
   @State @Watch('onPhoneWatch') phone: string = ''
   @State @Watch('onCodeWatch') code: string = ''
-  @State loading: boolean = false
+  @State action: AuthAction = AuthAction.IDLE
   @State countdown: number = 0
   @State errorMsg: string = ''
   @State fontEpoch: number = 0
@@ -30,25 +40,57 @@ struct AuthPage {
   @State agreementAction: string = ''
   @State legalTitle: string = ''
   @State legalUrl: string = ''
-  @State pnvsBusy: boolean = false
-  /** launching=拉授权页；loggingIn=已拿 token，正在服务端取号/建会话 */
-  @State pnvsPhase: string = ''
   @State pnvsHint: string = ''
+  @State signedIn: boolean = false
+  private page: PageScope = new PageScope()
+  private pnvs: PnvsAuthHelper = new PnvsAuthHelper()
+  private navigating: boolean = false
   private vm: AppViewModel = AppViewModel.getInstance()
   private timerId: number = -1
+  private cooldownUntil: number = 0
   private normalizingPhone: boolean = false
   private normalizingCode: boolean = false
 
   aboutToAppear(): void {
     ensureBrandFonts()
     this.fontEpoch += 1
-    this.preparePnvs()
+    finishAction(this.preparePnvs())
+  }
+
+  onPageShow(): void {
+    this.page.show()
+    this.resumeCooldown()
+    this.navigateAfterLogin()
+  }
+
+  onPageHide(): void {
+    this.page.hide()
+    this.stopCooldown()
   }
 
   aboutToDisappear(): void {
+    this.page.dispose()
+    this.stopCooldown()
+    this.pnvs.dispose()
+  }
+
+  private stopCooldown(): void {
     if (this.timerId !== -1) {
       clearInterval(this.timerId)
+      this.timerId = -1
     }
+  }
+
+  private resumeCooldown(): void {
+    this.stopCooldown()
+    if (!this.page.visible) return
+    this.countdown = Math.max(0, Math.ceil((this.cooldownUntil - Date.now()) / 1000))
+    if (this.countdown === 0) return
+    this.timerId = setInterval(() => {
+      if (!this.page.visible) return
+      this.countdown = Math.max(0, Math.ceil((this.cooldownUntil - Date.now()) / 1000))
+      if (this.countdown === 0) this.stopCooldown()
+    }, 1000)
   }
 
   private markPnvsUnavailable(hint: string): void {
@@ -60,12 +102,13 @@ struct AuthPage {
   private async preparePnvs(): Promise<void> {
     try {
       const info = await this.vm.repository.fetchPnvsSdkInfo()
+      if (this.page.disposed) return
       if (!info.enabled || info.secretInfo.length === 0) {
         this.markPnvsUnavailable('服务端未开启本机号登录，请检查 PNVS 配置')
         return
       }
       const ctx = getContext(this) as common.UIAbilityContext
-      const ok = PnvsAuthHelper.getInstance().prepare(
+      const ok = this.pnvs.prepare(
         ctx,
         info.secretInfo,
         info.privacyUrl,
@@ -75,10 +118,11 @@ struct AuthPage {
       if (ok) {
         this.pnvsHint = ''
       } else {
-        this.markPnvsUnavailable('本机号登录暂不可用（需放入 numberauth_standard.har），请使用验证码')
+        this.markPnvsUnavailable('本机号登录暂不可用，请使用验证码')
       }
     } catch {
-      this.markPnvsUnavailable('无法获取本机号登录配置，请检查网络与后端')
+      if (this.page.disposed) return
+      this.markPnvsUnavailable('本机号登录暂不可用，请使用验证码')
     }
   }
 
@@ -125,58 +169,88 @@ struct AuthPage {
   }
 
   private canSend(): boolean {
-    return this.phone.length === 11 && this.countdown === 0 && !this.loading
+    return this.phone.length === 11 && this.countdown === 0 && this.action === AuthAction.IDLE && !this.signedIn
   }
 
   private canLogin(): boolean {
-    return this.phone.length === 11 && this.code.length === 6 && !this.loading
+    return this.phone.length === 11 && this.code.length === 6 && this.action === AuthAction.IDLE && !this.signedIn
   }
 
   private navigateAfterLogin(): void {
-    if (!this.vm.data.profileCompleted) {
-      AppNav.replace('pages/OnboardingPage')
-    } else {
-      AppNav.replace('pages/MainPage')
+    if (!this.page.visible || !this.signedIn || this.navigating || this.action !== AuthAction.IDLE) return
+    const destination = SessionStartup.destination(this.vm)
+    if (destination === 'pages/AuthPage') {
+      this.signedIn = false
+      this.errorMsg = '登录已失效，请重新登录'
+      return
     }
+    if (!destination) {
+      this.errorMsg = '无法加载个人资料，请检查网络后重试'
+      return
+    }
+    this.navigating = true
+    finishAction(AppNav.replaceChecked(destination).then((ok: boolean) => {
+      if (!ok && !this.page.disposed) {
+        this.navigating = false
+        this.errorMsg = '打开页面失败，请重试'
+      }
+    }))
+  }
+
+  private async retrySession(): Promise<void> {
+    if (this.action !== AuthAction.IDLE || this.navigating || !this.page.visible) return
+    this.action = AuthAction.RESTORE
+    this.errorMsg = ''
+    try {
+      if (!SessionStartup.destination(this.vm)) await this.vm.restoreSession()
+    } catch (_e) {
+      if (!this.page.disposed) this.errorMsg = '无法恢复登录，请检查网络后重试'
+      return
+    } finally {
+      if (!this.page.disposed) this.action = AuthAction.IDLE
+    }
+    this.navigateAfterLogin()
   }
 
   oneClickLogin(): void {
-    if (this.pnvsBusy || !this.pnvsReady) {
+    if (this.action !== AuthAction.IDLE || this.signedIn || !this.pnvsReady || !this.page.visible) {
       return
     }
-    this.pnvsBusy = true
-    this.pnvsPhase = 'launching'
+    this.action = AuthAction.PNVS_LAUNCH
     this.errorMsg = ''
-    PnvsAuthHelper.getInstance().getLoginToken(8000, (ok: boolean, tokenOrMsg: string) => {
+    this.pnvs.getLoginToken(8000, (ok: boolean, tokenOrMsg: string) => {
+      if (this.page.disposed || this.action !== AuthAction.PNVS_LAUNCH) return
       if (!ok) {
         if (tokenOrMsg.indexOf('取消') < 0) {
           this.errorMsg = tokenOrMsg
         }
         this.showSms = true
-        this.pnvsBusy = false
-        this.pnvsPhase = ''
+        this.action = AuthAction.IDLE
         return
       }
       // 授权页已关闭；此后耗时主要是服务端 GetMobile + 拉会话/首页数据，不是运营商认证页
-      this.pnvsPhase = 'loggingIn'
-      this.vm.loginWithPnvsToken(tokenOrMsg).then(() => {
-        this.navigateAfterLogin()
-      }).catch((e: Error) => {
-        this.errorMsg = e.message ?? '登录失败'
-        this.showSms = true
-      }).finally(() => {
-        this.pnvsBusy = false
-        this.pnvsPhase = ''
-      })
+      this.action = AuthAction.PNVS_LOGIN
+      finishAction(this.loginWithPnvs(tokenOrMsg))
     })
   }
 
-  private pnvsButtonLabel(): string {
-    if (this.pnvsPhase === 'launching') {
-      return '正在拉起…'
+  private async loginWithPnvs(token: string): Promise<void> {
+    try {
+      await this.vm.loginWithPnvsToken(token)
+      if (!this.page.disposed) this.signedIn = true
+    } catch (e) {
+      if (this.page.disposed) return
+      this.errorMsg = e instanceof Error ? e.message : '登录失败'
+      this.showSms = true
+    } finally {
+      if (!this.page.disposed) this.action = AuthAction.IDLE
     }
-    if (this.pnvsPhase === 'loggingIn') {
-      return '正在登录…'
+    this.navigateAfterLogin()
+  }
+
+  private pnvsButtonLabel(): string {
+    if (this.action === AuthAction.PNVS_LAUNCH || this.action === AuthAction.PNVS_LOGIN) {
+      return '正在拉起…'
     }
     if (this.pnvsReady) {
       return '本机号码一键登录'
@@ -187,9 +261,9 @@ struct AuthPage {
   private askAgreement(action: string): void {
     if (this.agreed) {
       if (action === 'send') {
-        void this.sendSms()
+        finishAction(this.sendSms())
       } else {
-        void this.login()
+        finishAction(this.login())
       }
       return
     }
@@ -202,9 +276,9 @@ struct AuthPage {
     this.agreementAction = ''
     this.errorMsg = ''
     if (action === 'send') {
-      void this.sendSms()
+      finishAction(this.sendSms())
     } else if (action === 'login') {
-      void this.login()
+      finishAction(this.login())
     }
   }
 
@@ -230,7 +304,7 @@ struct AuthPage {
   }
 
   async sendSms(): Promise<void> {
-    if (!this.acceptTerms()) {
+    if (!this.page.visible || !this.acceptTerms()) {
       return
     }
     if (!this.canSend()) {
@@ -239,45 +313,42 @@ struct AuthPage {
       }
       return
     }
-    this.loading = true
+    this.action = AuthAction.SEND_CODE
     this.errorMsg = ''
     try {
-      const resp = await this.vm.repository.sendSms(this.phone)
-      if (resp.devCode) {
+      const phone = this.phone
+      const resp = await this.vm.repository.sendSms(phone)
+      if (this.page.disposed) return
+      if (resp.devCode && this.phone === phone) {
         this.code = resp.devCode
       }
-      this.countdown = resp.cooldownSeconds || 60
-      if (this.timerId !== -1) {
-        clearInterval(this.timerId)
-      }
-      this.timerId = setInterval(() => {
-        this.countdown--
-        if (this.countdown <= 0) {
-          clearInterval(this.timerId)
-          this.timerId = -1
-        }
-      }, 1000)
+      this.cooldownUntil = Date.now() + (resp.cooldownSeconds > 0 ? resp.cooldownSeconds : 60) * 1000
+      this.resumeCooldown()
+      if (this.page.visible) AppDialog.toast('验证码已发送')
     } catch (e) {
+      if (this.page.disposed) return
       this.errorMsg = e instanceof Error ? e.message : '发送验证码失败'
     } finally {
-      this.loading = false
+      if (!this.page.disposed) this.action = AuthAction.IDLE
     }
   }
 
   async login(): Promise<void> {
-    if (!this.acceptTerms() || !this.canLogin()) {
+    if (!this.page.visible || !this.acceptTerms() || !this.canLogin()) {
       return
     }
-    this.loading = true
+    this.action = AuthAction.SMS_LOGIN
     this.errorMsg = ''
     try {
       await this.vm.login(this.phone, this.code)
-      this.navigateAfterLogin()
+      if (!this.page.disposed) this.signedIn = true
     } catch (e) {
+      if (this.page.disposed) return
       this.errorMsg = e instanceof Error ? e.message : '登录失败'
     } finally {
-      this.loading = false
+      if (!this.page.disposed) this.action = AuthAction.IDLE
     }
+    this.navigateAfterLogin()
   }
 
   build() {
@@ -330,7 +401,7 @@ struct AuthPage {
           SoftPrimaryButton({
             mood: this.mood,
             label: this.pnvsButtonLabel(),
-            isEnabled: this.pnvsReady && !this.pnvsBusy,
+            isEnabled: this.pnvsReady && this.action === AuthAction.IDLE && !this.signedIn,
             onTap: () => this.oneClickLogin(),
           })
           if (this.pnvsHint.length > 0) {
@@ -340,7 +411,7 @@ struct AuthPage {
               .fontColor(Colors.stone)
               .width('100%')
           }
-          if (!this.showSms) {
+          if (!this.showSms && !this.signedIn) {
             Text('其他手机号 / 验证码登录')
               .fontSize(FontSizes.bodyMedium)
               .fontFamily(Fonts.LATO)
@@ -348,12 +419,13 @@ struct AuthPage {
               .width('100%')
               .textAlign(TextAlign.Center)
               .padding({ top: 4, bottom: 4 })
+              .enabled(this.action === AuthAction.IDLE)
               .onClick(() => {
                 this.showSms = true
               })
           }
 
-          if (this.showSms) {
+          if (this.showSms && !this.signedIn) {
             SoftTextField({
               mood: this.mood,
               label: '手机号',
@@ -393,7 +465,7 @@ struct AuthPage {
 
             SoftPrimaryButton({
               mood: this.mood,
-              label: this.loading ? '登录中…' : '登录 / 注册',
+              label: this.action === AuthAction.SMS_LOGIN ? '登录中…' : '登录 / 注册',
               isEnabled: this.canLogin(),
               onTap: () => this.askAgreement('login'),
             })
@@ -437,6 +509,16 @@ struct AuthPage {
               .fontFamily(Fonts.LATO)
               .fontColor(Colors.error)
               .width('100%')
+            if (this.signedIn) {
+              SoftPrimaryButton({
+                mood: this.mood,
+                label: '重试',
+                isEnabled: this.action === AuthAction.IDLE,
+                onTap: () => finishAction(this.retrySession()),
+              })
+            }
+          } else if (this.action === AuthAction.RESTORE) {
+            LoadingProgress().width(36).height(36).color(this.mood.soft)
           }
         }
         .width('100%')

@@ -1,5 +1,6 @@
 package com.lover.app.core.media
 
+import java.io.IOException
 import java.io.InputStream
 import okhttp3.MediaType
 import okhttp3.RequestBody
@@ -19,8 +20,13 @@ class StreamingRequestBody(
     override fun contentLength(): Long = length
 
     override fun writeTo(sink: BufferedSink) {
-        openStream().use { input ->
-            input.source().use { source -> sink.writeAll(source) }
+        try {
+            openStream().use { input ->
+                input.source().use { source -> sink.writeAll(source) }
+            }
+        } catch (e: RuntimeException) {
+            // URI 授权可能在选择后才失效。OkHttp 异步写流只将 IOException 作为请求失败处理。
+            throw IOException("无法读取所选媒体，请重新选择", e)
         }
     }
 }

@@ -2,7 +2,7 @@
  * Onboarding — aligned with Android OnboardingScreen.
  * 头像可选：空间创建成功后再上传；上传失败不回滚资料。
  */
-import { AppNav } from '../core/nav/AppNav'
+import { AppNav, finishAction, PageScope } from '../core/nav/AppNav'
 import { AppViewModel } from '../core/data/AppViewModel'
 import { CoupleMood, Colors, FontSizes } from '../core/design/Theme'
 import type { MoodPalette } from '../core/design/Theme'
@@ -10,7 +10,6 @@ import { Fonts } from '../core/design/Fonts'
 import { SoftTextField, SoftChip, SoftPrimaryButton, LoverDateField } from '../core/design/SoftInputs'
 import { DateUtils } from '../core/util/DateUtils'
 import { MediaFileInput } from '../core/model/Models'
-import { MediaPicker } from '../core/media/MediaPicker'
 
 @Entry
 @Component
@@ -25,6 +24,31 @@ struct OnboardingPage {
   @State errorMsg: string = ''
   private vm: AppViewModel = AppViewModel.getInstance()
   private avatarFile: MediaFileInput | null = null
+  private page: PageScope = new PageScope()
+  private picking: boolean = false
+  private navigating: boolean = false
+
+  onPageShow(): void {
+    this.page.show()
+    this.checkSession()
+  }
+
+  onPageHide(): void { this.page.hide() }
+  aboutToDisappear(): void { this.page.dispose() }
+
+  private checkSession(): void {
+    if (!this.page.visible || this.navigating || this.loading) return
+    const state = this.vm.data
+    if (state.accessToken && state.user?.id && !state.profileCompleted) return
+    const destination = !state.accessToken ? 'pages/AuthPage' : (state.user?.id ? 'pages/MainPage' : 'pages/Index')
+    this.navigating = true
+    finishAction(AppNav.replaceChecked(destination).then((ok: boolean) => {
+      if (!ok && !this.page.disposed) {
+        this.navigating = false
+        this.errorMsg = '打开页面失败，请重试'
+      }
+    }))
+  }
 
   aboutToAppear(): void {
     if (!this.birthday) {
@@ -35,26 +59,28 @@ struct OnboardingPage {
   }
 
   async pickAvatar(): Promise<void> {
+    if (this.picking || this.loading || !this.page.visible) return
+    this.picking = true
     try {
-      const picked = await this.vm.pickAvatarPicked()
-      if (!picked) {
-        return
-      }
-      const inputs = MediaPicker.toMediaInputs([picked])
-      this.avatarFile = inputs.length > 0 ? inputs[0] : null
-      if (!this.avatarFile) {
-        return
-      }
+      const picked = await this.vm.pickAvatarFile()
+      if (!picked || this.page.disposed) return
+      this.avatarFile = picked
       this.avatarPreview = picked.cachePath.startsWith('file://')
         ? picked.cachePath
         : `file://${picked.cachePath}`
       this.errorMsg = ''
     } catch (e) {
+      if (this.page.disposed) return
       this.errorMsg = e instanceof Error ? e.message : '选图失败'
+    } finally {
+      this.picking = false
     }
   }
 
   async submit(): Promise<void> {
+    if (!this.page.visible || this.loading || this.picking) return
+    this.checkSession()
+    if (this.navigating) return
     this.errorMsg = ''
     if (!this.nickname.trim()) {
       this.errorMsg = '请填写昵称'
@@ -76,12 +102,13 @@ struct OnboardingPage {
         this.avatarFile,
         preview,
       )
-      AppNav.replace('pages/MainPage')
     } catch (e) {
+      if (this.page.disposed) return
       this.errorMsg = e instanceof Error ? e.message : '创建失败'
     } finally {
-      this.loading = false
+      if (!this.page.disposed) this.loading = false
     }
+    this.checkSession()
   }
 
   build() {
@@ -165,7 +192,7 @@ struct OnboardingPage {
             mood: this.mood,
             label: this.loading ? '创建中…' : '完成并进入',
             isEnabled: !this.loading && this.nickname.trim().length > 0,
-            onTap: () => this.submit(),
+            onTap: () => finishAction(this.submit()),
           })
           Blank().height(40)
         }
@@ -227,6 +254,6 @@ struct OnboardingPage {
     .height(96)
     .margin({ top: 28, bottom: 12 })
     .alignSelf(ItemAlign.Center)
-    .onClick(() => this.pickAvatar())
+    .onClick(() => finishAction(this.pickAvatar()))
   }
 }

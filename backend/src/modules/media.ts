@@ -25,6 +25,7 @@ const mediaAssetPart = z.object({
 const assetOrderKeep = z.object({ partId: z.string().uuid() }).strict();
 const assetOrderItem = z.union([assetOrderKeep, mediaAssetPart]);
 
+const mediaCreateKey = z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/).optional();
 const mediaInput = z.object({
   caption: z.string().trim().max(200).default(''),
   mediaDate: dateSchema,
@@ -297,15 +298,26 @@ export function registerMedia(app: FastifyInstance, context: AppContext, auth: A
   });
 
   app.post('/api/media', { preHandler: auth }, async (request, reply) => {
+    const key = mediaCreateKey.parse(request.headers['idempotency-key']);
     const target = await writeSpaceId(context, request.user.id);
     const input = mediaInput.parse(request.body);
-    await assertReadyAssets(
-      context,
-      target.spaceId,
-      input.assets.flatMap((part) => [part.assetId, part.thumbnailAssetId]),
-    );
 
     const mediaItem = await db.transaction(async (client) => {
+      if (key) {
+        // 唯一键让并发重试等待首次事务提交或回滚。重传可能生成不同的资产 ID。
+        const claim = await client.query(
+          `insert into media_create_keys(uploader_id, idempotency_key)
+           values ($1, $2)
+           on conflict (uploader_id, idempotency_key) do nothing`,
+          [request.user.id, key],
+        );
+        if (!claim.rowCount) return null;
+      }
+      await assertReadyAssets(
+        client,
+        target.spaceId,
+        input.assets.flatMap((part) => [part.assetId, part.thumbnailAssetId]),
+      );
       const inserted = await client.query<MediaRow>(
         `insert into media_items(space_id, uploader_id, caption, media_date, ownership, couple_link_id)
          values ($1, $2, $3, $4, $5, $6)
@@ -328,8 +340,27 @@ export function registerMedia(app: FastifyInstance, context: AppContext, auth: A
           [row.id, index, part.type, part.assetId, part.thumbnailAssetId ?? null],
         );
       }
+      if (key) {
+        await client.query(
+          `update media_create_keys set media_item_id = $3
+           where uploader_id = $1 and idempotency_key = $2`,
+          [request.user.id, key, row.id],
+        );
+      }
       return row;
     });
+    if (!mediaItem) {
+      const existing = await db.query<{ media_item_id: string | null }>(
+        `select media_item_id from media_create_keys where uploader_id = $1 and idempotency_key = $2`,
+        [request.user.id, key],
+      );
+      const id = existing.rows[0]?.media_item_id;
+      if (!id) throw notFound('媒体记录不存在');
+      const spaceIds = await readableSpaceIds(context, request.user.id);
+      const item = await findMedia(context, spaceIds, id);
+      if (!item) throw notFound('媒体记录不存在');
+      return reply.code(201).send(item);
+    }
     const hydrated = await hydrateMediaItems(context, [mediaItem]);
     const link = await getActiveCoupleLink(context, request.user.id);
     if (link) {
@@ -421,7 +452,7 @@ export function registerMedia(app: FastifyInstance, context: AppContext, auth: A
           throw badRequest('TOO_MANY_ASSETS', `每条时光最多 ${MAX_MEDIA_ASSETS} 个媒体`);
         }
         await assertReadyAssets(
-          context,
+          context.db,
           target.spaceId,
           input.addAssets.flatMap((part) => [part.assetId, part.thumbnailAssetId]),
         );
@@ -570,7 +601,7 @@ async function applyAssetOrder(
   }
 
   await assertReadyAssets(
-    context,
+    context.db,
     args.spaceId,
     newParts.flatMap((part) => [part.assetId, part.thumbnailAssetId]),
   );
@@ -758,13 +789,13 @@ async function hydrateMediaItems(context: AppContext, rows: MediaRow[]) {
 }
 
 async function assertReadyAssets(
-  context: AppContext,
+  db: DbClient,
   spaceId: string,
   assetIds: Array<string | null | undefined>,
 ) {
   const ids = [...new Set(assetIds.filter((id): id is string => Boolean(id)))];
   if (!ids.length) return;
-  const result = await context.db.query<{ id: string }>(
+  const result = await db.query<{ id: string }>(
     `select id from media_assets where space_id = $1 and status = 'ready' and id = any($2::uuid[])`,
     [spaceId, ids],
   );

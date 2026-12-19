@@ -8,12 +8,19 @@ import coil.memory.MemoryCache
 import com.lover.app.core.network.OkHttpClients
 import com.lover.app.core.push.LoverPush
 import dagger.hilt.android.HiltAndroidApp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 @HiltAndroidApp
 class LoverApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
+        // 厂商 SDK 仍在应用主线程初始化；渠道查询和逐个更新不阻塞首屏。
         LoverPush.prepare(this)
+        CoroutineScope(Dispatchers.IO).launch {
+            LoverPush.disableBadges(this@LoverApplication)
+        }
     }
 
     override fun newImageLoader(): ImageLoader =

@@ -1,7 +1,7 @@
 /**
  * Anniversary compose — Soft form shell aligned with Android.
  */
-import { AppNav, AppDialog, AnniversaryComposeParams } from '../core/nav/AppNav'
+import { AppNav, AppDialog, AnniversaryComposeParams, finishAction, PageScope } from '../core/nav/AppNav'
 import { AppViewModel } from '../core/data/AppViewModel'
 import { CoupleMood, SoleilMood, Colors, FontSizes, Radii } from '../core/design/Theme'
 import type { MoodPalette } from '../core/design/Theme'
@@ -21,6 +21,11 @@ struct AnniversaryComposePage {
   @State errorMsg: string = ''
   private vm: AppViewModel = AppViewModel.getInstance()
   private editId: string = ''
+  private page: PageScope = new PageScope()
+
+  onPageShow(): void { this.page.show() }
+  onPageHide(): void { this.page.hide() }
+  aboutToDisappear(): void { this.page.dispose() }
 
   aboutToAppear(): void {
     this.mood = this.vm.data.linked ? CoupleMood : SoleilMood
@@ -47,7 +52,7 @@ struct AnniversaryComposePage {
           .fontSize(28)
           .fontColor(this.mood.accent)
           .width(40)
-          .onClick(() => AppNav.back())
+          .onClick(() => this.page.back())
         Column({ space: 2 }) {
           Text(this.editId ? '编辑纪念日' : '新建纪念日')
             .fontSize(FontSizes.titleLarge)
@@ -69,7 +74,7 @@ struct AnniversaryComposePage {
           .padding({ left: 12, right: 4, top: 10, bottom: 10 })
           .onClick(() => {
             if (this.title.trim().length > 0 && !this.saving) {
-              this.save()
+              finishAction(this.save())
             }
           })
       }
@@ -148,7 +153,7 @@ struct AnniversaryComposePage {
           mood: this.mood,
           label: this.saving ? '保存中…' : '保存',
           isEnabled: !this.saving && this.title.trim().length > 0,
-          onTap: () => this.save(),
+          onTap: () => finishAction(this.save()),
         })
         if (this.editId) {
           Button('删除此纪念日')
@@ -159,7 +164,7 @@ struct AnniversaryComposePage {
             .border({ width: 1, color: Colors.error })
             .borderRadius(Radii.small)
             .enabled(!this.saving)
-            .onClick(() => this.remove())
+            .onClick(() => finishAction(this.remove()))
         }
       }
       .width('100%')
@@ -172,7 +177,8 @@ struct AnniversaryComposePage {
   }
 
   async save(): Promise<void> {
-    if (this.saving || this.title.trim().length === 0) return
+    if (!this.page.visible || this.saving || this.title.trim().length === 0) return
+    const epoch = this.page.epoch
     this.saving = true
     this.errorMsg = ''
     try {
@@ -181,25 +187,29 @@ struct AnniversaryComposePage {
       } else {
         await this.vm.addAnniversary(this.title, this.date, this.type)
       }
-      AppNav.back()
+      this.page.back(epoch)
     } catch (e) {
+      if (this.page.disposed) return
       this.errorMsg = e instanceof Error ? e.message : '保存失败'
     } finally {
-      this.saving = false
+      if (!this.page.disposed) this.saving = false
     }
   }
 
   async remove(): Promise<void> {
-    const ok = await AppDialog.confirm('确认删除', `删除后无法恢复，确定要删除「${this.title}」吗？`)
-    if (!ok) return
+    if (!this.page.visible || this.saving || !this.editId) return
+    const epoch = this.page.epoch
     this.saving = true
     try {
+      const ok = await AppDialog.confirm('确认删除', `删除后无法恢复，确定要删除「${this.title}」吗？`)
+      if (!ok || !this.page.current(epoch)) return
       await this.vm.deleteAnniversary(this.editId)
-      AppNav.back()
+      this.page.back(epoch)
     } catch (e) {
+      if (this.page.disposed) return
       this.errorMsg = e instanceof Error ? e.message : '删除失败'
     } finally {
-      this.saving = false
+      if (!this.page.disposed) this.saving = false
     }
   }
 }

@@ -9,13 +9,16 @@ import com.lover.app.core.data.AppRepository
 import com.lover.app.core.notice.NoticeStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlin.coroutines.resume
-import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.job
+
+enum class AuthAction { PNVS, SMS_LOGIN, SEND_CODE }
 
 @HiltViewModel
 class AuthViewModel @Inject constructor(
@@ -35,51 +38,48 @@ class AuthViewModel @Inject constructor(
     private val _showSmsFallback = MutableStateFlow(false)
     val showSmsFallback = _showSmsFallback.asStateFlow()
 
-    private val _pnvsBusy = MutableStateFlow(false)
-    val pnvsBusy = _pnvsBusy.asStateFlow()
+    private val _activeAction = MutableStateFlow<AuthAction?>(null)
+    val activeAction = _activeAction.asStateFlow()
 
     private val _pnvsHint = MutableStateFlow<String?>(null)
     val pnvsHint = _pnvsHint.asStateFlow()
 
     private var countdownJob: Job? = null
+    private var authorizationJob: Job? = null
 
     init {
         preparePnvs()
     }
 
-    fun preparePnvs() {
+    private fun preparePnvs() {
         viewModelScope.launch {
             if (!pnvsLoginHelper.isSdkAvailable()) {
                 markPnvsUnavailable("本机号登录需先放入阿里云号码认证 SDK（见 app/libs/README）")
                 return@launch
             }
-            runCatching { repository.fetchPnvsSdkInfo() }
-                .onSuccess { info ->
-                    if (!info.enabled || info.secretInfo.isBlank()) {
-                        markPnvsUnavailable("服务端未开启本机号登录，请检查 PNVS 配置")
-                        return@onSuccess
-                    }
-                    suspendCancellableCoroutine { cont ->
-                        pnvsLoginHelper.prepare(
-                            secretInfo = info.secretInfo,
-                            privacyUrl = info.privacyUrl,
-                            termsUrl = info.termsUrl,
-                            onLog = { Log.i(TAG, it) },
-                        ) { ready ->
-                            if (cont.isActive) cont.resume(ready)
-                        }
-                    }.also { ready ->
-                        _pnvsReady.value = ready
-                        if (ready) {
-                            _pnvsHint.value = null
-                        } else {
-                            markPnvsUnavailable("本机号登录暂不可用，请使用验证码")
-                        }
-                    }
+            try {
+                val info = repository.fetchPnvsSdkInfo()
+                if (!info.enabled || info.secretInfo.isBlank()) {
+                    markPnvsUnavailable("服务端未开启本机号登录，请检查 PNVS 配置")
+                    return@launch
                 }
-                .onFailure {
-                    markPnvsUnavailable("无法获取本机号登录配置，请检查网络与后端")
+                val ready = pnvsLoginHelper.prepare(
+                    secretInfo = info.secretInfo,
+                    privacyUrl = info.privacyUrl,
+                    termsUrl = info.termsUrl,
+                    onLog = { Log.i(TAG, it) },
+                )
+                if (ready) {
+                    _pnvsReady.value = true
+                    _pnvsHint.value = null
+                } else {
+                    markPnvsUnavailable("本机号登录暂不可用，请使用验证码")
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                markPnvsUnavailable("本机号登录暂不可用，请使用验证码")
+            }
         }
     }
 
@@ -94,49 +94,28 @@ class AuthViewModel @Inject constructor(
     }
 
     fun oneClickLogin(activity: Activity) {
-        if (_pnvsBusy.value) return
-        viewModelScope.launch {
-            _message.value = null
-            _pnvsBusy.value = true
-            noticeStore.clear()
-            val tokenResult = suspendCancellableCoroutine { cont ->
-                pnvsLoginHelper.getLoginToken(
-                    activity = activity,
-                    onLog = { Log.i(TAG, it) },
-                ) { result ->
-                    if (cont.isActive) cont.resume(result)
-                }
+        if (!_pnvsReady.value) return
+        runAction(AuthAction.PNVS) {
+            authorizationJob = currentCoroutineContext().job
+            val token = try {
+                pnvsLoginHelper.getLoginToken(activity, onLog = { Log.i(TAG, it) })
+            } finally {
+                authorizationJob = null
             }
-            tokenResult
-                .onSuccess { token ->
-                    runCatching { repository.loginWithPnvsToken(token) }
-                        .onFailure {
-                            _message.value = it.message
-                            _showSmsFallback.value = true
-                        }
-                }
-                .onFailure {
-                    val msg = it.message.orEmpty()
-                    if (!msg.contains("取消")) {
-                        _message.value = msg.ifBlank { "本机号登录失败，请使用短信验证码" }
-                    }
-                    _showSmsFallback.value = true
-                }
-            _pnvsBusy.value = false
+            repository.loginWithPnvsToken(token)
         }
+    }
+
+    fun cancelAuthorization() {
+        authorizationJob?.cancel()
     }
 
     fun sendCode(phone: String) {
         if (_cooldownSeconds.value > 0) return
-        viewModelScope.launch {
-            _message.value = null
-            runCatching { repository.sendSms(phone.trim()) }
-                .onSuccess { response ->
-                    noticeStore.info("验证码已发送")
-                    val seconds = response.cooldownSeconds.takeIf { it > 0 } ?: 60
-                    startCooldown(seconds)
-                }
-                .onFailure { _message.value = it.message }
+        runAction(AuthAction.SEND_CODE) {
+            val response = repository.sendSms(phone.trim())
+            noticeStore.info("验证码已发送")
+            startCooldown(response.cooldownSeconds.takeIf { it > 0 } ?: 60)
         }
     }
 
@@ -151,11 +130,29 @@ class AuthViewModel @Inject constructor(
         }
     }
 
-    fun login(phone: String, code: String) = viewModelScope.launch {
-        _message.value = null
-        noticeStore.clear()
-        runCatching { repository.login(phone.trim(), code.trim()) }
-            .onFailure { _message.value = it.message }
+    fun login(phone: String, code: String) {
+        runAction(AuthAction.SMS_LOGIN) { repository.login(phone.trim(), code.trim()) }
+    }
+
+    private fun runAction(action: AuthAction, block: suspend () -> Unit) {
+        viewModelScope.launch {
+            if (!_activeAction.compareAndSet(null, action)) return@launch
+            try {
+                _message.value = null
+                if (action != AuthAction.SEND_CODE) noticeStore.clear()
+                block()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (action == AuthAction.PNVS) {
+                    _showSmsFallback.value = true
+                    if (error.message?.contains("取消") == true) return@launch
+                }
+                _message.value = error.message?.takeIf { it.isNotBlank() } ?: "操作失败，请稍后重试"
+            } finally {
+                _activeAction.value = null
+            }
+        }
     }
 
     companion object {

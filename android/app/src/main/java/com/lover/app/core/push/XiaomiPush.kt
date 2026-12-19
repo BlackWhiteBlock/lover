@@ -18,21 +18,16 @@ object XiaomiPush {
             Log.i(TAG, "未配置 XIAOMI_APP_ID 或 XIAOMI_APP_KEY，跳过小米推送")
             return ""
         }
-        return try {
+        return pushCall("小米注册") {
             MiPushClient.registerPush(context.applicationContext, appId, appKey)
             currentId(context)
-        } catch (error: Exception) {
-            Log.i(TAG, "小米注册失败 ${error.message}")
-            ""
-        }
+        }.orEmpty()
     }
 
     fun currentId(context: Context): String =
-        try {
+        pushCall("小米获取推送标识") {
             MiPushClient.getRegId(context.applicationContext).orEmpty()
-        } catch (_: Exception) {
-            ""
-        }
+        }.orEmpty()
 }
 
 class XiaomiPushReceiver : PushMessageReceiver() {

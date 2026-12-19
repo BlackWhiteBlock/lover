@@ -4,11 +4,13 @@ import com.lover.app.core.model.*
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
+import retrofit2.http.Header
 import retrofit2.http.PATCH
 import retrofit2.http.Path
 import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Query
+import retrofit2.http.Tag
 
 /**
  * Lover backend contract. All routes intentionally live here so a backend can
@@ -37,7 +39,7 @@ interface ApiService {
     suspend fun refresh(@Body request: RefreshRequest): TokenResponse
 
     @POST("api/auth/logout")
-    suspend fun logout(): OkResponse
+    suspend fun logout(@Tag fence: SessionFence): OkResponse
 
     @POST("api/account/phone/current/code")
     suspend fun sendCurrentPhoneCode(): SendSmsResponse
@@ -52,19 +54,19 @@ interface ApiService {
     suspend fun changePhone(@Body request: ChangePhoneRequest): PatchMeResponse
 
     @POST("api/account/deletion")
-    suspend fun deleteAccount(@Body request: DeleteAccountRequest): OkResponse
+    suspend fun deleteAccount(@Body request: DeleteAccountRequest, @Tag fence: SessionFence): OkResponse
 
     @PUT("api/push/device")
-    suspend fun registerPushDevice(@Body request: RegisterPushRequest): OkResponse
+    suspend fun registerPushDevice(@Body request: RegisterPushRequest, @Tag fence: SessionFence): OkResponse
 
     @POST("api/push/device/unregister")
-    suspend fun unregisterPushDevice(@Body request: UnregisterPushRequest): OkResponse
+    suspend fun unregisterPushDevice(@Body request: UnregisterPushRequest, @Tag fence: SessionFence): OkResponse
 
     @GET("api/me")
     suspend fun me(): MeResponse
 
     @PATCH("api/me")
-    suspend fun patchMe(@Body request: PatchMeRequest): PatchMeResponse
+    suspend fun patchMe(@Body request: PatchMeRequest, @Tag fence: SessionFence): PatchMeResponse
 
     @GET("api/couple-space")
     suspend fun coupleSpace(): CoupleSpace
@@ -103,10 +105,10 @@ interface ApiService {
     suspend fun dailyQuote(): DailyQuote
 
     @POST("api/media-assets/token")
-    suspend fun assetToken(@Body request: TokenAssetRequest): TokenAssetResponse
+    suspend fun assetToken(@Body request: TokenAssetRequest, @Tag fence: SessionFence): TokenAssetResponse
 
     @POST("api/media-assets/complete")
-    suspend fun completeAsset(@Body request: AssetRequest): CompleteAssetResponse
+    suspend fun completeAsset(@Body request: AssetRequest, @Tag fence: SessionFence): CompleteAssetResponse
 
     @POST("api/media-assets/{assetId}/sign")
     suspend fun signAsset(
@@ -143,16 +145,20 @@ interface ApiService {
     suspend fun markMediaReadBatch(@Body request: MarkMediaReadRequest): MediaUnreadSummary
 
     @POST("api/media")
-    suspend fun createMedia(@Body request: CreateMediaRequest): MediaItem
+    suspend fun createMedia(
+        @Body request: CreateMediaRequest,
+        @Header("Idempotency-Key") requestId: String,
+        @Tag fence: SessionFence,
+    ): MediaItem
 
     @GET("api/media/{id}")
     suspend fun mediaDetail(@Path("id") id: String): MediaItem
 
     @PATCH("api/media/{id}")
-    suspend fun updateMedia(@Path("id") id: String, @Body request: UpdateMediaRequest): MediaItem
+    suspend fun updateMedia(@Path("id") id: String, @Body request: UpdateMediaRequest, @Tag fence: SessionFence): MediaItem
 
     @DELETE("api/media/{id}")
-    suspend fun deleteMedia(@Path("id") id: String): OkResponse
+    suspend fun deleteMedia(@Path("id") id: String, @Tag fence: SessionFence): OkResponse
 
     @POST("api/anniversaries")
     suspend fun createAnniversary(@Body request: CreateAnniversaryRequest): Anniversary

@@ -18,12 +18,9 @@ object HuaweiPush {
             return ""
         }
         return withContext(Dispatchers.IO) {
-            try {
+            pushCall("华为获取推送标识") {
                 HmsInstanceId.getInstance(context).getToken(appId, "HCM").orEmpty()
-            } catch (error: Exception) {
-                Log.i(TAG, "华为 token 失败 ${error.message}")
-                ""
-            }
+            }.orEmpty()
         }
     }
 }

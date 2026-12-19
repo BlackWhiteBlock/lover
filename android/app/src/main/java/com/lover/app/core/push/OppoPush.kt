@@ -10,10 +10,8 @@ object OppoPush {
     private const val TAG = "LoverPush"
 
     fun init(context: Context) {
-        try {
+        pushCall("OPPO 初始化") {
             HeytapPushManager.init(context.applicationContext, BuildConfig.DEBUG)
-        } catch (error: Exception) {
-            Log.i(TAG, "OPPO 初始化失败 ${error.message}")
         }
     }
 
@@ -25,7 +23,7 @@ object OppoPush {
             return ""
         }
         val app = context.applicationContext
-        return try {
+        return pushCall("OPPO 注册") {
             init(app)
             if (!HeytapPushManager.isSupportPush(app)) {
                 Log.i(TAG, "这台手机不支持 OPPO 推送")
@@ -33,18 +31,13 @@ object OppoPush {
             }
             HeytapPushManager.register(app, appKey, appSecret, OppoCallback)
             currentId()
-        } catch (error: Exception) {
-            Log.i(TAG, "OPPO 注册失败 ${error.message}")
-            ""
-        }
+        }.orEmpty()
     }
 
     fun currentId(): String =
-        try {
+        pushCall("OPPO 获取推送标识") {
             HeytapPushManager.getRegisterID().orEmpty()
-        } catch (_: Exception) {
-            ""
-        }
+        }.orEmpty()
 }
 
 private object OppoCallback : ICallBackResultService {
