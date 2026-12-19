@@ -919,6 +919,8 @@ private fun OutingMemoryContent(
                             if (!canEdit() || picker.merging || index !in cells.indices) return@ReorderableMediaDraftGrid
                             cells = cells.toMutableList().also { it.removeAt(index) }
                         },
+                        duplicateKeys = picker.duplicateKeys,
+                        duplicateFlashToken = picker.duplicateFlashToken,
                     )
                     if (cells.size > 1) {
                         Text(

@@ -3,9 +3,11 @@ package com.lover.app.feature.main
 import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -92,7 +95,18 @@ internal fun rememberMediaPicker(
     }
 }
 
-internal data class MediaCellPicker(val merging: Boolean, val launch: () -> Unit)
+internal data class MediaCellPicker(
+    val merging: Boolean,
+    val duplicateKeys: Set<String> = emptySet(),
+    val duplicateFlashToken: Int = 0,
+    val launch: () -> Unit,
+)
+
+internal data class LocalMediaMergeResult(
+    val cells: List<MediaDraftCell>,
+    val skipped: Int,
+    val duplicateKeys: Set<String>,
+)
 
 /** 编辑和补记共用同一套判重流程。长耗时读取返回时只允许提交给原来那一版网格。 */
 @Composable
@@ -105,6 +119,8 @@ internal fun rememberMediaCellPicker(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var merging by remember { mutableStateOf(false) }
+    var duplicateKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var duplicateFlashToken by remember { mutableIntStateOf(0) }
     val latestCells by rememberUpdatedState(cells)
     val canEdit by rememberUpdatedState(enabled)
     val launch = rememberMediaPicker(ComposerMaxMediaPick - cells.size, onNotice) { incoming ->
@@ -118,16 +134,20 @@ internal fun rememberMediaCellPicker(
                     }
                 }
                 if (!canEdit() || latestCells !== cells) return@launch
-                result.onSuccess { (next, skipped) ->
-                    onChange(next)
-                    duplicateMediaNotice(skipped)?.let(onNotice)
+                result.onSuccess { merged ->
+                    onChange(merged.cells)
+                    if (merged.duplicateKeys.isNotEmpty()) {
+                        duplicateKeys = merged.duplicateKeys
+                        duplicateFlashToken += 1
+                    }
+                    duplicateMediaNotice(merged.skipped)?.let(onNotice)
                 }.onFailure { onNotice("无法读取所选照片或视频，请重新选择") }
             } finally {
                 merging = false
             }
         }
     }
-    return MediaCellPicker(merging) { if (!merging && canEdit()) launch() }
+    return MediaCellPicker(merging, duplicateKeys, duplicateFlashToken) { if (!merging && canEdit()) launch() }
 }
 
 internal fun mergeLocalMediaCells(
@@ -135,7 +155,7 @@ internal fun mergeLocalMediaCells(
     cells: List<MediaDraftCell>,
     incoming: List<Uri>,
     limit: Int,
-): Pair<List<MediaDraftCell>, Int> {
+): LocalMediaMergeResult {
     val locals = cells.filterIsInstance<MediaDraftCell.Local>()
     val merged = mergeMediaPicks(
         context, locals.map { it.uri }, locals.map { it.identity }, incoming, limit - cells.size + locals.size,
@@ -143,7 +163,8 @@ internal fun mergeLocalMediaCells(
     val added = (locals.size until merged.uris.size).map { index ->
         MediaDraftCell.Local(merged.uris[index], merged.identities[index])
     }
-    return (cells + added) to merged.skipped
+    val duplicateKeys = merged.duplicateUris.map { MediaDraftCell.Local(it).key }.toSet()
+    return LocalMediaMergeResult(cells + added, merged.skipped, duplicateKeys)
 }
 
 internal sealed class MediaDraftCell {
@@ -188,6 +209,8 @@ internal fun ReorderableMediaDraftGrid(
     canRemoveAt: (index: Int) -> Boolean,
     onRemoveAt: (index: Int) -> Unit,
     flagged: Set<Int> = emptySet(),
+    duplicateKeys: Set<String> = emptySet(),
+    duplicateFlashToken: Int = 0,
 ) {
     if (cells.isEmpty()) return
 
@@ -237,20 +260,36 @@ internal fun ReorderableMediaDraftGrid(
                         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                         label = "mediaDragScale",
                     )
+                    val isDuplicate = duplicateFlashToken > 0 && cell.key in duplicateKeys
+                    val flashProgress = remember(cell.key) { Animatable(0f) }
+                    LaunchedEffect(duplicateFlashToken, isDuplicate) {
+                        if (isDuplicate) {
+                            flashProgress.snapTo(0f)
+                            repeat(2) {
+                                flashProgress.animateTo(1f, tween(durationMillis = 180))
+                                flashProgress.animateTo(0f, tween(durationMillis = 200))
+                            }
+                        } else {
+                            flashProgress.snapTo(0f)
+                        }
+                    }
+                    val flash = flashProgress.value
+                    val accent = LocalMood.current.accent
                     val overLimit = index in flagged
+                    val effectiveScale = if (isDragging) scale else 1f + flash * 0.03f
                     Box(
                         modifier = Modifier
                             .aspectRatio(1f)
                             .then(
-                                if (overLimit) {
-                                    Modifier.border(2.dp, Color(0xFFE25C5C), RoundedCornerShape(16.dp))
-                                } else {
-                                    Modifier
+                                when {
+                                    overLimit -> Modifier.border(2.dp, Color(0xFFE25C5C), RoundedCornerShape(16.dp))
+                                    flash > 0.01f -> Modifier.border(2.5.dp, accent.copy(alpha = flash), RoundedCornerShape(16.dp))
+                                    else -> Modifier
                                 },
                             )
                             .graphicsLayer {
-                                scaleX = scale
-                                scaleY = scale
+                                scaleX = effectiveScale
+                                scaleY = effectiveScale
                                 alpha = if (draggingKey != null && !isDragging) 0.72f else 1f
                             }
                             .clip(RoundedCornerShape(16.dp))
@@ -322,6 +361,13 @@ internal fun ReorderableMediaDraftGrid(
                                     .align(Alignment.Center)
                                     .background(Color(0xCCE25C5C), RoundedCornerShape(6.dp))
                                     .padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                        if (flash > 0.01f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(accent.copy(alpha = flash * 0.32f)),
                             )
                         }
                         Text(

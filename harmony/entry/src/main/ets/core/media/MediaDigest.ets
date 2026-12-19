@@ -7,14 +7,12 @@ import { MediaFileAccess } from './MediaFileAccess'
 export class MediaAppendResult {
   files: MediaFileInput[] = []
   skipped: number = 0
+  duplicateIds: string[] = []
 }
 
 export function duplicateMediaNotice(skipped: number): string {
-  if (skipped === 1) {
-    return '这张照片或视频已经添加过了'
-  }
-  if (skipped > 1) {
-    return `有 ${skipped} 项已经添加过，没有重复加入`
+  if (skipped > 0) {
+    return `已过滤本次添加中重复的照片或视频（共${skipped}项）`
   }
   return ''
 }
@@ -33,6 +31,7 @@ export function mediaMatches(left: MediaFileInput, right: MediaFileInput): boole
 export function appendUniqueMedia(existing: MediaFileInput[], incoming: MediaFileInput[], limit: number): MediaAppendResult {
   const result = new MediaAppendResult()
   const kept: MediaFileInput[] = []
+  const dupSet: Set<string> = new Set()
   for (let i = 0; i < existing.length; i++) {
     kept.push(existing[i])
   }
@@ -40,14 +39,19 @@ export function appendUniqueMedia(existing: MediaFileInput[], incoming: MediaFil
     const next = incoming[i]
     let duplicate = false
     let shared = false
+    let matchedId = ''
     for (let j = 0; j < kept.length; j++) {
       if (kept[j].cachePath === next.cachePath && next.cachePath.length > 0) {
         shared = true
         duplicate = true
+        matchedId = kept[j].draftId
         break
       }
       if (mediaMatches(kept[j], next)) {
         duplicate = true
+        if (matchedId.length === 0) {
+          matchedId = kept[j].draftId
+        }
       }
     }
     if (duplicate || kept.length >= limit) {
@@ -56,12 +60,16 @@ export function appendUniqueMedia(existing: MediaFileInput[], incoming: MediaFil
       }
       if (duplicate) {
         result.skipped += 1
+        if (matchedId.length > 0) {
+          dupSet.add(matchedId)
+        }
       }
       continue
     }
     kept.push(next)
   }
   result.files = kept
+  dupSet.forEach((id: string) => result.duplicateIds.push(id))
   return result
 }
 

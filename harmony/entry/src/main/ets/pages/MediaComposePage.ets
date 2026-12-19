@@ -41,6 +41,9 @@ struct MediaComposePage {
   @State sameDayCaption: string = ''
   @State sameDayCount: number = 0
   @State problemId: string = ''
+  @State duplicateIds: string[] = []
+  @State duplicateFlashOn: boolean = false
+  private duplicateFlashTimer: number = -1
   @State notice: string = ''
   @State noticeKind: NoticeKind = 'info'
   private owner: string = ''
@@ -104,6 +107,39 @@ struct MediaComposePage {
       clearTimeout(this.noticeTimer)
       this.noticeTimer = -1
     }
+    this.clearDuplicateFlash()
+  }
+
+  private isDuplicateFlashing(id: string): boolean {
+    return this.duplicateFlashOn && this.duplicateIds.includes(id)
+  }
+
+  private clearDuplicateFlash(): void {
+    if (this.duplicateFlashTimer >= 0) {
+      clearTimeout(this.duplicateFlashTimer)
+      this.duplicateFlashTimer = -1
+    }
+    this.duplicateFlashOn = false
+    this.duplicateIds = []
+  }
+
+  private triggerDuplicateFlash(ids: string[]): void {
+    this.clearDuplicateFlash()
+    if (ids.length === 0) {
+      return
+    }
+    this.duplicateIds = ids
+    let step = 0
+    const tick = (): void => {
+      if (!this.current() || step >= 4) {
+        this.clearDuplicateFlash()
+        return
+      }
+      this.duplicateFlashOn = step % 2 === 0
+      step += 1
+      this.duplicateFlashTimer = setTimeout(tick, step % 2 === 1 ? 180 : 200)
+    }
+    tick()
   }
 
   onBackPress(): boolean {
@@ -301,13 +337,27 @@ struct MediaComposePage {
                         .backgroundColor('rgba(255,255,255,0.92)')
                         .position({ x: '32%', y: '42%' })
                     }
+                    if (this.duplicateIds.includes(item.draftId)) {
+                      Column()
+                        .width('100%')
+                        .height('100%')
+                        .borderRadius(16)
+                        .backgroundColor(this.mood.accent)
+                        .opacity(this.duplicateFlashOn ? 0.32 : 0)
+                        .animation({ duration: 160, curve: Curve.EaseInOut })
+                        .hitTestBehavior(HitTestMode.None)
+                    }
                   }
                   .width('100%')
                   .aspectRatio(1)
                   .clip(true)
+                  .scale(this.isDuplicateFlashing(item.draftId) ? { x: 1.03, y: 1.03 } : { x: 1, y: 1 })
+                  .animation({ duration: 160, curve: Curve.EaseInOut })
                   .border(this.problemId.length > 0 && this.problemId === item.draftId
                     ? { width: 2, color: '#E25C5C', radius: 16 }
-                    : { width: 0, color: '#00000000', radius: 16 })
+                    : (this.isDuplicateFlashing(item.draftId)
+                      ? { width: 2.5, color: this.mood.accent, radius: 16 }
+                      : { width: 0, color: '#00000000', radius: 16 }))
                 }
               }, (item: MediaFileInput) => item.draftId.length > 0 ? item.draftId : item.fileName)
             }
@@ -679,6 +729,9 @@ struct MediaComposePage {
         return
       }
       const merged = appendUniqueMedia(before, inputs, MAX_MEDIA_PICK)
+      if (merged.duplicateIds.length > 0) {
+        this.triggerDuplicateFlash(merged.duplicateIds)
+      }
       const notice = picker.warning || duplicateMediaNotice(merged.skipped)
       if (notice.length > 0) {
         this.showNotice(notice)

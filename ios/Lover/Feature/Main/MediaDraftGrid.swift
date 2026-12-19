@@ -28,20 +28,37 @@ enum MediaDraftCell: Identifiable {
 /// 对齐安卓 `ComposerMaxMediaPick`。
 let mediaDraftMaxCount = 20
 
+struct MediaDraftMergeOutcome {
+    let cells: [MediaDraftCell]
+    let skipped: Int
+    let duplicateIDs: Set<String>
+}
+
 enum MediaDraftOrdering {
-    static func merging(_ cells: [MediaDraftCell], picks: [PickedMedia], deduplicate: Bool) -> [MediaDraftCell] {
+    static func merge(_ cells: [MediaDraftCell], picks: [PickedMedia], deduplicate: Bool) -> MediaDraftMergeOutcome {
         var result = cells
-        var kept = cells.compactMap { cell -> PickedMedia? in
-            if case .local(let pick) = cell { return pick }
+        var kept: [(id: String, pick: PickedMedia)] = cells.compactMap { cell in
+            if case .local(let pick) = cell { return (cell.id, pick) }
             return nil
         }
+        var skipped = 0
+        var duplicateIDs: Set<String> = []
         for pick in picks {
             guard result.count < mediaDraftMaxCount else { break }
-            if deduplicate && kept.contains(where: { $0.matchesSelection(of: pick) }) { continue }
-            result.append(.local(pick))
-            kept.append(pick)
+            if deduplicate, let match = kept.first(where: { $0.pick.matchesSelection(of: pick) }) {
+                skipped += 1
+                duplicateIDs.insert(match.id)
+                continue
+            }
+            let cell = MediaDraftCell.local(pick)
+            result.append(cell)
+            kept.append((cell.id, pick))
         }
-        return result
+        return MediaDraftMergeOutcome(cells: result, skipped: skipped, duplicateIDs: duplicateIDs)
+    }
+
+    static func merging(_ cells: [MediaDraftCell], picks: [PickedMedia], deduplicate: Bool) -> [MediaDraftCell] {
+        merge(cells, picks: picks, deduplicate: deduplicate).cells
     }
 
     @discardableResult
@@ -69,7 +86,10 @@ struct MediaDraftGrid: View {
     /// 对齐安卓 canRemoveAt：remote 项至少保留一张（创建页全部可删，传 false）。
     var keepAtLeastOne = true
     var problemIndex: Int? = nil
+    var duplicateIDs: Set<String> = []
+    var duplicateFlashToken: Int = 0
     @State private var previewItem: DraftPreviewItem?
+    @State private var duplicateFlashOn = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragActiveArmed = false
     private var dragActive: Bool { dragActiveArmed && draggedID != nil }
@@ -124,6 +144,27 @@ struct MediaDraftGrid: View {
         }
         .onPreferenceChange(MediaCellFrames.self) { cellFrames = $0 }
         .onDisappear { clearDrag() }
+        .task(id: duplicateFlashToken) {
+            guard duplicateFlashToken > 0, !duplicateIDs.isEmpty else {
+                duplicateFlashOn = false
+                return
+            }
+            if reduceMotion {
+                duplicateFlashOn = true
+                try? await Task.sleep(for: .milliseconds(500))
+                duplicateFlashOn = false
+                return
+            }
+            for _ in 0..<2 {
+                guard !Task.isCancelled else { break }
+                duplicateFlashOn = true
+                try? await Task.sleep(for: .milliseconds(180))
+                guard !Task.isCancelled else { break }
+                duplicateFlashOn = false
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            duplicateFlashOn = false
+        }
         .fullScreenCover(item: $previewItem) { item in
             DraftPreviewView(item: item)
         }
@@ -180,9 +221,18 @@ struct MediaDraftGrid: View {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(Color(red: 0.89, green: 0.36, blue: 0.36), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                } else if duplicateIDs.contains(cell.id) {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(mood.accent.opacity(duplicateFlashOn ? 0.32 : 0))
+                        .allowsHitTesting(false)
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(mood.accent.opacity(duplicateFlashOn ? 1 : 0), lineWidth: 2.5)
+                        .allowsHitTesting(false)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .scaleEffect(duplicateFlashOn && duplicateIDs.contains(cell.id) && problemIndex != index ? 1.03 : 1.0)
+            .animation(.easeInOut(duration: 0.16), value: duplicateFlashOn)
             .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
@@ -371,6 +421,7 @@ struct MediaPickEmptyCard: View {
     @Binding var cells: [MediaDraftCell]
     @Binding var importing: Bool
     var deduplicate = true
+    var onDuplicates: (Set<String>) -> Void = { _ in }
     @State private var pickerItems: [PhotosPickerItem] = []
 
     var body: some View {
@@ -409,7 +460,14 @@ struct MediaPickEmptyCard: View {
             guard !pickerItems.isEmpty else { return }
             importing = true
             defer { importing = false }
-            await appendPickedMedia(pickerItems, into: $cells, reset: $pickerItems, deduplicate: deduplicate, notices: notices)
+            await appendPickedMedia(
+                pickerItems,
+                into: $cells,
+                reset: $pickerItems,
+                deduplicate: deduplicate,
+                notices: notices,
+                onDuplicates: onDuplicates
+            )
         }
     }
 }
@@ -421,6 +479,7 @@ struct MediaAddButton: View {
     @Binding var cells: [MediaDraftCell]
     @Binding var importing: Bool
     var deduplicate = true
+    var onDuplicates: (Set<String>) -> Void = { _ in }
     @State private var pickerItems: [PhotosPickerItem] = []
 
     private var remaining: Int { max(0, mediaDraftMaxCount - cells.count) }
@@ -444,7 +503,14 @@ struct MediaAddButton: View {
                 guard !pickerItems.isEmpty else { return }
                 importing = true
                 defer { importing = false }
-                await appendPickedMedia(pickerItems, into: $cells, reset: $pickerItems, deduplicate: deduplicate, notices: notices)
+                await appendPickedMedia(
+                    pickerItems,
+                    into: $cells,
+                    reset: $pickerItems,
+                    deduplicate: deduplicate,
+                    notices: notices,
+                    onDuplicates: onDuplicates
+                )
             }
         }
     }
@@ -457,20 +523,22 @@ private func appendPickedMedia(
     into cells: Binding<[MediaDraftCell]>,
     reset: Binding<[PhotosPickerItem]>,
     deduplicate: Bool,
-    notices: NoticeCenter
+    notices: NoticeCenter,
+    onDuplicates: (Set<String>) -> Void = { _ in }
 ) async {
     guard !items.isEmpty else { return }
     let (loaded, failure) = await GalleryFile.load(items)
     guard !Task.isCancelled else { return }
-    let skipped = duplicateCount(in: cells.wrappedValue, picks: loaded, deduplicate: deduplicate)
-    cells.wrappedValue = MediaDraftOrdering.merging(cells.wrappedValue, picks: loaded, deduplicate: deduplicate)
+    let outcome = MediaDraftOrdering.merge(cells.wrappedValue, picks: loaded, deduplicate: deduplicate)
+    cells.wrappedValue = outcome.cells
     reset.wrappedValue = []
+    if !outcome.duplicateIDs.isEmpty {
+        onDuplicates(outcome.duplicateIDs)
+    }
     if let failure {
         notices.error(failure)
-    } else if skipped == 1 {
-        notices.info("这张照片或视频已经添加过了")
-    } else if skipped > 1 {
-        notices.info("有 \(skipped) 项已经添加过，没有重复加入")
+    } else if outcome.skipped > 0 {
+        notices.info("已过滤本次添加中重复的照片或视频（共\(outcome.skipped)项）")
     }
 }
 

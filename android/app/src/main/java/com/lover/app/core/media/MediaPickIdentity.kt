@@ -34,11 +34,11 @@ data class MediaMergeResult(
     val uris: List<Uri>,
     val identities: List<MediaPickIdentity>,
     val skipped: Int,
+    val duplicateUris: Set<Uri> = emptySet(),
 )
 
 fun duplicateMediaNotice(skipped: Int): String? = when {
-    skipped == 1 -> "这张照片或视频已经添加过了"
-    skipped > 1 -> "有 $skipped 项已经添加过，没有重复加入"
+    skipped > 0 -> "已过滤本次添加中重复的照片或视频（共${skipped}项）"
     else -> null
 }
 
@@ -83,21 +83,32 @@ fun mergeMediaPicks(
         mediaPickIdentity(context, uri, existingIdentities.getOrElse(index) { MediaPickIdentity() })
     }.toMutableList()
     var skipped = 0
+    val duplicateUris = linkedSetOf<Uri>()
     for (uri in incoming) {
         if (uris.size >= limit) break
-        if (uri in uris || identities.any { it.source == uri.toString() && it.source.isNotBlank() }) {
+        val sameUriIndex = uris.indexOf(uri)
+        if (sameUriIndex >= 0) {
             skipped += 1
+            duplicateUris += uris[sameUriIndex]
+            continue
+        }
+        val sameSourceIndex = identities.indexOfFirst { it.source == uri.toString() && it.source.isNotBlank() }
+        if (sameSourceIndex >= 0) {
+            skipped += 1
+            duplicateUris += uris[sameSourceIndex]
             continue
         }
         val identity = mediaPickIdentity(context, uri)
-        if (identities.any { it.matches(identity) }) {
+        val sameIdentityIndex = identities.indexOfFirst { it.matches(identity) }
+        if (sameIdentityIndex >= 0) {
             skipped += 1
+            duplicateUris += uris[sameIdentityIndex]
             continue
         }
         uris += uri
         identities += identity
     }
-    return MediaMergeResult(uris, identities, skipped)
+    return MediaMergeResult(uris, identities, skipped, duplicateUris)
 }
 
 internal fun openMediaStream(context: Context, uri: Uri): InputStream {

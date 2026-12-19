@@ -136,6 +136,9 @@ struct OutingPage {
   @State date: string = ''
   @State caption: string = ''
   @State cells: MemoryCell[] = []
+  @State duplicateIds: string[] = []
+  @State duplicateFlashOn: boolean = false
+  private duplicateFlashTimer: number = -1
   @State picking: boolean = false
   @State imageUrl: string = ''
   @State memoryPhotoLoaded: boolean = false
@@ -186,6 +189,39 @@ struct OutingPage {
       clearTimeout(this.messageTimer)
       this.messageTimer = -1
     }
+    this.clearDuplicateFlash()
+  }
+
+  private isDuplicateFlashing(id: string): boolean {
+    return this.duplicateFlashOn && this.duplicateIds.includes(id)
+  }
+
+  private clearDuplicateFlash(): void {
+    if (this.duplicateFlashTimer >= 0) {
+      clearTimeout(this.duplicateFlashTimer)
+      this.duplicateFlashTimer = -1
+    }
+    this.duplicateFlashOn = false
+    this.duplicateIds = []
+  }
+
+  private triggerDuplicateFlash(ids: string[]): void {
+    this.clearDuplicateFlash()
+    if (ids.length === 0) {
+      return
+    }
+    this.duplicateIds = ids
+    let step = 0
+    const tick = (): void => {
+      if (!this.current() || step >= 4) {
+        this.clearDuplicateFlash()
+        return
+      }
+      this.duplicateFlashOn = step % 2 === 0
+      step += 1
+      this.duplicateFlashTimer = setTimeout(tick, step % 2 === 1 ? 180 : 200)
+    }
+    tick()
   }
 
   private current(): boolean {
@@ -1499,10 +1535,25 @@ struct OutingPage {
                       .borderRadius(6)
                       .backgroundColor(this.mood.soft)
                       .position({ x: 6, y: '78%' })
+                    if (this.duplicateIds.includes(cell.id)) {
+                      Column()
+                        .width('100%')
+                        .height('100%')
+                        .borderRadius(16)
+                        .backgroundColor(this.mood.accent)
+                        .opacity(this.duplicateFlashOn ? 0.32 : 0)
+                        .animation({ duration: 160, curve: Curve.EaseInOut })
+                        .hitTestBehavior(HitTestMode.None)
+                    }
                   }
                   .width('100%')
                   .aspectRatio(1)
                   .clip(true)
+                  .scale(this.isDuplicateFlashing(cell.id) ? { x: 1.03, y: 1.03 } : { x: 1, y: 1 })
+                  .animation({ duration: 160, curve: Curve.EaseInOut })
+                  .border(this.isDuplicateFlashing(cell.id)
+                    ? { width: 2.5, color: this.mood.accent, radius: 16 }
+                    : { width: 0, color: '#00000000', radius: 16 })
                 }
               }, (cell: MemoryCell) => cell.id)
             }
@@ -2510,6 +2561,9 @@ struct OutingPage {
           next.push(cell)
         }
         this.cells = next
+        if (merged.duplicateIds.length > 0) {
+          this.triggerDuplicateFlash(merged.duplicateIds)
+        }
         const notice = picker.warning || duplicateMediaNotice(merged.skipped)
         if (notice.length > 0) {
           this.showBanner(notice, 'info')

@@ -330,6 +330,8 @@ fun MediaComposeScreen(
     var sameDay by remember { mutableStateOf<SameDayPrompt?>(null) }
     var errorText by remember { mutableStateOf<String?>(null) }
     var flagged by remember { mutableStateOf(setOf<Int>()) }
+    var duplicateKeys by remember { mutableStateOf(setOf<String>()) }
+    var duplicateFlashToken by remember { mutableStateOf(0) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val remaining = (ComposerMaxMediaPick - uris.size).coerceAtLeast(0)
@@ -450,6 +452,10 @@ fun MediaComposeScreen(
                     identities = merged.identities
                     errorText = null
                     flagged = emptySet()
+                    if (merged.duplicateUris.isNotEmpty()) {
+                        duplicateKeys = merged.duplicateUris.map { MediaDraftCell.Local(it).key }.toSet()
+                        duplicateFlashToken += 1
+                    }
                     duplicateMediaNotice(merged.skipped)?.let(onNotice)
                     if (taken != null && !dateEdited) date = taken.toString()
                 }.onFailure { report("无法读取所选照片或视频，请重新选择") }
@@ -596,6 +602,8 @@ fun MediaComposeScreen(
                             errorText = null
                         },
                         flagged = flagged,
+                        duplicateKeys = duplicateKeys,
+                        duplicateFlashToken = duplicateFlashToken,
                     )
                     Text(
                         "长按拖动可调整顺序",
@@ -853,6 +861,8 @@ fun MediaEditScreen(
                             if (!editable || index !in cells.indices) return@ReorderableMediaDraftGrid
                             cells = cells.toMutableList().also { it.removeAt(index) }
                         },
+                        duplicateKeys = picker.duplicateKeys,
+                        duplicateFlashToken = picker.duplicateFlashToken,
                     )
                     if (canEditMedia && cells.size > 1) {
                         Text(
