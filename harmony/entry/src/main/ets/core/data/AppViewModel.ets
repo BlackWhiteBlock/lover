@@ -9,6 +9,7 @@ import { TokenStore } from './TokenStore'
 import { isUnauthorized } from '../network/NetworkErrors'
 import { MediaPicker, PickedMediaFile } from '../media/MediaPicker'
 import { TimelineDraftStore } from '../media/TimelineDraftStore'
+import { appendUniqueMedia } from '../media/MediaDigest'
 import {
   AppState, AnniversaryType, Letter, LetterType, MediaItem, MediaFileInput, PartnerActivityEvent, SameDayMediaHint,
   UserLookupResponse, MediaAssetOrderItem, MediaEditStep, MediaUnreadPage,
@@ -82,6 +83,7 @@ export class AppViewModel {
   uploadEpoch: number = 0
   /** Files waiting for MediaComposePage. */
   pendingComposeFiles: MediaFileInput[] = []
+  composePickSkipped: number = 0
   /** Unread sheet / cross-list open: detail page may not be in current media cache. */
   pendingOpenMedia: MediaItem | null = null
   /** Auto-clear top notices (已保存 / 已删除 / errors). Matches Android LoverNotice 3.6s. */
@@ -852,7 +854,7 @@ export class AppViewModel {
 
   /**
    * Append media via PhotoViewPicker into pendingComposeFiles (for MediaComposePage).
-   * Returns number newly picked (0 = cancelled).
+   * Returns newly added count. Skipped duplicates are left in composePickSkipped.
    */
   async pickForCompose(maxItems: number = 20, allowVideo: boolean = true): Promise<number> {
     if (!this.mediaPicker) {
@@ -861,6 +863,7 @@ export class AppViewModel {
       this.bumpUi()
       return 0
     }
+    this.composePickSkipped = 0
     const room = maxItems - this.pendingComposeFiles.length
     if (room <= 0) {
       return 0
@@ -871,8 +874,11 @@ export class AppViewModel {
         return 0
       }
       const extras = MediaPicker.toMediaInputs(picked)
-      this.pendingComposeFiles = [...this.pendingComposeFiles, ...extras].slice(0, maxItems)
-      return extras.length
+      const before = this.pendingComposeFiles.length
+      const merged = appendUniqueMedia(this.pendingComposeFiles, extras, maxItems)
+      this.pendingComposeFiles = merged.files
+      this.composePickSkipped = merged.skipped
+      return merged.files.length - before
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error))
       this.errorMessage = err.message ?? '选择媒体失败'

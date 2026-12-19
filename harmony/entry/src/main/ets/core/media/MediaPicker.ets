@@ -10,6 +10,7 @@ import type { common } from '@kit.AbilityKit'
 import { MediaFileInput } from '../model/Models'
 import { VideoThumb } from './VideoThumb'
 import { ImageNormalizer } from './ImageNormalizer'
+import { sha256File } from './MediaDigest'
 
 export interface PickedMediaFile {
   data: ArrayBuffer
@@ -22,6 +23,8 @@ export interface PickedMediaFile {
   previewPath: string
   thumbData: ArrayBuffer | null
   thumbFileName: string
+  sourceUri: string
+  contentDigest: string
 }
 
 const VIDEO_MIME_PREFIX = 'video/'
@@ -247,6 +250,8 @@ export class MediaPicker {
           previewPath,
           thumbData,
           thumbFileName,
+          sourceUri: uri,
+          contentDigest: sha256File(cachePath),
         })
       } catch (readErr) {
         const msg = readErr instanceof Error ? readErr.message : String(readErr)
@@ -281,6 +286,8 @@ export class MediaPicker {
       input.previewPath = p.previewPath.length > 0 ? p.previewPath : p.cachePath
       input.thumbData = p.thumbData
       input.thumbFileName = p.thumbFileName
+      input.sourceUri = p.sourceUri
+      input.contentDigest = p.contentDigest
       input.draftId = `${Date.now()}_${index}_${p.fileName}`
       result.push(input)
     }

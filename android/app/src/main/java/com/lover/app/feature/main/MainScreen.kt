@@ -358,6 +358,7 @@ fun MainScreen(
                         viewModel.openMediaDetailById(id) { mediaDetail = it }
                     },
                     onIssue = viewModel::reportIssue,
+                    onNotice = viewModel::reportInfo,
                     onSaveAnniversary = { title, date, type ->
                         viewModel.addAnniversary(title, date, type)
                         editor = null
@@ -480,6 +481,7 @@ fun MainScreen(
                             mediaEdit = null
                             mediaDetail = null
                         },
+                        onNotice = viewModel::reportInfo,
                     )
                 }
             }

@@ -138,7 +138,9 @@ import com.lover.app.core.model.OutingHistoryItem
 import com.lover.app.core.model.OutingInvite
 import com.lover.app.core.model.OutingPlace
 import com.lover.app.core.model.PendingOutingMemory
+import com.lover.app.core.media.duplicateMediaNotice
 import com.lover.app.feature.main.ComposerMaxMediaPick
+import com.lover.app.feature.main.mergeLocalMediaCells
 import com.lover.app.feature.main.ComposerScaffold
 import com.lover.app.feature.main.MediaDraftCell
 import com.lover.app.feature.main.MediaPreviewDialog
@@ -658,20 +660,31 @@ fun OutingMemoryScreen(
     var offer by remember { mutableStateOf<OutingCompleteResult?>(null) }
     val mood = LocalMood.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val remaining = (ComposerMaxMediaPick - cells.size).coerceAtLeast(0)
 
     val pickMultiple = rememberLauncherForActivityResult(
         PickGalleryImageAndVideoMultiple(ComposerMaxMediaPick),
     ) { more ->
-        if (more.isNotEmpty()) {
-            val room = (ComposerMaxMediaPick - cells.size).coerceAtLeast(0)
-            val extras = more.distinctBy { it.toString() }.take(room).map { MediaDraftCell.Local(it) }
-            cells = (cells + extras).distinctBy { it.key }
+        if (more.isEmpty()) return@rememberLauncherForActivityResult
+        val snapshot = cells
+        scope.launch {
+            val merged = withContext(Dispatchers.IO) {
+                mergeLocalMediaCells(context, snapshot, more, ComposerMaxMediaPick)
+            }
+            cells = merged.first
+            duplicateMediaNotice(merged.second)?.let(viewModel::info)
         }
     }
     val pickSingle = rememberLauncherForActivityResult(PickGalleryImageOrVideo()) { uri ->
-        if (uri != null && remaining > 0) {
-            cells = (cells + MediaDraftCell.Local(uri)).distinctBy { it.key }
+        if (uri == null || remaining <= 0) return@rememberLauncherForActivityResult
+        val snapshot = cells
+        scope.launch {
+            val merged = withContext(Dispatchers.IO) {
+                mergeLocalMediaCells(context, snapshot, listOf(uri), ComposerMaxMediaPick)
+            }
+            cells = merged.first
+            duplicateMediaNotice(merged.second)?.let(viewModel::info)
         }
     }
     fun launchPick() {

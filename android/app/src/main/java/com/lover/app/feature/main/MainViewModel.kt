@@ -401,6 +401,10 @@ class MainViewModel @Inject constructor(
         noticeStore.error(message)
     }
 
+    fun reportInfo(message: String) {
+        noticeStore.info(message)
+    }
+
     /** 大小检查通过后调用。立刻入队并返回，上传在时光页顶部继续。 */
     fun enqueueTimeline(uris: List<Uri>, caption: String, date: String) {
         if (!repository.state.value.profileCompleted || repository.state.value.personalSpaceId == null) {

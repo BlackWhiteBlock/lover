@@ -11,6 +11,8 @@ import { SoftTextField, SoftPrimaryButton, LoverDateField } from '../core/design
 import { MediaItem, MediaAssetPart, MediaType, MediaFileInput, MediaEditStep } from '../core/model/Models'
 import { DateUtils } from '../core/util/DateUtils'
 import { relocateItem } from '../core/util/ListReorder'
+import { appendUniqueMedia, duplicateMediaNotice } from '../core/media/MediaDigest'
+import { LoverNoticeBar, NoticeKind } from '../core/design/LoverNotice'
 
 class EditCell {
   id: string = ''
@@ -35,6 +37,9 @@ struct MediaEditPage {
   @State canDelete: boolean = false
   @State ready: boolean = false
   @State picking: boolean = false
+  @State notice: string = ''
+  @State noticeKind: NoticeKind = 'info'
+  private noticeTimer: number = -1
   private vm: AppViewModel = AppViewModel.getInstance()
   private mediaId: string = ''
   private originalCaption: string = ''
@@ -145,7 +150,15 @@ struct MediaEditPage {
     this.cells = next
   }
 
+  aboutToDisappear(): void {
+    if (this.noticeTimer >= 0) {
+      clearTimeout(this.noticeTimer)
+      this.noticeTimer = -1
+    }
+  }
+
   build() {
+    Stack() {
     Column() {
       Row() {
         Text('‹')
@@ -358,6 +371,34 @@ struct MediaEditPage {
     .width('100%')
     .height('100%')
     .backgroundColor(this.mood.background)
+
+    if (this.notice.length > 0) {
+      Column() {
+        LoverNoticeBar({
+          mood: this.mood,
+          message: this.notice,
+          kind: this.noticeKind,
+          onDismiss: () => { this.notice = '' },
+        })
+      }
+      .width('88%')
+      .position({ x: '6%', y: 12 })
+    }
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  private showNotice(text: string): void {
+    if (this.noticeTimer >= 0) {
+      clearTimeout(this.noticeTimer)
+    }
+    this.noticeKind = 'info'
+    this.notice = text
+    this.noticeTimer = setTimeout(() => {
+      this.noticeTimer = -1
+      this.notice = ''
+    }, 3600)
   }
 
   private canRemove(cell: EditCell): boolean {
@@ -426,12 +467,21 @@ struct MediaEditPage {
       if (files.length === 0) {
         return
       }
+      const existing: MediaFileInput[] = []
+      for (let i = 0; i < this.cells.length; i++) {
+        const file = this.cells[i].file
+        if (file !== null) {
+          existing.push(file)
+        }
+      }
+      const merged = appendUniqueMedia(existing, files, this.cells.length + files.length)
       const next: EditCell[] = []
       for (let i = 0; i < this.cells.length; i++) {
         next.push(this.cells[i])
       }
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i]
+      const start = existing.length
+      for (let i = start; i < merged.files.length; i++) {
+        const file = merged.files[i]
         const cell = new EditCell()
         cell.id = file.draftId.length > 0 ? file.draftId : `new_${Date.now()}_${i}`
         cell.file = file
@@ -440,6 +490,10 @@ struct MediaEditPage {
         next.push(cell)
       }
       this.cells = next
+      const notice = duplicateMediaNotice(merged.skipped)
+      if (notice.length > 0) {
+        this.showNotice(notice)
+      }
     } catch (e) {
       this.errorMsg = e instanceof Error ? e.message : '选择媒体失败'
     } finally {

@@ -7,6 +7,7 @@ import { Colors, CoupleMood, FontSizes, Radii, MoodPalette } from '../core/desig
 import { LoverNoticeBar, NoticeKind } from '../core/design/LoverNotice'
 import { SoftTextField, LoverDateField, SoftPrimaryButton } from '../core/design/SoftInputs'
 import { MediaPicker } from '../core/media/MediaPicker'
+import { appendUniqueMedia, duplicateMediaNotice } from '../core/media/MediaDigest'
 import {
   CoupleMember,
   HereAddress,
@@ -2398,12 +2399,20 @@ struct OutingPage {
       const picked = await this.picker.pickMedia(this.remaining(), true)
       const inputs = MediaPicker.toMediaInputs(picked)
       if (inputs.length > 0) {
+        const existing: MediaFileInput[] = []
+        for (let i = 0; i < this.cells.length; i++) {
+          const file = this.cells[i].file
+          if (file !== null) {
+            existing.push(file)
+          }
+        }
+        const merged = appendUniqueMedia(existing, inputs, this.cells.length + inputs.length)
         const next: MemoryCell[] = []
         for (let i = 0; i < this.cells.length; i++) {
           next.push(this.cells[i])
         }
-        for (let i = 0; i < inputs.length; i++) {
-          const file = inputs[i]
+        for (let i = existing.length; i < merged.files.length; i++) {
+          const file = merged.files[i]
           const cell = new MemoryCell()
           cell.id = file.draftId.length > 0 ? file.draftId : `new_${Date.now()}_${i}`
           cell.file = file
@@ -2412,6 +2421,10 @@ struct OutingPage {
           next.push(cell)
         }
         this.cells = next
+        const notice = duplicateMediaNotice(merged.skipped)
+        if (notice.length > 0) {
+          this.showBanner(notice, 'info')
+        }
       }
     } catch (e) {
       this.showBanner(e instanceof Error ? e.message : '选择媒体失败', 'error')

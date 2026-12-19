@@ -48,7 +48,9 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.lover.app.core.design.LocalMood
 import com.lover.app.core.media.LocalMediaThumb
+import com.lover.app.core.media.MediaPickIdentity
 import com.lover.app.core.media.isLocalVideoUri
+import com.lover.app.core.media.mediaPickIdentity
 import com.lover.app.core.media.listMediaImageRequest
 import com.lover.app.core.model.MediaAssetPart
 import com.lover.app.core.model.MediaType
@@ -57,10 +59,40 @@ import sh.calvin.reorderable.rememberReorderableLazyGridState
 
 internal const val ComposerMaxMediaPick = 20
 
+internal fun mergeLocalMediaCells(
+    context: android.content.Context,
+    cells: List<MediaDraftCell>,
+    incoming: List<android.net.Uri>,
+    limit: Int,
+): Pair<List<MediaDraftCell>, Int> {
+    val next = cells.toMutableList()
+    val identities = cells.mapNotNull { cell ->
+        val local = cell as? MediaDraftCell.Local ?: return@mapNotNull null
+        mediaPickIdentity(context, local.uri, local.identity)
+    }.toMutableList()
+    var skipped = 0
+    for (uri in incoming) {
+        if (next.size >= limit) break
+        val identity = mediaPickIdentity(context, uri)
+        val duplicate = identities.any { it.matches(identity) } ||
+            next.any { cell -> cell is MediaDraftCell.Local && cell.uri == uri }
+        if (duplicate) {
+            skipped += 1
+            continue
+        }
+        next += MediaDraftCell.Local(uri, identity)
+        identities += identity
+    }
+    return next to skipped
+}
+
 internal sealed class MediaDraftCell {
     abstract val key: String
 
-    data class Local(val uri: Uri) : MediaDraftCell() {
+    data class Local(
+        val uri: Uri,
+        val identity: MediaPickIdentity = MediaPickIdentity(),
+    ) : MediaDraftCell() {
         override val key: String get() = "local:${uri}"
     }
 

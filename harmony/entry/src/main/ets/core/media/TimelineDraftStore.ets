@@ -5,6 +5,7 @@ import { fileIo as fs } from '@kit.CoreFileKit'
 import type { common } from '@kit.AbilityKit'
 import { util } from '@kit.ArkTS'
 import { MediaFileInput } from '../model/Models'
+import { sha256File } from './MediaDigest'
 
 const IMAGE_MAX = 30 * 1024 * 1024
 const VIDEO_MAX = 200 * 1024 * 1024
@@ -23,6 +24,8 @@ interface DraftItemJson {
   isVideo: boolean
   draftId: string
   previewName: string
+  sourceUri: string
+  contentDigest: string
 }
 
 export class TimelineDraftStore {
@@ -77,6 +80,10 @@ export class TimelineDraftStore {
       input.isVideo = !!item.isVideo
       input.cachePath = path
       input.draftId = item.draftId || item.name
+      input.sourceUri = item.sourceUri || ''
+      input.contentDigest = item.contentDigest && item.contentDigest.length > 0
+        ? item.contentDigest
+        : sha256File(path)
       const preview = item.previewName ? `${dir}/${item.previewName}` : ''
       input.previewPath = preview.length > 0 && fs.accessSync(preview) ? preview : path
       input.data = TimelineDraftStore.readBytes(path)
@@ -126,6 +133,8 @@ export class TimelineDraftStore {
         keep.push(previewName)
       }
       keep.push(storedName)
+      const digest = source.contentDigest.length > 0 ? source.contentDigest : sha256File(dest)
+      source.contentDigest = digest
       items.push({
         name: storedName,
         fileName: source.fileName,
@@ -133,6 +142,8 @@ export class TimelineDraftStore {
         isVideo: source.isVideo,
         draftId: source.draftId.length > 0 ? source.draftId : storedName,
         previewName: previewName,
+        sourceUri: source.sourceUri,
+        contentDigest: digest,
       })
     }
     try {

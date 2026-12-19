@@ -12,6 +12,8 @@ import { MediaFileInput } from '../core/model/Models'
 import { DateUtils } from '../core/util/DateUtils'
 import { MediaTakenDateReader } from '../core/media/MediaTakenDateReader'
 import { TimelineDraftStore } from '../core/media/TimelineDraftStore'
+import { duplicateMediaNotice } from '../core/media/MediaDigest'
+import { LoverNoticeBar, NoticeKind } from '../core/design/LoverNotice'
 import type { common } from '@kit.AbilityKit'
 import { relocateItem } from '../core/util/ListReorder'
 
@@ -34,7 +36,10 @@ struct MediaComposePage {
   @State sameDayCaption: string = ''
   @State sameDayCount: number = 0
   @State problemId: string = ''
+  @State notice: string = ''
+  @State noticeKind: NoticeKind = 'info'
   private dropped: boolean = false
+  private noticeTimer: number = -1
   private vm: AppViewModel = AppViewModel.getInstance()
 
   aboutToAppear(): void {
@@ -58,6 +63,10 @@ struct MediaComposePage {
   }
 
   aboutToDisappear(): void {
+    if (this.noticeTimer >= 0) {
+      clearTimeout(this.noticeTimer)
+      this.noticeTimer = -1
+    }
     if (!this.dropped) {
       this.persist()
     }
@@ -449,9 +458,34 @@ struct MediaComposePage {
       .backgroundColor('rgba(0,0,0,0.45)')
       .onClick(() => { this.sameDayOpen = false })
     }
+
+    if (this.notice.length > 0) {
+      Column() {
+        LoverNoticeBar({
+          mood: this.mood,
+          message: this.notice,
+          kind: this.noticeKind,
+          onDismiss: () => { this.notice = '' },
+        })
+      }
+      .width('88%')
+      .position({ x: '6%', y: 12 })
+    }
     }
     .width('100%')
     .height('100%')
+  }
+
+  private showNotice(text: string): void {
+    if (this.noticeTimer >= 0) {
+      clearTimeout(this.noticeTimer)
+    }
+    this.noticeKind = 'info'
+    this.notice = text
+    this.noticeTimer = setTimeout(() => {
+      this.noticeTimer = -1
+      this.notice = ''
+    }, 3600)
   }
 
   @Builder
@@ -541,6 +575,10 @@ struct MediaComposePage {
     try {
       const n = await this.vm.pickForCompose(MAX_MEDIA_PICK, true)
       this.syncDrafts()
+      const duplicate = duplicateMediaNotice(this.vm.composePickSkipped)
+      if (duplicate.length > 0) {
+        this.showNotice(duplicate)
+      }
       if (n === 0 && this.vm.errorMessage) {
         this.errorMsg = this.vm.errorMessage
         this.vm.errorMessage = null

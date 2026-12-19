@@ -24,6 +24,7 @@ class MediaDraftStore @Inject constructor(
         val caption: String,
         val date: String,
         val uris: List<Uri>,
+        val identities: List<MediaPickIdentity> = emptyList(),
     )
 
     @Synchronized
@@ -63,7 +64,13 @@ class MediaDraftStore @Inject constructor(
 
     /** 把当前编辑写进草稿。没有文字也没有媒体时删掉草稿并返回 null。 */
     @Synchronized
-    fun save(userId: String, caption: String, date: String, uris: List<Uri>): Draft? {
+    fun save(
+        userId: String,
+        caption: String,
+        date: String,
+        uris: List<Uri>,
+        identities: List<MediaPickIdentity> = emptyList(),
+    ): Draft? {
         val trimmed = caption.trim()
         if (trimmed.isEmpty() && uris.isEmpty()) {
             discard(userId)
@@ -71,22 +78,36 @@ class MediaDraftStore @Inject constructor(
         }
         val dir = directory(userId)
         dir.mkdirs()
+        val previous = readIdentities(dir)
         val kept = ArrayList<File>(uris.size)
-        uris.forEach { uri ->
+        val keptIdentities = ArrayList<MediaPickIdentity>(uris.size)
+        uris.forEachIndexed { index, uri ->
             val existing = fileInside(dir, uri)
-            if (existing != null && existing.isFile) {
-                kept += existing
-            } else {
-                kept += copyIn(dir, uri)
+            val file = if (existing != null && existing.isFile) existing else copyIn(dir, uri)
+            kept += file
+            val passed = identities.getOrNull(index) ?: MediaPickIdentity()
+            val stored = previous[file.name] ?: MediaPickIdentity()
+            val source = passed.source.ifBlank { stored.source }.ifBlank {
+                if (uri.scheme == "file") "" else uri.toString()
             }
+            val digest = passed.digest.ifBlank { stored.digest }.ifBlank {
+                mediaContentDigest(context, Uri.fromFile(file))
+            }
+            keptIdentities += MediaPickIdentity(source, digest)
         }
         val keepNames = kept.map { it.name }.toSet()
         dir.listFiles()?.forEach { file ->
             if (file.name != MANIFEST && file.name !in keepNames) file.delete()
         }
         val items = JSONArray()
-        kept.forEach { file ->
-            items.put(JSONObject().put("name", file.name))
+        kept.forEachIndexed { index, file ->
+            val identity = keptIdentities[index]
+            items.put(
+                JSONObject()
+                    .put("name", file.name)
+                    .put("source", identity.source)
+                    .put("digest", identity.digest),
+            )
         }
         File(dir, MANIFEST).writeText(
             JSONObject()
@@ -95,7 +116,7 @@ class MediaDraftStore @Inject constructor(
                 .put("items", items)
                 .toString(),
         )
-        return Draft(trimmed, date, kept.map { Uri.fromFile(it) })
+        return Draft(trimmed, date, kept.map { Uri.fromFile(it) }, keptIdentities)
     }
 
     @Synchronized
@@ -171,16 +192,39 @@ class MediaDraftStore @Inject constructor(
         val caption = json.optString("caption")
         val date = json.optString("date")
         val items = json.optJSONArray("items") ?: JSONArray()
-        val uris = buildList {
-            for (index in 0 until items.length()) {
-                val name = items.optJSONObject(index)?.optString("name").orEmpty()
-                if (name.isBlank() || name.contains('/') || name.contains('\\')) continue
-                val file = File(dir, name)
-                if (file.isFile) add(Uri.fromFile(file))
-            }
+        val uris = mutableListOf<Uri>()
+        val identities = mutableListOf<MediaPickIdentity>()
+        for (index in 0 until items.length()) {
+            val item = items.optJSONObject(index) ?: continue
+            val name = item.optString("name")
+            if (name.isBlank() || name.contains('/') || name.contains('\\')) continue
+            val file = File(dir, name)
+            if (!file.isFile) continue
+            val uri = Uri.fromFile(file)
+            uris += uri
+            identities += mediaPickIdentity(
+                context,
+                uri,
+                MediaPickIdentity(item.optString("source"), item.optString("digest")),
+            )
         }
         if (caption.isBlank() && uris.isEmpty()) return null
-        return Draft(caption, date, uris)
+        return Draft(caption, date, uris, identities)
+    }
+
+    private fun readIdentities(dir: File): Map<String, MediaPickIdentity> {
+        val manifest = File(dir, MANIFEST)
+        if (!manifest.isFile) return emptyMap()
+        val json = runCatching { JSONObject(manifest.readText()) }.getOrNull() ?: return emptyMap()
+        val items = json.optJSONArray("items") ?: return emptyMap()
+        val result = mutableMapOf<String, MediaPickIdentity>()
+        for (index in 0 until items.length()) {
+            val item = items.optJSONObject(index) ?: continue
+            val name = item.optString("name")
+            if (name.isBlank()) continue
+            result[name] = MediaPickIdentity(item.optString("source"), item.optString("digest"))
+        }
+        return result
     }
 
     private fun reclaimIdle(userId: String) {

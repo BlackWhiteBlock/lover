@@ -1359,6 +1359,10 @@ export class MediaFileInput {
   thumbFileName: string = ''
   /** Stable key for ForEach. */
   draftId: string = ''
+  /** 相册原地址。草稿恢复后仍用来认出同一张照片。 */
+  sourceUri: string = ''
+  /** 文件内容摘要。相册地址变化时仍能认出同一张照片。 */
+  contentDigest: string = ''
 }
 
 /** 编辑时光时的一项：已有 partId，或待上传的本地文件。 */

@@ -74,8 +74,12 @@ import com.lover.app.core.design.LoverDateField
 import com.lover.app.core.design.SoftTextField
 import com.lover.app.core.data.AppRepository
 import com.lover.app.core.media.MediaDraftStore
+import com.lover.app.core.media.MediaPickIdentity
 import com.lover.app.core.media.MediaTakenDateReader
+import com.lover.app.core.media.duplicateMediaNotice
 import com.lover.app.core.media.isLocalVideoUri
+import com.lover.app.core.media.mediaPickIdentity
+import com.lover.app.core.media.mergeMediaPicks
 import com.lover.app.core.model.AnniversaryType
 import com.lover.app.core.model.LetterType
 import com.lover.app.core.model.MediaAssetPart
@@ -100,6 +104,7 @@ fun ComposerHost(
     onLookupSameDay: suspend (String) -> List<SameDayMediaHint> = { emptyList() },
     onBrowsePartner: (String) -> Unit = {},
     onIssue: (String) -> Unit,
+    onNotice: (String) -> Unit = onIssue,
     onSaveAnniversary: (String, String, AnniversaryType) -> Unit,
     onSaveLetter: (String, String, LetterType, String?, Boolean) -> Unit,
 ) {
@@ -121,6 +126,7 @@ fun ComposerHost(
                 onLookupSameDay = onLookupSameDay,
                 onBrowsePartner = onBrowsePartner,
                 onIssue = onIssue,
+                onNotice = onNotice,
             )
             Editor.ANNIVERSARY -> AnniversaryComposeScreen(
                 onClose = onDismiss,
@@ -311,10 +317,12 @@ fun MediaComposeScreen(
     onLookupSameDay: suspend (String) -> List<SameDayMediaHint>,
     onBrowsePartner: (String) -> Unit,
     onIssue: (String) -> Unit,
+    onNotice: (String) -> Unit = onIssue,
 ) {
     var caption by remember { mutableStateOf("") }
     var date by remember { mutableStateOf(LocalDate.now().toString()) }
     var uris by remember { mutableStateOf(initialUris) }
+    var identities by remember { mutableStateOf(List(initialUris.size) { MediaPickIdentity() }) }
     var previewIndex by remember { mutableStateOf<Int?>(null) }
     var resumed by remember { mutableStateOf(false) }
     var ready by remember { mutableStateOf(false) }
@@ -336,18 +344,21 @@ fun MediaComposeScreen(
             caption = draft.caption
             if (draft.date.isNotBlank()) date = draft.date
             uris = draft.uris
+            identities = draft.identities
             resumed = true
         } else if (initialUris.isNotEmpty()) {
             uris = initialUris
+            identities = initialUris.map { MediaPickIdentity() }
         }
         ready = true
     }
-    LaunchedEffect(caption, date, uris, ready, closing) {
+    LaunchedEffect(caption, date, uris, identities, ready, closing) {
         if (!ready || closing || publishing) return@LaunchedEffect
-        val saved = withContext(Dispatchers.IO) { draftStore.save(userId, caption, date, uris) }
+        val saved = withContext(Dispatchers.IO) { draftStore.save(userId, caption, date, uris, identities) }
         if (saved != null) {
             val next = saved.uris.map { it.toString() }
             if (next != uris.map { it.toString() }) uris = saved.uris
+            if (saved.identities != identities) identities = saved.identities
         }
     }
 
@@ -355,7 +366,7 @@ fun MediaComposeScreen(
         if (publishing || closing) return
         closing = true
         scope.launch {
-            withContext(Dispatchers.IO) { draftStore.save(userId, caption, date, uris) }
+            withContext(Dispatchers.IO) { draftStore.save(userId, caption, date, uris, identities) }
             onClose()
         }
     }
@@ -373,11 +384,19 @@ fun MediaComposeScreen(
     fun mergePicked(more: List<Uri>) {
         if (more.isEmpty() || publishing) return
         val wasEmpty = uris.isEmpty()
-        val next = (uris + more).distinctBy { it.toString() }.take(ComposerMaxMediaPick)
-        uris = next
-        errorText = null
-        flagged = emptySet()
-        if (wasEmpty) prefillDateFromFirst(next)
+        val snapshotUris = uris
+        val snapshotIdentities = identities
+        scope.launch {
+            val merged = withContext(Dispatchers.IO) {
+                mergeMediaPicks(context, snapshotUris, snapshotIdentities, more, ComposerMaxMediaPick)
+            }
+            uris = merged.uris
+            identities = merged.identities
+            errorText = null
+            flagged = emptySet()
+            duplicateMediaNotice(merged.skipped)?.let(onNotice)
+            if (wasEmpty) prefillDateFromFirst(merged.uris)
+        }
     }
 
     fun publish() {
@@ -503,12 +522,16 @@ fun MediaComposeScreen(
                         canReorder = uris.size > 1 && !publishing,
                         onReorder = { from, to ->
                             uris = uris.toMutableList().apply { add(to, removeAt(from)) }
+                            if (from in identities.indices && to in identities.indices) {
+                                identities = identities.toMutableList().apply { add(to, removeAt(from)) }
+                            }
                             flagged = emptySet()
                         },
                         onPreview = { previewIndex = it },
                         canRemoveAt = { !publishing },
                         onRemoveAt = { index ->
                             uris = uris.toMutableList().also { it.removeAt(index) }
+                            identities = identities.toMutableList().also { if (index in it.indices) it.removeAt(index) }
                             flagged = emptySet()
                             errorText = null
                         },
@@ -617,7 +640,7 @@ fun MediaComposeScreen(
                             sameDay = null
                             closing = true
                             scope.launch {
-                                withContext(Dispatchers.IO) { draftStore.save(userId, caption, date, uris) }
+                                withContext(Dispatchers.IO) { draftStore.save(userId, caption, date, uris, identities) }
                                 onBrowsePartner(id)
                                 onClose()
                             }
@@ -687,6 +710,7 @@ fun MediaEditScreen(
         assetOrder: List<AppRepository.MediaEditOrderItem>?,
     ) -> Unit,
     onDelete: () -> Unit,
+    onNotice: (String) -> Unit = {},
 ) {
     val isOwner = !currentUserId.isNullOrBlank() && item.uploaderId == currentUserId
     // 照片、日期双方都能改。删除整条只有创建者可以；未完成的去哪玩草稿双方都能删。
@@ -701,6 +725,7 @@ fun MediaEditScreen(
     var previewIndex by remember { mutableStateOf<Int?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val totalCount = cells.size
     val remaining = (ComposerMaxMediaPick - totalCount).coerceAtLeast(0)
     val mediaDirty = cells.map { it.key } != initialCells.map { it.key }
@@ -712,13 +737,25 @@ fun MediaEditScreen(
         PickGalleryImageAndVideoMultiple(ComposerMaxMediaPick),
     ) { more ->
         if (more.isEmpty() || !canEditMedia) return@rememberLauncherForActivityResult
-        val room = (ComposerMaxMediaPick - cells.size).coerceAtLeast(0)
-        val extras = more.distinctBy { it.toString() }.take(room).map { MediaDraftCell.Local(it) }
-        cells = cells + extras
+        val snapshot = cells
+        scope.launch {
+            val merged = withContext(Dispatchers.IO) {
+                mergeLocalMediaCells(context, snapshot, more, ComposerMaxMediaPick)
+            }
+            cells = merged.first
+            duplicateMediaNotice(merged.second)?.let(onNotice)
+        }
     }
     val pickSingle = rememberLauncherForActivityResult(PickGalleryImageOrVideo()) { uri ->
         if (uri != null && remaining > 0 && canEditMedia) {
-            cells = cells + MediaDraftCell.Local(uri)
+            val snapshot = cells
+            scope.launch {
+                val merged = withContext(Dispatchers.IO) {
+                    mergeLocalMediaCells(context, snapshot, listOf(uri), ComposerMaxMediaPick)
+                }
+                cells = merged.first
+                duplicateMediaNotice(merged.second)?.let(onNotice)
+            }
         }
     }
     fun openPicker() {
