@@ -1,5 +1,6 @@
 import AVFoundation
 import AVKit
+import Photos
 import PhotosUI
 import SwiftUI
 import UIKit
@@ -78,6 +79,13 @@ private struct MediaCellFrames: PreferenceKey {
     }
 }
 
+private struct MediaGridFrame: PreferenceKey {
+    static var defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        value = nextValue()
+    }
+}
+
 /// 对齐 `ReorderableMediaDraftGrid`：3 列间距 8，blush 底 / 居中视频角标 / 右上移除 / 左下序号，长按拖动换顺序。
 struct MediaDraftGrid: View {
     @Environment(\.mood) private var mood
@@ -89,7 +97,6 @@ struct MediaDraftGrid: View {
     var duplicateIDs: Set<String> = []
     var duplicateFlashToken: Int = 0
     @State private var previewItem: DraftPreviewItem?
-    @State private var duplicateFlashOn = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragActiveArmed = false
     private var dragActive: Bool { dragActiveArmed && draggedID != nil }
@@ -97,86 +104,74 @@ struct MediaDraftGrid: View {
     @State private var dragLocation: CGPoint?
     @State private var touchOffset = CGSize.zero
     @State private var cellFrames: [String: CGRect] = [:]
+    @State private var gridFrame: CGRect = .zero
+    @State private var dragSize = CGSize.zero
     @State private var insideGrid = false
 
     var body: some View {
-        let indexed = Array(cells.enumerated())
-        let rows = stride(from: 0, to: indexed.count, by: 3).map { start in
-            Array(indexed[start..<min(start + 3, indexed.count)])
-        }
-        VStack(spacing: 8) {
-            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                HStack(spacing: 8) {
-                    ForEach(row, id: \.element.id) { index, cell in
-                        if canEdit {
-                            tile(cell, index: index)
-                                .overlay {
-                                    MediaCellTouchSurface(
-                                        reorderEnabled: cells.count > 1,
-                                        onTap: {
-                                            if case .local(let pick) = cell, !pick.ready { return }
-                                            previewItem = DraftPreviewItem(cell: cell)
-                                        },
-                                        onBegan: { beginReorder(cell.id, at: $0) },
-                                        onChanged: { updateReorder(cell.id, at: $0) },
-                                        onEnded: { clearDrag() }
-                                    )
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                }
-                                .background {
-                                    GeometryReader { geometry in
-                                        Color.clear.preference(key: MediaCellFrames.self, value: [cell.id: geometry.frame(in: .global)])
-                                    }
-                                }
-                                .scaleEffect(dragActive && insideGrid && draggedID == cell.id && !reduceMotion ? 1.08 : 1)
-                                .opacity(dragActive && insideGrid && draggedID != cell.id ? 0.72 : 1)
-                                .offset(dragOffset(for: cell.id))
-                                .zIndex(draggedID == cell.id ? 1 : 0)
-                        } else {
-                            tile(cell, index: index)
-                                .onTapGesture {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+            ForEach(Array(cells.enumerated()), id: \.element.id) { index, cell in
+                if canEdit {
+                    tile(cell, index: index)
+                        .overlay {
+                            MediaCellTouchSurface(
+                                reorderEnabled: cells.count > 1,
+                                onTap: {
                                     if case .local(let pick) = cell, !pick.ready { return }
                                     previewItem = DraftPreviewItem(cell: cell)
-                                }
+                                },
+                                onBegan: { beginReorder(cell.id, at: $0) },
+                                onChanged: { updateReorder(cell.id, at: $0) },
+                                onEnded: { clearDrag() }
+                            )
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
-                    }
-                    if row.count < 3 {
-                        ForEach(0..<(3 - row.count), id: \.self) { _ in
-                            Color.clear.aspectRatio(1, contentMode: .fit)
+                        .background {
+                            GeometryReader { geometry in
+                                Color.clear.preference(key: MediaCellFrames.self, value: [cell.id: geometry.frame(in: .global)])
+                            }
                         }
-                    }
+                        .opacity(dragActive && draggedID == cell.id ? 0.28 : (dragActive && draggedID != cell.id ? 0.72 : 1))
+                } else {
+                    tile(cell, index: index)
+                        .onTapGesture {
+                            if case .local(let pick) = cell, !pick.ready { return }
+                            previewItem = DraftPreviewItem(cell: cell)
+                        }
                 }
             }
         }
-        .onPreferenceChange(MediaCellFrames.self) { cellFrames = $0 }
-        .onDisappear { clearDrag() }
-        .task(id: duplicateFlashToken) {
-            guard duplicateFlashToken > 0, !duplicateIDs.isEmpty else {
-                duplicateFlashOn = false
-                return
+        .background {
+            GeometryReader { geometry in
+                Color.clear.preference(key: MediaGridFrame.self, value: geometry.frame(in: .global))
             }
-            if reduceMotion {
-                duplicateFlashOn = true
-                try? await Task.sleep(for: .milliseconds(500))
-                duplicateFlashOn = false
-                return
-            }
-            for _ in 0..<2 {
-                guard !Task.isCancelled else { break }
-                duplicateFlashOn = true
-                try? await Task.sleep(for: .milliseconds(180))
-                guard !Task.isCancelled else { break }
-                duplicateFlashOn = false
-                try? await Task.sleep(for: .milliseconds(200))
-            }
-            duplicateFlashOn = false
         }
+        .overlay {
+            GeometryReader { _ in
+                if dragActive, let draggedID, let cell = cells.first(where: { $0.id == draggedID }), let dragLocation {
+                    tile(cell, index: cells.firstIndex(where: { $0.id == draggedID }) ?? 0, showDuplicate: false)
+                        .frame(width: dragSize.width, height: dragSize.height)
+                        .scaleEffect(reduceMotion ? 1 : 1.08)
+                        .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+                        .position(
+                            x: dragLocation.x - gridFrame.minX - touchOffset.width,
+                            y: dragLocation.y - gridFrame.minY - touchOffset.height
+                        )
+                }
+            }
+            .allowsHitTesting(false)
+        }
+        .onPreferenceChange(MediaCellFrames.self) { frames in
+            if !dragActive { cellFrames = frames }
+        }
+        .onPreferenceChange(MediaGridFrame.self) { gridFrame = $0 }
+        .onDisappear { clearDrag() }
         .fullScreenCover(item: $previewItem) { item in
             DraftPreviewView(item: item)
         }
     }
 
-    private func tile(_ cell: MediaDraftCell, index: Int) -> some View {
+    private func tile(_ cell: MediaDraftCell, index: Int, showDuplicate: Bool = true) -> some View {
         Color.clear
             .aspectRatio(1, contentMode: .fit)
             .overlay {
@@ -227,18 +222,14 @@ struct MediaDraftGrid: View {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(Color(red: 0.89, green: 0.36, blue: 0.36), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                } else if duplicateIDs.contains(cell.id) {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(mood.accent.opacity(duplicateFlashOn ? 0.32 : 0))
-                        .allowsHitTesting(false)
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .stroke(mood.accent.opacity(duplicateFlashOn ? 1 : 0), lineWidth: 2.5)
-                        .allowsHitTesting(false)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .scaleEffect(duplicateFlashOn && duplicateIDs.contains(cell.id) && problemIndex != index ? 1.03 : 1.0)
-            .animation(.easeInOut(duration: 0.16), value: duplicateFlashOn)
+            .overlay {
+                if showDuplicate, problemIndex != index, duplicateFlashToken > 0, duplicateIDs.contains(cell.id) {
+                    DuplicateBorderPulse(token: duplicateFlashToken, color: mood.accent)
+                }
+            }
             .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
@@ -254,8 +245,8 @@ struct MediaDraftGrid: View {
         case .remote(let part):
             RemoteImage(urlString: part.previewURL)
         case .local(let pick):
-            if let thumb = pick.thumbnailJPEG, let image = UIImage(data: thumb) {
-                Image(uiImage: image).resizable().scaledToFill()
+            if let thumb = pick.thumbnailJPEG {
+                LocalThumbView(data: thumb)
             } else {
                 ZStack {
                     if pick.isVideo { Color.black.opacity(0.72) }
@@ -273,8 +264,10 @@ struct MediaDraftGrid: View {
         dragActiveArmed = true
         if let frame = cellFrames[id] {
             touchOffset = CGSize(width: point.x - frame.midX, height: point.y - frame.midY)
+            dragSize = frame.size
         } else {
             touchOffset = .zero
+            dragSize = CGSize(width: 96, height: 96)
         }
         dragLocation = point
         insideGrid = true
@@ -283,19 +276,34 @@ struct MediaDraftGrid: View {
 
     private func updateReorder(_ id: String, at point: CGPoint) {
         guard draggedID == id else { return }
-        dragLocation = point
-        let bounds = cellFrames.values.reduce(CGRect.null) { $0.union($1) }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            dragLocation = point
+        }
+        let bounds = (gridFrame == .zero ? cellFrames.values.reduce(CGRect.null) { $0.union($1) } : gridFrame)
+            .insetBy(dx: -16, dy: -16)
         insideGrid = bounds.contains(point)
-        guard insideGrid,
-              let target = cellFrames.first(where: { $0.value.contains(point) })?.key else { return }
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+        guard insideGrid, let target = reorderTarget(at: point), target != id else { return }
+        withAnimation(reduceMotion ? nil : .interactiveSpring(response: 0.32, dampingFraction: 0.9)) {
             _ = MediaDraftOrdering.move(&cells, source: id, target: target)
         }
     }
 
-    private func dragOffset(for id: String) -> CGSize {
-        guard dragActive, insideGrid, draggedID == id, let dragLocation, let frame = cellFrames[id] else { return .zero }
-        return CGSize(width: dragLocation.x - frame.midX - touchOffset.width, height: dragLocation.y - frame.midY - touchOffset.height)
+    private func reorderTarget(at point: CGPoint) -> String? {
+        if let hit = cellFrames.first(where: { $0.key != draggedID && $0.value.insetBy(dx: -4, dy: -4).contains(point) })?.key {
+            return hit
+        }
+        let spacing: CGFloat = 8
+        let columns = 3
+        let local = CGPoint(x: point.x - gridFrame.minX, y: point.y - gridFrame.minY)
+        let cell = (gridFrame.width - spacing * CGFloat(columns - 1)) / CGFloat(columns)
+        guard cell > 1, gridFrame.width > 1 else { return nil }
+        let col = min(columns - 1, max(0, Int(local.x / (cell + spacing))))
+        let row = max(0, Int(local.y / (cell + spacing)))
+        let index = row * columns + col
+        guard cells.indices.contains(index) else { return nil }
+        return cells[index].id
     }
 
     private func clearDrag() {
@@ -304,6 +312,65 @@ struct MediaDraftGrid: View {
         dragLocation = nil
         insideGrid = false
         touchOffset = .zero
+        dragSize = .zero
+    }
+}
+
+private struct DuplicateBorderPulse: View {
+    let token: Int
+    let color: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var on = false
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .strokeBorder(color, lineWidth: 3)
+            .opacity(on ? 1 : 0)
+            .allowsHitTesting(false)
+            .task(id: token) {
+                guard token > 0 else {
+                    on = false
+                    return
+                }
+                if reduceMotion {
+                    on = true
+                    try? await Task.sleep(for: .milliseconds(900))
+                    on = false
+                    return
+                }
+                for _ in 0..<2 {
+                    guard !Task.isCancelled else { break }
+                    withAnimation(.easeInOut(duration: 0.42)) { on = true }
+                    try? await Task.sleep(for: .milliseconds(480))
+                    guard !Task.isCancelled else { break }
+                    withAnimation(.easeInOut(duration: 0.42)) { on = false }
+                    try? await Task.sleep(for: .milliseconds(420))
+                }
+                on = false
+            }
+    }
+}
+
+private struct LocalThumbView: View {
+    let data: Data
+    @State private var image: UIImage?
+
+    init(data: Data) {
+        self.data = data
+        _image = State(initialValue: UIImage(data: data))
+    }
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                Color.clear
+            }
+        }
+        .onChange(of: data) { _, next in
+            image = UIImage(data: next)
+        }
     }
 }
 
@@ -346,8 +413,8 @@ private final class MediaCellTouchView: UIView, UIGestureRecognizerDelegate {
         super.init(frame: frame)
         backgroundColor = .clear
         isAccessibilityElement = false
-        longPress.minimumPressDuration = 0.35
-        longPress.allowableMovement = 12
+        longPress.minimumPressDuration = 0.28
+        longPress.allowableMovement = 18
         longPress.cancelsTouchesInView = false
         longPress.delegate = self
         longPress.addTarget(self, action: #selector(handleLongPress))
@@ -434,7 +501,8 @@ struct MediaPickEmptyCard: View {
             selection: $pickerItems,
             maxSelectionCount: max(1, mediaDraftMaxCount - cells.count),
             selectionBehavior: .ordered,
-            matching: .any(of: [.images, .videos])
+            matching: .any(of: [.images, .videos]),
+            photoLibrary: .shared()
         ) {
             VStack(spacing: 0) {
                 ZStack {
@@ -474,7 +542,7 @@ struct MediaAddButton: View {
 
     var body: some View {
         if remaining > 0 {
-            PhotosPicker(selection: $pickerItems, maxSelectionCount: remaining, selectionBehavior: .ordered, matching: .any(of: [.images, .videos])) {
+            PhotosPicker(selection: $pickerItems, maxSelectionCount: remaining, selectionBehavior: .ordered, matching: .any(of: [.images, .videos]), photoLibrary: .shared()) {
                 HStack(spacing: 6) {
                     Image(systemName: "photo.badge.plus")
                         .font(.system(size: 18))
@@ -528,6 +596,7 @@ private func appendPickedMedia(
     onDuplicates: (Set<String>) -> Void = { _ in }
 ) async {
     guard !items.isEmpty else { return }
+    await ensurePhotoLibraryAccess()
     let room = max(0, mediaDraftMaxCount - cells.wrappedValue.count)
     var slots: [(item: PhotosPickerItem, id: UUID)] = []
     var skipped = 0
@@ -537,7 +606,9 @@ private func appendPickedMedia(
         let identifier = item.itemIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines)
         if deduplicate, let identifier, !identifier.isEmpty,
            let match = next.first(where: { cell in
-               if case .local(let pick) = cell { return pick.sourceIdentifier == identifier }
+               if case .local(let pick) = cell {
+                   return pick.sourceIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines) == identifier
+               }
                return false
            }) {
             skipped += 1
@@ -584,9 +655,10 @@ private func appendPickedMedia(
                 if let message = TimelineDraftStore.sizeProblem(pick) {
                     failure = message
                     removeCell(cells, id: result.id)
-                } else if deduplicate, let matchID = duplicateReadyID(cells.wrappedValue, pick: pick, ignoring: result.id) {
+                } else if deduplicate, let matchID = await duplicateExistingID(cells, pick: pick, ignoring: result.id) {
                     skipped += 1
                     duplicateIDs.insert(matchID)
+                    rememberIdentity(cells, id: matchID, from: pick)
                     removeCell(cells, id: result.id)
                 } else {
                     replaceCell(cells, id: result.id, pick: pick)
@@ -636,7 +708,17 @@ private func replaceCell(_ cells: Binding<[MediaDraftCell]>, id: UUID, pick: Pic
     var ready = pick
     ready.id = id
     ready.ready = true
+    if ready.sourceIdentifier?.isEmpty != false, case .local(let existing) = cells.wrappedValue[index] {
+        ready.sourceIdentifier = existing.sourceIdentifier
+    }
     cells.wrappedValue[index] = .local(ready)
+}
+
+@MainActor
+func ensurePhotoLibraryAccess() async {
+    let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+    guard status == .notDetermined else { return }
+    _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
 }
 
 @MainActor
@@ -644,11 +726,35 @@ private func removeCell(_ cells: Binding<[MediaDraftCell]>, id: UUID) {
     cells.wrappedValue.removeAll { $0.id == id.uuidString }
 }
 
-private func duplicateReadyID(_ cells: [MediaDraftCell], pick: PickedMedia, ignoring id: UUID) -> String? {
-    cells.first { cell in
-        guard case .local(let existing) = cell, existing.id != id, existing.ready else { return false }
-        return existing.matchesSelection(of: pick)
-    }?.id
+@MainActor
+private func duplicateExistingID(_ cells: Binding<[MediaDraftCell]>, pick: PickedMedia, ignoring id: UUID) async -> String? {
+    for cell in cells.wrappedValue {
+        guard case .local(var existing) = cell, existing.id != id else { continue }
+        var changed = false
+        if existing.contentDigest?.isEmpty != false {
+            existing.contentDigest = try? existing.payload.digest()
+            changed = true
+        }
+        if existing.thumbnailJPEG == nil, case .file(let file) = existing.payload, !existing.isVideo {
+            existing.thumbnailJPEG = DisplayImageFit.previewJPEG(at: file.url)
+            changed = true
+        }
+        if changed, let index = cells.wrappedValue.firstIndex(where: { $0.id == cell.id }) {
+            cells.wrappedValue[index] = .local(existing)
+        }
+        if existing.matchesSelection(of: pick) { return cell.id }
+    }
+    return nil
+}
+
+@MainActor
+private func rememberIdentity(_ cells: Binding<[MediaDraftCell]>, id: String, from pick: PickedMedia) {
+    guard let index = cells.wrappedValue.firstIndex(where: { $0.id == id }),
+          case .local(var existing) = cells.wrappedValue[index] else { return }
+    if existing.sourceIdentifier?.isEmpty != false { existing.sourceIdentifier = pick.sourceIdentifier }
+    if existing.sourceDigest?.isEmpty != false { existing.sourceDigest = pick.sourceDigest }
+    if existing.contentDigest?.isEmpty != false { existing.contentDigest = pick.contentDigest }
+    cells.wrappedValue[index] = .local(existing)
 }
 
 private struct DraftPreviewItem: Identifiable {

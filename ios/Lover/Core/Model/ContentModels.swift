@@ -479,6 +479,8 @@ struct PickedMedia: Identifiable, Sendable {
     // 仅供本地编辑使用，不参与上传合同。
     var sourceIdentifier: String? = nil
     var contentDigest: String? = nil
+    /// 相册原文件摘要。压缩后的落盘摘要可能变化，判重优先用这份。
+    var sourceDigest: String? = nil
     var takenAt: Date? = nil
     /// 文件、预览和摘要都就绪后才能保存或写入草稿。
     var ready = true
@@ -510,6 +512,27 @@ struct PickedMedia: Identifiable, Sendable {
         if let contentDigest, !contentDigest.isEmpty,
            let otherDigest = other.contentDigest, !otherDigest.isEmpty,
            contentDigest == otherDigest {
+            return true
+        }
+        if let sourceDigest, !sourceDigest.isEmpty,
+           let otherSourceDigest = other.sourceDigest, !otherSourceDigest.isEmpty,
+           sourceDigest == otherSourceDigest {
+            return true
+        }
+        if let sourceDigest, !sourceDigest.isEmpty,
+           let otherDigest = other.contentDigest, !otherDigest.isEmpty,
+           sourceDigest == otherDigest {
+            return true
+        }
+        if let contentDigest, !contentDigest.isEmpty,
+           let otherSourceDigest = other.sourceDigest, !otherSourceDigest.isEmpty,
+           contentDigest == otherSourceDigest {
+            return true
+        }
+        // 相册每次导出的文件字节可能变化，预览图由同一套解码生成，可用来兜住第一张漏检。
+        if let thumbnailJPEG, !thumbnailJPEG.isEmpty,
+           let otherThumb = other.thumbnailJPEG, !otherThumb.isEmpty,
+           thumbnailJPEG == otherThumb {
             return true
         }
         return false

@@ -43,6 +43,8 @@
 	<string>https://api.loverlyy.space/</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>用于判断所在城市和按距离挑选附近地点；使用相关功能时，定位坐标会发送给服务端处理。</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>用于识别你选中的照片或视频，避免重复添加，并读取拍摄日期。</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

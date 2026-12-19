@@ -2187,6 +2187,7 @@ struct MediaComposeSheet: View {
             }
         }
         .task(id: draftAttempt) {
+            await ensurePhotoLibraryAccess()
             guard !seeded else { return }
             draftLoadFailed = false
             if let existing {
@@ -2527,6 +2528,7 @@ struct MemoryComposeSheet: View {
             )
         }
         .task(id: attempt) {
+            await ensurePhotoLibraryAccess()
             guard !seeded else { return }
             loadFailed = false
             caption = memory.caption
@@ -3469,7 +3471,8 @@ struct GalleryFile: Transferable {
         }
         await onPreview(thumbnail, value.isVideo)
         try Task.checkCancellation()
-        return try await value.finish(identifier: item.itemIdentifier, thumbnail: thumbnail, takenAt: takenAt)
+        let identifier = item.itemIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try await value.finish(identifier: identifier?.isEmpty == false ? identifier : nil, thumbnail: thumbnail, takenAt: takenAt)
     }
 
     private func finish(identifier: String?, thumbnail: Data, takenAt knownDate: Date?) async throws -> PickedMedia {
@@ -3489,14 +3492,15 @@ struct GalleryFile: Transferable {
             takenAt = prepared.1
         }
         let payload = MediaPayload.file(selected)
-        let digest = try await Task.detached(priority: .utility) {
-            try payload.digest()
+        let original = MediaPayload.file(file)
+        let digests = try await Task.detached(priority: .utility) {
+            (try payload.digest(), try original.digest())
         }.value
         return PickedMedia(
             payload: payload, filename: isVideo ? "clip.mp4" : "photo.jpg",
             mime: isVideo ? "video/mp4" : "image/jpeg", isVideo: isVideo,
             thumbnailJPEG: thumbnail, sourceIdentifier: identifier,
-            contentDigest: digest, takenAt: takenAt, ready: true
+            contentDigest: digests.0, sourceDigest: digests.1, takenAt: takenAt, ready: true
         )
     }
 

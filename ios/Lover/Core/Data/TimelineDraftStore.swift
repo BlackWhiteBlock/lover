@@ -51,6 +51,7 @@ actor TimelineDraftStore {
             )
             pick.sourceIdentifier = item["source"] as? String
             pick.contentDigest = item["digest"] as? String
+            pick.sourceDigest = item["sourceDigest"] as? String
             if pick.contentDigest?.isEmpty != false { pick.contentDigest = try pick.payload.digest() }
             if let taken = item["takenAt"] as? Double {
                 pick.takenAt = Date(timeIntervalSince1970: taken)
@@ -101,6 +102,9 @@ actor TimelineDraftStore {
             ]
             if let source = pick.sourceIdentifier, !source.isEmpty {
                 item["source"] = source
+            }
+            if let sourceDigest = pick.sourceDigest, !sourceDigest.isEmpty {
+                item["sourceDigest"] = sourceDigest
             }
             if let takenAt = pick.takenAt {
                 item["takenAt"] = takenAt.timeIntervalSince1970

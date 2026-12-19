@@ -271,6 +271,12 @@ final class AlignmentFixtureTests: XCTestCase {
         let pickedAgain = pick(source: "asset-a", digest: "a")
         let resumed = MediaDraftOrdering.merging([.local(restored)], picks: [pickedAgain], deduplicate: true)
         XCTAssertEqual(resumed.map(\.id), [restored.id.uuidString])
+        var kept = pick(source: nil, digest: "fitted-a")
+        kept.thumbnailJPEG = Data("thumb-a".utf8)
+        var exportedAgain = pick(source: "asset-a", digest: "exported-a")
+        exportedAgain.thumbnailJPEG = Data("thumb-a".utf8)
+        let firstItem = MediaDraftOrdering.merging([.local(kept)], picks: [exportedAgain], deduplicate: true)
+        XCTAssertEqual(firstItem.map(\.id), [kept.id.uuidString])
     }
 
     func testMediaMergingStopsAtTwentyWithoutReorderingOrDeduplicatingRemote() throws {
