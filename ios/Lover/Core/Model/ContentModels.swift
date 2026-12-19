@@ -480,6 +480,19 @@ struct PickedMedia: Identifiable, Sendable {
     var sourceIdentifier: String? = nil
     var contentDigest: String? = nil
     var takenAt: Date? = nil
+    /// 文件、预览和摘要都就绪后才能保存或写入草稿。
+    var ready = true
+
+    static func placeholder(identifier: String?, isVideo: Bool) -> PickedMedia {
+        PickedMedia(
+            payload: .bytes(Data()),
+            filename: isVideo ? "clip.mp4" : "photo.jpg",
+            mime: isVideo ? "video/mp4" : "image/jpeg",
+            isVideo: isVideo,
+            sourceIdentifier: identifier,
+            ready: false
+        )
+    }
 
     var selectionKey: String {
         if let sourceIdentifier, !sourceIdentifier.isEmpty { return "asset:\(sourceIdentifier)" }

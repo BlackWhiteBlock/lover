@@ -59,6 +59,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.media3.common.MediaItem as PlayerMediaItem
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.lover.app.core.design.Stone
@@ -499,10 +500,7 @@ private fun MemoryLightbox(
                 if (url.isNotBlank()) {
                     VideoPreviewPage(
                         url = url,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp)
-                            .clip(RoundedCornerShape(16.dp)),
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
             } else {
@@ -564,11 +562,12 @@ private fun VideoPreviewPage(
         factory = { viewContext ->
             PlayerView(viewContext).apply {
                 useController = true
+                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                 this.player = player
             }
         },
         update = { it.player = player },
-        modifier = modifier.fillMaxWidth().aspectRatio(16f / 9f),
+        modifier = modifier.fillMaxSize(),
     )
 }
 

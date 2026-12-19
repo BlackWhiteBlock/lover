@@ -2201,10 +2201,14 @@ struct MediaComposeSheet: View {
             seeded = true
         }
         .onChange(of: cells.map(\.id)) { _, _ in
-            guard existing == nil else { return }
+            guard existing == nil, !importing else { return }
             scheduleDraft()
-            guard case .local(let first) = cells.first else { return }
-            if let suggested = datePrefill.consume(takenAt: first.takenAt) { date = suggested }
+            prefillDateFromFirstPick()
+        }
+        .onChange(of: importing) { _, active in
+            guard existing == nil, !active else { return }
+            scheduleDraft()
+            prefillDateFromFirstPick()
         }
         .onChange(of: caption) { _, _ in scheduleDraft(debounce: true) }
         .onChange(of: date) { _, _ in scheduleDraft() }
@@ -2249,8 +2253,17 @@ struct MediaComposeSheet: View {
         return .init(caption: caption, date: date, picks: picks)
     }
 
+    private func prefillDateFromFirstPick() {
+        guard case .local(let first) = cells.first, first.ready else { return }
+        if let suggested = datePrefill.consume(takenAt: first.takenAt) { date = suggested }
+    }
+
     private func scheduleDraft(debounce: Bool = false) {
-        guard existing == nil, !draftDropped, seeded, !busy else { return }
+        guard existing == nil, !draftDropped, seeded, !busy, !importing else { return }
+        guard !cells.contains(where: { cell in
+            if case .local(let pick) = cell { return !pick.ready }
+            return false
+        }) else { return }
         autosave?.cancel()
         let snapshot = draftSnapshot
         let user = draftUserId
@@ -3382,52 +3395,59 @@ struct GalleryFile: Transferable {
         }
     }
 
-    static func load(_ items: [PhotosPickerItem]) async -> (picks: [PickedMedia], error: String?) {
-        var result: [PickedMedia] = []
-        var failure: String?
-        for item in items.prefix(20) {
-            guard !Task.isCancelled else { break }
-            do {
-                guard let value = try await item.loadTransferable(type: GalleryFile.self) else {
-                    throw CocoaError(.fileReadUnknown)
-                }
-                try Task.checkCancellation()
-                let pick = try await value.prepare(identifier: item.itemIdentifier)
-                if let message = TimelineDraftStore.sizeProblem(pick) { failure = message }
-                else { result.append(pick) }
-            } catch {
-                failure = (error as? BackendError)?.message ?? "部分照片或视频无法读取，请重新选择"
-            }
+    /// 先出预览，再做压缩和摘要。预览一就绪就回调，页面不用等整批处理完。
+    static func prepare(
+        _ item: PhotosPickerItem,
+        onPreview: @escaping @Sendable (Data, Bool) async -> Void
+    ) async throws -> PickedMedia {
+        guard let value = try await item.loadTransferable(type: GalleryFile.self) else {
+            throw CocoaError(.fileReadUnknown)
         }
-        return (result, failure)
-    }
-
-    private func prepare(identifier: String?) async throws -> PickedMedia {
-        var selected = file
-        var takenAt = Self.accessibleAssetDate(identifier)
+        try Task.checkCancellation()
         let thumbnail: Data?
-        if isVideo {
-            let info = await Self.videoMetadata(url: file.url)
+        var takenAt = accessibleAssetDate(item.itemIdentifier)
+        if value.isVideo {
+            let info = await videoMetadata(url: value.file.url)
             takenAt = takenAt ?? info.takenAt
             thumbnail = info.thumbnail
         } else {
-            selected = try autoreleasepool {
-                let data = try Data(contentsOf: file.url, options: .mappedIfSafe)
-                takenAt = takenAt ?? Self.imageTakenDate(data)
-                let fitted = DisplayImageFit.fit(data)
-                return fitted == data ? file : try LocalMediaFile(image: fitted)
-            }
-            thumbnail = DisplayImageFit.previewJPEG(at: selected.url)
+            thumbnail = await Task.detached(priority: .userInitiated) {
+                DisplayImageFit.previewJPEG(at: value.file.url)
+            }.value
         }
         guard let thumbnail else {
             throw BackendError(code: "PREVIEW", message: "无法生成预览，请换一张照片或视频")
         }
+        await onPreview(thumbnail, value.isVideo)
+        try Task.checkCancellation()
+        return try await value.finish(identifier: item.itemIdentifier, thumbnail: thumbnail, takenAt: takenAt)
+    }
+
+    private func finish(identifier: String?, thumbnail: Data, takenAt knownDate: Date?) async throws -> PickedMedia {
+        var selected = file
+        var takenAt = knownDate
+        if !isVideo {
+            let prepared = try await Task.detached(priority: .utility) {
+                try autoreleasepool {
+                    let data = try Data(contentsOf: file.url, options: .mappedIfSafe)
+                    let date = knownDate ?? GalleryFile.imageTakenDate(data)
+                    let fitted = DisplayImageFit.fit(data)
+                    let stored = fitted == data ? file : try LocalMediaFile(image: fitted)
+                    return (stored, date)
+                }
+            }.value
+            selected = prepared.0
+            takenAt = prepared.1
+        }
         let payload = MediaPayload.file(selected)
+        let digest = try await Task.detached(priority: .utility) {
+            try payload.digest()
+        }.value
         return PickedMedia(
             payload: payload, filename: isVideo ? "clip.mp4" : "photo.jpg",
             mime: isVideo ? "video/mp4" : "image/jpeg", isVideo: isVideo,
             thumbnailJPEG: thumbnail, sourceIdentifier: identifier,
-            contentDigest: try payload.digest(), takenAt: takenAt
+            contentDigest: digest, takenAt: takenAt, ready: true
         )
     }
 

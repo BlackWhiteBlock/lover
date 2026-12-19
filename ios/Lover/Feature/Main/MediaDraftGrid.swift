@@ -93,7 +93,10 @@ struct MediaDraftGrid: View {
                                 .overlay {
                                     MediaCellTouchSurface(
                                         reorderEnabled: cells.count > 1,
-                                        onTap: { previewItem = DraftPreviewItem(cell: cell) },
+                                        onTap: {
+                                            if case .local(let pick) = cell, !pick.ready { return }
+                                            previewItem = DraftPreviewItem(cell: cell)
+                                        },
                                         onBegan: { beginReorder(cell.id, at: $0) },
                                         onChanged: { updateReorder(cell.id, at: $0) },
                                         onEnded: { clearDrag() }
@@ -111,7 +114,10 @@ struct MediaDraftGrid: View {
                                 .zIndex(draggedID == cell.id ? 1 : 0)
                         } else {
                             tile(cell, index: index)
-                                .onTapGesture { previewItem = DraftPreviewItem(cell: cell) }
+                                .onTapGesture {
+                                    if case .local(let pick) = cell, !pick.ready { return }
+                                    previewItem = DraftPreviewItem(cell: cell)
+                                }
                         }
                     }
                     if row.count < 3 {
@@ -200,10 +206,13 @@ struct MediaDraftGrid: View {
         case .local(let pick):
             if let thumb = pick.thumbnailJPEG, let image = UIImage(data: thumb) {
                 Image(uiImage: image).resizable().scaledToFill()
-            } else if pick.isVideo {
-                Color.black.opacity(0.72)
             } else {
-                Color.black.opacity(0.06)
+                ZStack {
+                    if pick.isVideo { Color.black.opacity(0.72) }
+                    else { Color.black.opacity(0.06) }
+                    ProgressView()
+                        .tint(pick.isVideo ? .white : nil)
+                }
             }
         }
     }
@@ -460,10 +469,79 @@ private func appendPickedMedia(
     notices: NoticeCenter
 ) async {
     guard !items.isEmpty else { return }
-    let (loaded, failure) = await GalleryFile.load(items)
-    guard !Task.isCancelled else { return }
-    let skipped = duplicateCount(in: cells.wrappedValue, picks: loaded, deduplicate: deduplicate)
-    cells.wrappedValue = MediaDraftOrdering.merging(cells.wrappedValue, picks: loaded, deduplicate: deduplicate)
+    let room = max(0, mediaDraftMaxCount - cells.wrappedValue.count)
+    var slots: [(item: PhotosPickerItem, id: UUID)] = []
+    var skipped = 0
+    var next = cells.wrappedValue
+    for item in items.prefix(room) {
+        let identifier = item.itemIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if deduplicate, let identifier, !identifier.isEmpty,
+           next.contains(where: { cell in
+               if case .local(let pick) = cell { return pick.sourceIdentifier == identifier }
+               return false
+           }) {
+            skipped += 1
+            continue
+        }
+        let isVideo = item.supportedContentTypes.contains { $0.conforms(to: .movie) || $0.conforms(to: .video) }
+        let placeholder = PickedMedia.placeholder(identifier: identifier, isVideo: isVideo)
+        next.append(.local(placeholder))
+        slots.append((item, placeholder.id))
+    }
+    cells.wrappedValue = next
+
+    var failure: String?
+    await withTaskGroup(of: PreparedPick.self) { group in
+        var pending = slots.makeIterator()
+        var running = 0
+        func startNext() {
+            guard running < 2, let slot = pending.next() else { return }
+            running += 1
+            group.addTask {
+                do {
+                    let pick = try await GalleryFile.prepare(slot.item) { thumbnail, isVideo in
+                        await MainActor.run {
+                            updatePreparingCell(cells, id: slot.id, thumbnail: thumbnail, isVideo: isVideo)
+                        }
+                    }
+                    return PreparedPick(id: slot.id, pick: pick, message: nil)
+                } catch {
+                    let message = (error as? BackendError)?.message ?? "部分照片或视频无法读取，请重新选择"
+                    return PreparedPick(id: slot.id, pick: nil, message: message)
+                }
+            }
+        }
+        startNext()
+        startNext()
+        for await result in group {
+            running -= 1
+            if Task.isCancelled {
+                group.cancelAll()
+                break
+            }
+            if let pick = result.pick {
+                if let message = TimelineDraftStore.sizeProblem(pick) {
+                    failure = message
+                    removeCell(cells, id: result.id)
+                } else if deduplicate, duplicateReady(cells.wrappedValue, pick: pick, ignoring: result.id) {
+                    skipped += 1
+                    removeCell(cells, id: result.id)
+                } else {
+                    replaceCell(cells, id: result.id, pick: pick)
+                }
+            } else {
+                failure = result.message
+                removeCell(cells, id: result.id)
+            }
+            startNext()
+        }
+    }
+    if Task.isCancelled {
+        cells.wrappedValue.removeAll { cell in
+            if case .local(let pick) = cell { return !pick.ready }
+            return false
+        }
+    }
     reset.wrappedValue = []
     if let failure {
         notices.error(failure)
@@ -474,21 +552,40 @@ private func appendPickedMedia(
     }
 }
 
-private func duplicateCount(in cells: [MediaDraftCell], picks: [PickedMedia], deduplicate: Bool) -> Int {
-    guard deduplicate else { return 0 }
-    var kept = cells.compactMap { cell -> PickedMedia? in
-        if case .local(let pick) = cell { return pick }
-        return nil
+private struct PreparedPick: Sendable {
+    let id: UUID
+    let pick: PickedMedia?
+    let message: String?
+}
+
+@MainActor
+private func updatePreparingCell(_ cells: Binding<[MediaDraftCell]>, id: UUID, thumbnail: Data, isVideo: Bool) {
+    guard let index = cells.wrappedValue.firstIndex(where: { $0.id == id.uuidString }),
+          case .local(var pick) = cells.wrappedValue[index] else { return }
+    pick.thumbnailJPEG = thumbnail
+    pick.isVideo = isVideo
+    cells.wrappedValue[index] = .local(pick)
+}
+
+@MainActor
+private func replaceCell(_ cells: Binding<[MediaDraftCell]>, id: UUID, pick: PickedMedia) {
+    guard let index = cells.wrappedValue.firstIndex(where: { $0.id == id.uuidString }) else { return }
+    var ready = pick
+    ready.id = id
+    ready.ready = true
+    cells.wrappedValue[index] = .local(ready)
+}
+
+@MainActor
+private func removeCell(_ cells: Binding<[MediaDraftCell]>, id: UUID) {
+    cells.wrappedValue.removeAll { $0.id == id.uuidString }
+}
+
+private func duplicateReady(_ cells: [MediaDraftCell], pick: PickedMedia, ignoring id: UUID) -> Bool {
+    cells.contains { cell in
+        guard case .local(let existing) = cell, existing.id != id, existing.ready else { return false }
+        return existing.matchesSelection(of: pick)
     }
-    var skipped = 0
-    for pick in picks {
-        if kept.contains(where: { $0.matchesSelection(of: pick) }) {
-            skipped += 1
-        } else {
-            kept.append(pick)
-        }
-    }
-    return skipped
 }
 
 private struct DraftPreviewItem: Identifiable {
@@ -526,7 +623,7 @@ private struct DraftPreviewView: View {
             Group {
                 if item.isVideo, let url = item.url {
                     DraftVideoPlayer(url: url)
-                        .aspectRatio(16 / 9, contentMode: .fit)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let image = fullImage ?? item.image {
                     Image(uiImage: image).resizable().scaledToFit()
                 } else if let url = item.url {

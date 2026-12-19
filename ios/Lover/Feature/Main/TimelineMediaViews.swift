@@ -339,7 +339,7 @@ struct MemoryDetailView: View {
     @Environment(AppRepository.self) private var repository
     @State var item: MediaItem
     @State private var full: MediaItem?
-    @State private var lightboxIndex: Int?
+    @State private var lightboxTarget: MemoryLightboxTarget?
     @State private var editing = false
     @State private var deleted = false
     @State private var loadFailed = false
@@ -387,12 +387,9 @@ struct MemoryDetailView: View {
             if deleted { dismiss() }
             else { Task { await loadDetail(markRead: false) } }
         }
-        .fullScreenCover(isPresented: Binding(
-            get: { lightboxIndex != nil },
-            set: { if !$0 { lightboxIndex = nil } }
-        )) {
-            if let index = lightboxIndex, assets.indices.contains(index) {
-                MediaLightbox(asset: assets[index])
+        .fullScreenCover(item: $lightboxTarget) { target in
+            if assets.indices.contains(target.index) {
+                MediaLightbox(asset: assets[target.index])
             }
         }
     }
@@ -482,12 +479,14 @@ struct MemoryDetailView: View {
                         .foregroundStyle(mood.stone.opacity(0.35))
                     memoryTile(assets[0], index: 0, ratio: 4 / 3, radius: 32, playSize: 56)
                     if assets.count > 1 {
-                        HStack(spacing: 12) {
+                        HStack(alignment: .top, spacing: 12) {
                             memoryTile(assets[1], index: 1, ratio: 1, radius: 24, playSize: 40)
                             if assets.count > 2 {
                                 memoryTile(assets[2], index: 2, ratio: 1, radius: 24, playSize: 40)
                             } else {
-                                Color.clear.aspectRatio(1, contentMode: .fit)
+                                Color.clear
+                                    .aspectRatio(1, contentMode: .fit)
+                                    .frame(maxWidth: .infinity)
                             }
                         }
                     }
@@ -531,22 +530,31 @@ struct MemoryDetailView: View {
         radius: CGFloat,
         playSize: CGFloat
     ) -> some View {
-        Button { lightboxIndex = index } label: {
+        Button {
+            lightboxTarget = MemoryLightboxTarget(index: index)
+        } label: {
             ZStack {
                 RemoteMediaImage(urlString: asset.previewURL)
+                    .allowsHitTesting(false)
                 if asset.type == "video" {
                     Color.black.opacity(0.2)
+                        .allowsHitTesting(false)
                     Image(systemName: "play.fill")
                         .foregroundStyle(.white)
                         .frame(width: playSize, height: playSize)
                         .background(.white.opacity(0.3), in: Circle())
                         .overlay(Circle().stroke(.white.opacity(0.35)))
+                        .allowsHitTesting(false)
                 }
             }
+            .frame(maxWidth: .infinity)
             .aspectRatio(ratio, contentMode: .fit)
+            .clipped()
             .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         }
         .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
     }
 
     private func loadDetail(markRead: Bool) async {
@@ -561,23 +569,35 @@ struct MemoryDetailView: View {
     }
 }
 
+private struct MemoryLightboxTarget: Identifiable {
+    let index: Int
+    var id: Int { index }
+}
+
 private struct MediaLightbox: View {
     @Environment(\.dismiss) private var dismiss
     let asset: MediaAssetPart
 
+    private var imageURL: String? {
+        let original = asset.url.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !original.isEmpty, asset.type != "video" { return original }
+        return asset.previewURL
+    }
+
+    private var videoURL: URL? {
+        let raw = asset.url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard asset.type == "video", !raw.isEmpty else { return nil }
+        return URL(string: raw)
+    }
+
     var body: some View {
         ZStack {
             Color.black.opacity(0.92).ignoresSafeArea().onTapGesture { dismiss() }
-            if asset.type == "video",
-               let raw = (asset.url.isEmpty ? asset.previewURL : asset.url)?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !raw.isEmpty,
-               let url = URL(string: raw) {
+            if let url = videoURL {
                 MemoryVideoPlayer(url: url)
-                    .aspectRatio(16 / 9, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 16))
-                    .padding(16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                RemoteMediaImage(urlString: asset.url.isEmpty ? asset.previewURL : asset.url, fit: .fit)
+                RemoteMediaImage(urlString: imageURL, fit: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: 16))
                     .padding(16)
                     .onTapGesture { dismiss() }

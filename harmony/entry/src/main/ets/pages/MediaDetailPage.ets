@@ -497,10 +497,8 @@ struct MediaDetailPage {
           previewUri: this.assetPreview(part),
         })
           .width('100%')
-          .aspectRatio(16 / 9)
-          .constraintSize({ maxHeight: '80%' })
-          .margin({ left: 16, right: 16 })
-          .borderRadius(16)
+          .height('100%')
+          .objectFit(ImageFit.Contain)
           .controls(true)
           .autoPlay(true)
           .onClick(() => {
