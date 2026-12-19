@@ -2107,7 +2107,7 @@ struct MediaComposeSheet: View {
             seeded = true
             if let existing {
                 caption = existing.caption
-                if let raw = existing.mediaDate, let parsed = dateFromDay(raw) { date = parsed }
+                if let parsed = dateFromDay(existing.mediaDate) { date = parsed }
                 cells = existing.assets.sorted { $0.sortOrder < $1.sortOrder }.map { .remote($0) }
             } else if let draft = TimelineDraftStore.load(userId: draftUserId) {
                 caption = draft.caption
