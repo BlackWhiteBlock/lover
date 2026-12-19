@@ -14,6 +14,7 @@ extension SessionStore: SessionStoring {}
 
 private final class UploadProgressDelegate: NSObject, URLSessionTaskDelegate {
     private let onFraction: @MainActor @Sendable (Double) -> Void
+    private var lastSent = -1.0
 
     init(onFraction: @escaping @MainActor @Sendable (Double) -> Void) {
         self.onFraction = onFraction
@@ -27,7 +28,10 @@ private final class UploadProgressDelegate: NSObject, URLSessionTaskDelegate {
         totalBytesExpectedToSend: Int64
     ) {
         guard totalBytesExpectedToSend > 0 else { return }
-        let fraction = Double(totalBytesSent) / Double(totalBytesExpectedToSend)
+        let fraction = min(max(Double(totalBytesSent) / Double(totalBytesExpectedToSend), 0), 1)
+        // 和安卓一样按约 2% 上报，避免每个数据包都刷新整张时光页。
+        if fraction < 1, fraction - lastSent < 0.02 { return }
+        lastSent = fraction
         Task { @MainActor in onFraction(fraction) }
     }
 }

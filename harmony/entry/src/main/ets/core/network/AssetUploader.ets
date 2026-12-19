@@ -209,13 +209,29 @@ export class AssetUploader {
     isVideo: boolean,
     onProgress?: (fraction: number) => void,
   ): Promise<void> {
+    const httpRequest = http.createHttp()
     try {
-      const httpRequest = http.createHttp()
       const headerRecord: Record<string, string> = {
         'Content-Type': `multipart/form-data; boundary=${boundary}`,
       }
       if (hasBearer && bearerToken.length > 0) {
         headerRecord['Authorization'] = `Bearer ${bearerToken}`
+      }
+
+      let lastSent = -1
+      const progressListener = (info: http.DataSendProgressInfo): void => {
+        if (onProgress === undefined || info.totalSize <= 0) {
+          return
+        }
+        const fraction = Math.min(1, Math.max(0, info.sendSize / info.totalSize))
+        if (fraction < 1 && fraction - lastSent < 0.02) {
+          return
+        }
+        lastSent = fraction
+        onProgress(fraction)
+      }
+      if (onProgress !== undefined) {
+        httpRequest.on('dataSendProgress', progressListener)
       }
 
       const response = await httpRequest.request(uploadUrl, {
@@ -227,7 +243,6 @@ export class AssetUploader {
         readTimeout: 900000,
       })
 
-      httpRequest.destroy()
       if (onProgress !== undefined) {
         onProgress(1)
       }
@@ -242,6 +257,13 @@ export class AssetUploader {
       }
       const msg = e instanceof Error ? e.message : String(e)
       throw new BackendException('UPLOAD_NETWORK_ERROR', `无法连接媒体存储服务（${msg}）`)
+    } finally {
+      try {
+        httpRequest.off('dataSendProgress')
+      } catch (_off) {
+        // 没有进度监听时忽略
+      }
+      httpRequest.destroy()
     }
   }
 }

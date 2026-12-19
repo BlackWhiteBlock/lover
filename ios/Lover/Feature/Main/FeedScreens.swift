@@ -642,12 +642,12 @@ private struct PendingMediaUploadCard: View {
     @Environment(\.mood) private var mood
     @Environment(AppRepository.self) private var repository
     let upload: PendingMediaUpload
+    @State private var preview: UIImage?
 
     var body: some View {
-        let fraction = min(max(upload.progress, 0.06), 1)
         ZStack {
-            if let image = UIImage(data: upload.previewData) {
-                Image(uiImage: image).resizable().scaledToFill()
+            if let preview {
+                Image(uiImage: preview).resizable().scaledToFill()
             } else {
                 mood.blush
             }
@@ -679,9 +679,7 @@ private struct PendingMediaUploadCard: View {
                 }
                 .padding(.horizontal, 28)
             } else {
-                Rectangle()
-                    .fill(LinearGradient(stops: uploadWashStops(fraction), startPoint: .leading, endPoint: .trailing))
-                    .animation(.easeOut(duration: 0.48), value: fraction)
+                UploadWash(progress: upload.progress)
             }
             VStack {
                 Spacer()
@@ -705,6 +703,52 @@ private struct PendingMediaUploadCard: View {
         .frame(maxWidth: .infinity)
         .frame(height: 188)
         .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
+        .onAppear {
+            if preview == nil {
+                preview = UIImage(data: upload.previewData)
+            }
+        }
+    }
+}
+
+/// 进度渐变按帧推进，避免每次上报都重新起一段动画，看起来一顿一顿。
+private struct UploadWash: View {
+    var progress: Double
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = 0.04
+
+    var body: some View {
+        UploadWashFill(progress: shown)
+            .onAppear { shown = clamped(progress) }
+            .onChange(of: progress) { _, next in
+                let target = clamped(next)
+                guard abs(target - shown) >= 0.004 else { return }
+                if reduceMotion {
+                    shown = target
+                } else {
+                    withAnimation(.timingCurve(0.4, 0, 0.2, 1, duration: 0.52)) {
+                        shown = target
+                    }
+                }
+            }
+    }
+
+    private func clamped(_ value: Double) -> Double {
+        min(max(value, 0.04), 1)
+    }
+}
+
+private struct UploadWashFill: View, Animatable {
+    var progress: Double
+
+    var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        Rectangle()
+            .fill(LinearGradient(stops: uploadWashStops(progress), startPoint: .leading, endPoint: .trailing))
     }
 }
 
