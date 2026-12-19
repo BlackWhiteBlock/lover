@@ -9,6 +9,8 @@ test('harmony push jwt is a PS256 service-account token valid for one hour', () 
   const now = 1_700_000_000;
   const token = signHarmonyJwt('key-1', 'sub-account', pem, now);
   const [headerPart, payloadPart] = token.split('.');
+  assert.ok(headerPart);
+  assert.ok(payloadPart);
   const header = JSON.parse(Buffer.from(headerPart, 'base64url').toString('utf8')) as {
     alg: string;
     kid: string;
