@@ -115,11 +115,90 @@
   </ul>
   <p>我们不会把你的个人信息出售给第三方。</p>
 
-  <h2>6. 保存与删除</h2>
+  <h2>6. 第三方 SDK</h2>
+  <p>为实现消息推送和本机号码一键登录，Android 应用集成了下列第三方 SDK。下表中的 SDK 名称、开发者和隐私政策链接与全国 SDK 管理服务平台及各 SDK 官方公示保持一致。收集信息范围以各 SDK 官方隐私政策为准。这些 SDK 仅在对应功能需要时处理信息，不用于广告。</p>
+  <table>
+    <thead>
+      <tr>
+        <th>SDK 名称</th>
+        <th>开发者</th>
+        <th>收集信息范围</th>
+        <th>使用目的</th>
+        <th>隐私政策链接</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>OPPO PUSH 客户端SDK</td>
+        <td>广东欢太科技有限公司</td>
+        <td>RegisterId、appKey、appSecret、MCS应用包名、应用包名、应用版本号、推送SDK版本号</td>
+        <td>在 OPPO 手机上，把伴侣之间的邀请、回应和时光更新送到设备</td>
+        <td><a href="https://open.oppomobile.com/new/developmentDoc/info?id=11228">https://open.oppomobile.com/new/developmentDoc/info?id=11228</a></td>
+      </tr>
+      <tr>
+        <td>vivo推送SDK</td>
+        <td>维沃移动通信有限公司</td>
+        <td>appid、appkey、应用包名、应用版本号、pushSDK版本、vpush的regid、设备类型、系统类型、系统版本</td>
+        <td>在 vivo 手机上，把伴侣之间的邀请、回应和时光更新送到设备</td>
+        <td><a href="https://dev.vivo.com.cn/documentCenter/doc/878">https://dev.vivo.com.cn/documentCenter/doc/878</a></td>
+      </tr>
+      <tr>
+        <td>小米推送</td>
+        <td>北京小米移动软件有限公司</td>
+        <td>应用包名、版本号和运行状态，消息创建、送达和点击时间及推送的消息内容，设备厂商、设备型号、设备内存、操作系统版本、小米推送SDK版本、设备归属地、SIM卡运营商名称、当前网络类型、WiFi状态，通知栏设置</td>
+        <td>在小米手机上，把伴侣之间的邀请、回应和时光更新送到设备</td>
+        <td><a href="https://dev.mi.com/console/doc/detail?pId=1822">https://dev.mi.com/console/doc/detail?pId=1822</a></td>
+      </tr>
+      <tr>
+        <td>荣耀推送SDK</td>
+        <td>深圳荣耀软件技术有限公司</td>
+        <td>设备标识符（AAID、PushToken）、APPID、应用包名</td>
+        <td>在荣耀手机上，把伴侣之间的邀请、回应和时光更新送到设备</td>
+        <td><a href="https://developer.honor.com/cn/docs/11002/guides/sdk-data-security">https://developer.honor.com/cn/docs/11002/guides/sdk-data-security</a></td>
+      </tr>
+      <tr>
+        <td>华为推送SDK</td>
+        <td>华为软件技术有限公司</td>
+        <td>应用基本信息，设备型号、操作系统信息、系统设置信息、AAID，网络信息、运营商信息、SSID、IP地址。其中系统设置信息、AAID、运营商信息、SSID、IP地址仅在本地处理，不上传至华为服务器</td>
+        <td>在华为手机上，把伴侣之间的邀请、回应和时光更新送到设备</td>
+        <td><a href="https://developer.huawei.com/consumer/cn/doc/development/HMSCore-Guides/sdk-data-security-0000001050042177">https://developer.huawei.com/consumer/cn/doc/development/HMSCore-Guides/sdk-data-security-0000001050042177</a></td>
+      </tr>
+      <tr>
+        <td>性能加速库</td>
+        <td>华为软件技术有限公司</td>
+        <td>设备型号、客户端EMUI版本号、Android版本号，运营商标识信息、提供服务的国家码、网络链接类型，开发者应用名称、应用版本号、应用包名、应用App ID，接口调用类型、HMS Core的版本号、接口调用结果码、接口响应时延。华为官方说明上述信息不属于个人信息</td>
+        <td>随华为推送能力一起集成，用于华为设备上的产品运营与维护</td>
+        <td><a href="https://developer.huawei.com/consumer/cn/doc/development/graphics-Guides/sdk-data-security-0000001050707297">https://developer.huawei.com/consumer/cn/doc/development/graphics-Guides/sdk-data-security-0000001050707297</a></td>
+      </tr>
+      <tr>
+        <td>号码认证</td>
+        <td>阿里巴巴云计算（北京）有限公司</td>
+        <td>网络类型，IP地址、设备制造商、设备型号、手机操作系统、SIM卡信息、运营商类型</td>
+        <td>仅在你选择本机号码一键登录时，完成本机号码认证</td>
+        <td><a href="https://terms.aliyun.com/legal-agreement/terms/suit_bu1_ali_cloud/suit_bu1_ali_cloud202112211045_86198.html">https://terms.aliyun.com/legal-agreement/terms/suit_bu1_ali_cloud/suit_bu1_ali_cloud202112211045_86198.html</a></td>
+      </tr>
+      <tr>
+        <td>号码认证-android</td>
+        <td>中移互联网有限公司</td>
+        <td>网络类型、网络地址、SIM卡运营商类型、本机号码信息、SIM卡状态、手机设备型号、手机操作系统、硬件厂商、OAID、应用包信息</td>
+        <td>仅在你选择本机号码一键登录，且本机为移动号码时，核验本机号码</td>
+        <td><a href="https://wap.cmpassport.com/resources/html/contract2.html">https://wap.cmpassport.com/resources/html/contract2.html</a></td>
+      </tr>
+      <tr>
+        <td>联通认证SDK</td>
+        <td>联通在线信息科技有限公司</td>
+        <td>手机号码、IP地址、宿主应用包名与签名、设备类型、操作系统版本、运营商类型、网络状态、WiFi状态</td>
+        <td>仅在你选择本机号码一键登录，且本机为联通号码时，核验本机号码</td>
+        <td><a href="https://msv6.wosms.cn/html/oauth/protocol2.html">https://msv6.wosms.cn/html/oauth/protocol2.html</a></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>7. 保存与删除</h2>
   <p>账号和你写入的内容会在你使用期间保存。解除绑定后，这些内容仍保留在服务器上，但双方都无法再查看。短信验证码在短期失效后不再使用。你点击「使用当前位置」时提交的那一次坐标不入库。</p>
   <p>应用内可以退出登录。在「我们」里的「账号」中可以解除关系，也可以注销账号。注销会删除该账号及其个人内容，且无法恢复；若还在一段关系里，需要先解除关系。如需查阅或更正个人信息，也可以发送邮件至 <a href="mailto:zhouzhuheyuan@zzhysmart.cn">zhouzhuheyuan@zzhysmart.cn</a>。我们会在核实身份后的 15 个工作日内处理。法律法规要求留存的信息，会在规定期限届满后删除或匿名化。</p>
 
-  <h2>7. 个人信息保护措施</h2>
+  <h2>8. 个人信息保护措施</h2>
   <p>你的信息存放在中华人民共和国境内的服务器。我们在个人信息保护方面采取以下措施：</p>
   <ul>
     <li>身份鉴别：登录时通过短信验证码或本机号码认证核验身份。登录后的请求需要有效的登录凭证，凭证失效后不能继续访问账号内容。</li>
@@ -129,13 +208,13 @@
     <li>安全审计：管理后台的关键操作会留下审计记录，便于核对谁在何时做了哪些管理操作。</li>
   </ul>
 
-  <h2>8. 未成年人</h2>
+  <h2>9. 未成年人</h2>
   <p>本服务面向成年人。未满十四周岁的未成年人请不要注册或使用。如果我们发现在未获得监护人同意的情况下收集了未满十四周岁未成年人的个人信息，会尽快删除。</p>
 
-  <h2>9. 本政策的更新</h2>
+  <h2>10. 本政策的更新</h2>
   <p>我们可能因功能或法律要求更新本政策。更新后的文本公布在本页面，并修改上方的生效日期。若变更会实质减损你的权利，我们会以应用内可察觉的方式提示。更新生效后你继续使用，即表示你已了解更新后的政策。</p>
 
-  <h2>10. 联系我们</h2>
+  <h2>11. 联系我们</h2>
   <p>运营者：舟筑和圆（南京）智能科技有限公司。地址：南京市鼓楼区郑和中路116号C座1002室。对个人信息有疑问、意见或投诉，请发邮件至 <a href="mailto:zhouzhuheyuan@zzhysmart.cn">zhouzhuheyuan@zzhysmart.cn</a>。你也可以在应用的「我们」页面打开本政策和《用户协议》。</p>
 </body>
 </html>
