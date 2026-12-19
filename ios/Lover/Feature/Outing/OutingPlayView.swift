@@ -242,18 +242,21 @@ struct OutingPlayView: View {
                 cityRow
                 // 对齐安卓：新建/收起按钮置顶，有任一待回应或已约定卡时可见
                 if !theirPending.isEmpty || !myPending.isEmpty || !upcomingPlans.isEmpty {
-                    Button(composing ? "收起" : "新建要约") {
+                    Button {
                         composing.toggle()
+                    } label: {
+                        Text(composing ? "收起" : "新建要约")
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(mood.accent)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(Color.white, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                                    .stroke(mood.softOutline, lineWidth: 1)
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
                     }
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(mood.accent)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-                    .background(Color.white, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 28, style: .continuous)
-                            .stroke(mood.softOutline, lineWidth: 1)
-                    )
                     .buttonStyle(.plain)
                 }
                 if showDraw {
@@ -907,6 +910,7 @@ struct OutingPlayView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 48)
                 .background(mood.soft.opacity(enabled ? 1 : 0.45), in: Capsule())
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .disabled(!enabled)

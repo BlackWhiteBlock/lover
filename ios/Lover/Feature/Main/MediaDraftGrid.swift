@@ -31,14 +31,15 @@ let mediaDraftMaxCount = 20
 enum MediaDraftOrdering {
     static func merging(_ cells: [MediaDraftCell], picks: [PickedMedia], deduplicate: Bool) -> [MediaDraftCell] {
         var result = cells
-        var keys = Set(cells.compactMap { cell -> String? in
-            if case .local(let pick) = cell { return pick.selectionKey }
+        var kept = cells.compactMap { cell -> PickedMedia? in
+            if case .local(let pick) = cell { return pick }
             return nil
-        })
+        }
         for pick in picks {
             guard result.count < mediaDraftMaxCount else { break }
-            if deduplicate && !keys.insert(pick.selectionKey).inserted { continue }
+            if deduplicate && kept.contains(where: { $0.matchesSelection(of: pick) }) { continue }
             result.append(.local(pick))
+            kept.append(pick)
         }
         return result
     }
@@ -70,40 +71,58 @@ struct MediaDraftGrid: View {
     var problemIndex: Int? = nil
     @State private var previewItem: DraftPreviewItem?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @GestureState private var dragActive = false
+    @State private var dragActiveArmed = false
+    private var dragActive: Bool { dragActiveArmed && draggedID != nil }
     @State private var draggedID: String?
     @State private var dragLocation: CGPoint?
     @State private var touchOffset = CGSize.zero
     @State private var cellFrames: [String: CGRect] = [:]
     @State private var insideGrid = false
 
-    private let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
-
     var body: some View {
-        LazyVGrid(columns: columns, spacing: 8) {
-            ForEach(Array(cells.enumerated()), id: \.element.id) { index, cell in
-                if canEdit {
-                    tile(cell, index: index)
-                        .background {
-                            GeometryReader { geometry in
-                                Color.clear.preference(key: MediaCellFrames.self, value: [cell.id: geometry.frame(in: .named("media-grid"))])
-                            }
+        let indexed = Array(cells.enumerated())
+        let rows = stride(from: 0, to: indexed.count, by: 3).map { start in
+            Array(indexed[start..<min(start + 3, indexed.count)])
+        }
+        VStack(spacing: 8) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                HStack(spacing: 8) {
+                    ForEach(row, id: \.element.id) { index, cell in
+                        if canEdit {
+                            tile(cell, index: index)
+                                .overlay {
+                                    MediaCellTouchSurface(
+                                        reorderEnabled: cells.count > 1,
+                                        onTap: { previewItem = DraftPreviewItem(cell: cell) },
+                                        onBegan: { beginReorder(cell.id, at: $0) },
+                                        onChanged: { updateReorder(cell.id, at: $0) },
+                                        onEnded: { clearDrag() }
+                                    )
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                }
+                                .background {
+                                    GeometryReader { geometry in
+                                        Color.clear.preference(key: MediaCellFrames.self, value: [cell.id: geometry.frame(in: .global)])
+                                    }
+                                }
+                                .scaleEffect(dragActive && insideGrid && draggedID == cell.id && !reduceMotion ? 1.08 : 1)
+                                .opacity(dragActive && insideGrid && draggedID != cell.id ? 0.72 : 1)
+                                .offset(dragOffset(for: cell.id))
+                                .zIndex(draggedID == cell.id ? 1 : 0)
+                        } else {
+                            tile(cell, index: index)
+                                .onTapGesture { previewItem = DraftPreviewItem(cell: cell) }
                         }
-                        .scaleEffect(dragActive && insideGrid && draggedID == cell.id && !reduceMotion ? 1.08 : 1)
-                        .opacity(dragActive && insideGrid && draggedID != cell.id ? 0.72 : 1)
-                        .offset(dragOffset(for: cell.id))
-                        .zIndex(draggedID == cell.id ? 1 : 0)
-                        .simultaneousGesture(reorderGesture(for: cell.id))
-                } else {
-                    tile(cell, index: index)
+                    }
+                    if row.count < 3 {
+                        ForEach(0..<(3 - row.count), id: \.self) { _ in
+                            Color.clear.aspectRatio(1, contentMode: .fit)
+                        }
+                    }
                 }
             }
         }
-        .coordinateSpace(name: "media-grid")
         .onPreferenceChange(MediaCellFrames.self) { cellFrames = $0 }
-        .onChange(of: dragActive) { _, active in
-            if !active { clearDrag() }
-        }
         .onDisappear { clearDrag() }
         .fullScreenCover(item: $previewItem) { item in
             DraftPreviewView(item: item)
@@ -111,54 +130,60 @@ struct MediaDraftGrid: View {
     }
 
     private func tile(_ cell: MediaDraftCell, index: Int) -> some View {
-        ZStack {
-            preview(cell)
-                .frame(maxWidth: .infinity)
-                .aspectRatio(1, contentMode: .fit)
-                .background(mood.blush)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay {
-                    if problemIndex == index {
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .stroke(Color(red: 0.89, green: 0.36, blue: 0.36), lineWidth: 2)
-                        Text("过大")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color(red: 0.89, green: 0.36, blue: 0.36), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                preview(cell)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+            }
+            .clipped()
+            .background(mood.blush)
+            .overlay {
+                if cell.isVideo {
+                    Image(systemName: "play.circle")
+                        .font(.system(size: 28))
+                        .foregroundStyle(.white)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if canRemove(cell) {
+                    Button {
+                        cells.removeAll { $0.id == cell.id }
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 20))
+                            .foregroundStyle(.white, .black.opacity(0.4))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
+                    .accessibilityLabel("移除第 \(index + 1) 项媒体")
+                    .buttonStyle(LoverPressStyle())
                 }
-                .contentShape(Rectangle())
-                .onTapGesture { previewItem = DraftPreviewItem(cell: cell) }
-            if cell.isVideo {
-                Image(systemName: "play.circle")
-                    .font(.system(size: 28))
+            }
+            .overlay(alignment: .bottomLeading) {
+                Text("\(index + 1)")
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.white)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(mood.soft.opacity(0.9), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .padding(6)
             }
-            if canRemove(cell) {
-                Button {
-                    cells.removeAll { $0.id == cell.id }
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 20))
-                        .foregroundStyle(.white, .black.opacity(0.4))
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+            .overlay {
+                if problemIndex == index {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(Color(red: 0.89, green: 0.36, blue: 0.36), lineWidth: 2)
+                    Text("过大")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color(red: 0.89, green: 0.36, blue: 0.36), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
-                .accessibilityLabel("移除第 \(index + 1) 项媒体")
-                .buttonStyle(LoverPressStyle())
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             }
-            Text("\(index + 1)")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 5)
-                .padding(.vertical, 1)
-                .background(mood.soft.opacity(0.9), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .padding(6)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-        }
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     private func canRemove(_ cell: MediaDraftCell) -> Bool {
@@ -185,31 +210,30 @@ struct MediaDraftGrid: View {
         }
     }
 
-    private func reorderGesture(for id: String) -> some Gesture {
-        LongPressGesture(minimumDuration: 0.3)
-            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("media-grid")))
-            .updating($dragActive) { value, active, _ in
-                if case .second(true, _) = value { active = true }
-            }
-            .onChanged { value in
-                guard cells.count > 1, case .second(true, let drag) = value, let drag else { return }
-                if draggedID == nil {
-                    draggedID = id
-                    if let frame = cellFrames[id] {
-                        touchOffset = CGSize(width: drag.startLocation.x - frame.midX, height: drag.startLocation.y - frame.midY)
-                    }
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                }
-                dragLocation = drag.location
-                let bounds = cellFrames.values.reduce(CGRect.null) { $0.union($1) }
-                insideGrid = bounds.contains(drag.location)
-                guard insideGrid, let source = draggedID,
-                      let target = cellFrames.first(where: { $0.value.contains(drag.location) })?.key else { return }
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
-                    _ = MediaDraftOrdering.move(&cells, source: source, target: target)
-                }
-            }
-            .onEnded { _ in clearDrag() }
+    private func beginReorder(_ id: String, at point: CGPoint) {
+        guard cells.count > 1 else { return }
+        draggedID = id
+        dragActiveArmed = true
+        if let frame = cellFrames[id] {
+            touchOffset = CGSize(width: point.x - frame.midX, height: point.y - frame.midY)
+        } else {
+            touchOffset = .zero
+        }
+        dragLocation = point
+        insideGrid = true
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
+    private func updateReorder(_ id: String, at point: CGPoint) {
+        guard draggedID == id else { return }
+        dragLocation = point
+        let bounds = cellFrames.values.reduce(CGRect.null) { $0.union($1) }
+        insideGrid = bounds.contains(point)
+        guard insideGrid,
+              let target = cellFrames.first(where: { $0.value.contains(point) })?.key else { return }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+            _ = MediaDraftOrdering.move(&cells, source: id, target: target)
+        }
     }
 
     private func dragOffset(for id: String) -> CGSize {
@@ -219,17 +243,135 @@ struct MediaDraftGrid: View {
 
     private func clearDrag() {
         draggedID = nil
+        dragActiveArmed = false
         dragLocation = nil
         insideGrid = false
         touchOffset = .zero
     }
 }
 
+/// 格子触摸层：轻点预览，长按后才排序。手指一移动就让给外层 ScrollView，页面可以正常滑动。
+private struct MediaCellTouchSurface: UIViewRepresentable {
+    var reorderEnabled: Bool
+    var onTap: () -> Void
+    var onBegan: (CGPoint) -> Void
+    var onChanged: (CGPoint) -> Void
+    var onEnded: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func makeUIView(context: Context) -> MediaCellTouchView {
+        let view = MediaCellTouchView()
+        view.coordinator = context.coordinator
+        return view
+    }
+
+    func updateUIView(_ view: MediaCellTouchView, context: Context) {
+        context.coordinator.parent = self
+        view.coordinator = context.coordinator
+        view.longPress.isEnabled = reorderEnabled
+    }
+
+    final class Coordinator {
+        var parent: MediaCellTouchSurface
+        init(parent: MediaCellTouchSurface) { self.parent = parent }
+    }
+}
+
+private final class MediaCellTouchView: UIView, UIGestureRecognizerDelegate {
+    weak var coordinator: MediaCellTouchSurface.Coordinator?
+    let longPress = UILongPressGestureRecognizer()
+    private let tap = UITapGestureRecognizer()
+    private weak var lockedScroll: UIScrollView?
+    private var reordering = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isAccessibilityElement = false
+        longPress.minimumPressDuration = 0.35
+        longPress.allowableMovement = 12
+        longPress.cancelsTouchesInView = false
+        longPress.delegate = self
+        longPress.addTarget(self, action: #selector(handleLongPress))
+        tap.cancelsTouchesInView = false
+        tap.delegate = self
+        tap.require(toFail: longPress)
+        tap.addTarget(self, action: #selector(handleTap))
+        addGestureRecognizer(longPress)
+        addGestureRecognizer(tap)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        // 右上角留给移除按钮。
+        let removeHole = CGRect(x: bounds.maxX - 44, y: 0, width: 44, height: 44)
+        if removeHole.contains(point) { return false }
+        return bounds.contains(point)
+    }
+
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil { unlockScroll() }
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        otherGestureRecognizer is UIPanGestureRecognizer
+    }
+
+    @objc private func handleTap() {
+        guard !reordering else { return }
+        coordinator?.parent.onTap()
+    }
+
+    @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
+        let point = gesture.location(in: nil)
+        switch gesture.state {
+        case .began:
+            reordering = true
+            lockScroll()
+            coordinator?.parent.onBegan(point)
+        case .changed:
+            guard reordering else { return }
+            coordinator?.parent.onChanged(point)
+        case .ended, .cancelled, .failed:
+            let wasReordering = reordering
+            reordering = false
+            unlockScroll()
+            if wasReordering { coordinator?.parent.onEnded() }
+        default:
+            break
+        }
+    }
+
+    private func lockScroll() {
+        let scroll = enclosingScrollView()
+        lockedScroll = scroll
+        scroll?.isScrollEnabled = false
+    }
+
+    private func unlockScroll() {
+        lockedScroll?.isScrollEnabled = true
+        lockedScroll = nil
+    }
+
+    private func enclosingScrollView() -> UIScrollView? {
+        var current: UIView? = superview
+        while let view = current {
+            if let scroll = view as? UIScrollView { return scroll }
+            current = view.superview
+        }
+        return nil
+    }
+}
+
 /// 对齐安卓空态选图卡片：180h 圆角 28 softSurface + softOutline 描边，点按打开系统相册。
 struct MediaPickEmptyCard: View {
     @Environment(\.mood) private var mood
+    @Environment(NoticeCenter.self) private var notices
     @Binding var cells: [MediaDraftCell]
-    var deduplicate = false
+    var deduplicate = true
     @State private var pickerItems: [PhotosPickerItem] = []
 
     var body: some View {
@@ -265,7 +407,7 @@ struct MediaPickEmptyCard: View {
         }
         .buttonStyle(.plain)
         .task(id: pickerItems) {
-            await appendPickedMedia(pickerItems, into: $cells, reset: $pickerItems, deduplicate: deduplicate)
+            await appendPickedMedia(pickerItems, into: $cells, reset: $pickerItems, deduplicate: deduplicate, notices: notices)
         }
     }
 }
@@ -273,8 +415,9 @@ struct MediaPickEmptyCard: View {
 /// 对齐安卓「继续添加（还可 N 项）」TextButton：图标 18 + 文案，soft 色。
 struct MediaAddButton: View {
     @Environment(\.mood) private var mood
+    @Environment(NoticeCenter.self) private var notices
     @Binding var cells: [MediaDraftCell]
-    var deduplicate = false
+    var deduplicate = true
     @State private var pickerItems: [PhotosPickerItem] = []
 
     private var remaining: Int { max(0, mediaDraftMaxCount - cells.count) }
@@ -295,7 +438,7 @@ struct MediaAddButton: View {
             }
             .buttonStyle(.plain)
             .task(id: pickerItems) {
-                await appendPickedMedia(pickerItems, into: $cells, reset: $pickerItems, deduplicate: deduplicate)
+                await appendPickedMedia(pickerItems, into: $cells, reset: $pickerItems, deduplicate: deduplicate, notices: notices)
             }
         }
     }
@@ -307,13 +450,37 @@ private func appendPickedMedia(
     _ items: [PhotosPickerItem],
     into cells: Binding<[MediaDraftCell]>,
     reset: Binding<[PhotosPickerItem]>,
-    deduplicate: Bool
+    deduplicate: Bool,
+    notices: NoticeCenter
 ) async {
     guard !items.isEmpty else { return }
     let loaded = await GalleryFile.load(items)
     guard !Task.isCancelled else { return }
+    let skipped = duplicateCount(in: cells.wrappedValue, picks: loaded, deduplicate: deduplicate)
     cells.wrappedValue = MediaDraftOrdering.merging(cells.wrappedValue, picks: loaded, deduplicate: deduplicate)
     reset.wrappedValue = []
+    if skipped == 1 {
+        notices.info("这张照片或视频已经添加过了")
+    } else if skipped > 1 {
+        notices.info("有 \(skipped) 项已经添加过，没有重复加入")
+    }
+}
+
+private func duplicateCount(in cells: [MediaDraftCell], picks: [PickedMedia], deduplicate: Bool) -> Int {
+    guard deduplicate else { return 0 }
+    var kept = cells.compactMap { cell -> PickedMedia? in
+        if case .local(let pick) = cell { return pick }
+        return nil
+    }
+    var skipped = 0
+    for pick in picks {
+        if kept.contains(where: { $0.matchesSelection(of: pick) }) {
+            skipped += 1
+        } else {
+            kept.append(pick)
+        }
+    }
+    return skipped
 }
 
 private struct DraftPreviewItem: Identifiable {

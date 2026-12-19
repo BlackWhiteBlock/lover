@@ -2065,7 +2065,7 @@ struct MediaComposeSheet: View {
                     }
                 }
                 if canEditMedia {
-                    MediaAddButton(cells: $cells)
+                    MediaAddButton(cells: $cells, deduplicate: true)
                 }
                 SoftField(label: "这一刻想说…", text: $caption, placeholder: "写给这段时光的一句话", limit: 200, minLines: 3)
                 if canEditMedia {
@@ -2292,7 +2292,7 @@ struct MemoryComposeSheet: View {
                 ) {
                     MemoryPlaceHeader(memory: memory)
                     if cells.isEmpty {
-                        MediaPickEmptyCard(cells: $cells)
+                        MediaPickEmptyCard(cells: $cells, deduplicate: true)
                     } else {
                         VStack(alignment: .leading, spacing: 8) {
                             MediaDraftGrid(cells: $cells)
@@ -2302,7 +2302,7 @@ struct MemoryComposeSheet: View {
                                     .foregroundStyle(mood.stone)
                             }
                         }
-                        MediaAddButton(cells: $cells)
+                        MediaAddButton(cells: $cells, deduplicate: true)
                     }
                     SoftField(label: "这一次想说…", text: $caption, placeholder: "想补一句就写在这里", limit: 200, minLines: 3)
                     LoverDateField(

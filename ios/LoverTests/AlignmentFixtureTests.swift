@@ -267,6 +267,10 @@ final class AlignmentFixtureTests: XCTestCase {
         XCTAssertEqual(batch.map(\.id), [first.id.uuidString, noIdentifier.id.uuidString])
         let merged = MediaDraftOrdering.merging(batch, picks: [sameAsset, sameContent, next], deduplicate: true)
         XCTAssertEqual(merged.map(\.id), [first.id.uuidString, noIdentifier.id.uuidString, next.id.uuidString])
+        let restored = pick(source: nil, digest: "a")
+        let pickedAgain = pick(source: "asset-a", digest: "a")
+        let resumed = MediaDraftOrdering.merging([.local(restored)], picks: [pickedAgain], deduplicate: true)
+        XCTAssertEqual(resumed.map(\.id), [restored.id.uuidString])
     }
 
     func testMediaMergingStopsAtTwentyWithoutReorderingOrDeduplicatingRemote() throws {

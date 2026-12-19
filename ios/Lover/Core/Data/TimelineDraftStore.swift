@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// 新建时光的一份本地草稿。照片和视频写进应用目录，下次点创建直接打开。
@@ -32,6 +33,11 @@ enum TimelineDraftStore {
                 mime: item["mime"] as? String ?? "image/jpeg",
                 isVideo: item["video"] as? Bool ?? false
             )
+            pick.sourceIdentifier = item["source"] as? String
+            pick.contentDigest = (item["digest"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? digest(bytes)
+            if let taken = item["takenAt"] as? Double {
+                pick.takenAt = Date(timeIntervalSince1970: taken)
+            }
             let thumbName = item["thumb"] as? String ?? ""
             if !thumbName.isEmpty {
                 pick.thumbnailJPEG = try? Data(contentsOf: dir.appendingPathComponent(thumbName))
@@ -69,7 +75,14 @@ enum TimelineDraftStore {
                 "filename": pick.filename,
                 "mime": pick.mime,
                 "video": pick.isVideo,
+                "digest": pick.contentDigest ?? digest(pick.data),
             ]
+            if let source = pick.sourceIdentifier, !source.isEmpty {
+                item["source"] = source
+            }
+            if let takenAt = pick.takenAt {
+                item["takenAt"] = takenAt.timeIntervalSince1970
+            }
             if let thumb = pick.thumbnailJPEG {
                 let thumbName = "thumb-\(pick.id.uuidString).jpg"
                 let thumbFile = dir.appendingPathComponent(thumbName)
@@ -178,6 +191,10 @@ enum TimelineDraftStore {
 
     private static func fileSize(_ url: URL) -> Int {
         (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? -1
+    }
+
+    private static func digest(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
     private static func date(from day: String) -> Date? {

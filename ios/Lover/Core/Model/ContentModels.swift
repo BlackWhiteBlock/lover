@@ -481,6 +481,21 @@ struct PickedMedia: Identifiable, Sendable {
         if let contentDigest { return "content:\(contentDigest)" }
         return "local:\(id)"
     }
+
+    /// 同一张图再次从相册选出时，草稿里可能只剩内容摘要，新选项则带着相册编号。
+    func matchesSelection(of other: PickedMedia) -> Bool {
+        if let sourceIdentifier, !sourceIdentifier.isEmpty,
+           let otherSource = other.sourceIdentifier, !otherSource.isEmpty,
+           sourceIdentifier == otherSource {
+            return true
+        }
+        if let contentDigest, !contentDigest.isEmpty,
+           let otherDigest = other.contentDigest, !otherDigest.isEmpty,
+           contentDigest == otherDigest {
+            return true
+        }
+        return false
+    }
 }
 
 /// 首次导入才预填，用户主动选择过日期后不再自动覆盖。
