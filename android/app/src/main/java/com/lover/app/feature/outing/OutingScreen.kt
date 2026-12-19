@@ -3,9 +3,12 @@ package com.lover.app.feature.outing
 import android.Manifest
 import android.icu.text.Transliterator
 import android.content.Context
+import android.location.Address
+import android.location.Geocoder
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Build
 import android.os.Looper
 import android.util.Log
 import android.net.Uri
@@ -240,16 +243,22 @@ fun OutingScreen(
                 "定位点 provider=${location.provider} accuracy=${location.accuracy}米 age=${ageSeconds}秒 " +
                     "lat=${"%.4f".format(location.latitude)} lng=${"%.4f".format(location.longitude)}",
             )
-            val described = runCatching {
+            var described = runCatching {
                 viewModel.describeHere(location.latitude, location.longitude)
             }.onFailure { error ->
                 hereLog("地址接口失败 ${error.message ?: error.javaClass.simpleName}")
             }.getOrNull()
-            here = location.latitude to location.longitude
-            hereDetail = described?.detail.orEmpty()
             if (described != null) {
                 hereLog("地址接口 city=${described.city} detail=${described.detail}")
             }
+            if (described == null || (described.city.isBlank() && described.detail.isBlank())) {
+                described = localHereAddress(context, location)
+                if (described != null) {
+                    hereLog("本地地址 city=${described.city} detail=${described.detail}")
+                }
+            }
+            here = location.latitude to location.longitude
+            hereDetail = described?.detail.orEmpty()
             val locatedCity = described?.city.orEmpty()
             val matched = matchOutingCity(locatedCity, cityChoices)
             if (matched != null) city = matched
@@ -2222,6 +2231,48 @@ private fun providerEnabled(manager: LocationManager, provider: String): Boolean
 @android.annotation.SuppressLint("MissingPermission")
 private fun knownLocation(manager: LocationManager, provider: String): Location? =
     runCatching { if (providerEnabled(manager, provider)) manager.getLastKnownLocation(provider) else null }.getOrNull()
+
+private suspend fun localHereAddress(context: Context, location: Location): com.lover.app.core.model.HereAddress? {
+    if (!Geocoder.isPresent()) return null
+    val geocoder = Geocoder(context, Locale.CHINA)
+    val address = runCatching {
+        if (Build.VERSION.SDK_INT >= 33) {
+            suspendCancellableCoroutine<Address?> { cont ->
+                geocoder.getFromLocation(location.latitude, location.longitude, 1, object : Geocoder.GeocodeListener {
+                    override fun onGeocode(addresses: MutableList<Address>) {
+                        if (cont.isActive) cont.resume(addresses.firstOrNull())
+                    }
+
+                    override fun onError(errorMessage: String?) {
+                        if (cont.isActive) cont.resume(null)
+                    }
+                })
+            }
+        } else {
+            withContext(Dispatchers.IO) {
+                @Suppress("DEPRECATION")
+                geocoder.getFromLocation(location.latitude, location.longitude, 1)?.firstOrNull()
+            }
+        }
+    }.getOrNull() ?: return null
+    val city = listOf(address.locality, address.subAdminArea, address.adminArea)
+        .map { it.orEmpty().trim() }
+        .firstOrNull { it.isNotEmpty() }
+        .orEmpty()
+    val pieces = listOf(address.subLocality, address.thoroughfare, address.subThoroughfare)
+        .map { it.orEmpty().trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+    var detail = pieces.joinToString("")
+    if (detail.isEmpty()) detail = address.featureName.orEmpty().trim()
+    for (prefix in listOf(address.adminArea, address.locality, city, "南京市", "南京")) {
+        val text = prefix.orEmpty().trim()
+        if (text.isNotEmpty() && detail.startsWith(text)) detail = detail.removePrefix(text)
+    }
+    detail = detail.replace(Regex("\\s+"), "")
+    if (city.isEmpty() && detail.isEmpty()) return null
+    return com.lover.app.core.model.HereAddress(city = city, detail = detail)
+}
 
 private fun matchOutingCity(located: String, cities: List<String>): String? {
     val raw = located.trim()

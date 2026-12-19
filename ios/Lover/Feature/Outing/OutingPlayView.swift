@@ -1123,10 +1123,7 @@ struct OutingPlayView: View {
         switch outcome {
         case .ready(let location):
             here = location.coordinate
-            let described = try? await repository.describeHere(
-                latitude: location.coordinate.latitude,
-                longitude: location.coordinate.longitude
-            )
+            let described = await resolvedHereAddress(for: location)
             guard !Task.isCancelled else { return }
             hereDetail = described?.detail ?? ""
             let located = described?.city ?? ""
@@ -1149,6 +1146,52 @@ struct OutingPlayView: View {
             hereDetail = ""
             notice = "没有拿到当前位置"
         }
+    }
+
+    /// 服务端街道为空或请求失败时，改用系统逆地理，避免定位成功却提示地址解析失败。
+    private func resolvedHereAddress(for location: CLLocation) async -> HereAddress? {
+        if let remote = try? await repository.describeHere(
+            latitude: location.coordinate.latitude,
+            longitude: location.coordinate.longitude
+        ), hereAddressPresent(remote) {
+            return remote
+        }
+        return await localHereAddress(for: location)
+    }
+
+    private func hereAddressPresent(_ address: HereAddress) -> Bool {
+        !address.city.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !address.detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func localHereAddress(for location: CLLocation) async -> HereAddress? {
+        let geocoder = CLGeocoder()
+        let marks = try? await geocoder.reverseGeocodeLocation(
+            location,
+            preferredLocale: Locale(identifier: "zh_CN")
+        )
+        guard let mark = marks?.first else { return nil }
+        let city = [mark.locality, mark.administrativeArea]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty } ?? ""
+        var pieces: [String] = []
+        for item in [mark.subLocality, mark.thoroughfare, mark.subThoroughfare] {
+            let text = item?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !text.isEmpty, !pieces.contains(text) { pieces.append(text) }
+        }
+        var detail = pieces.joined()
+        if detail.isEmpty {
+            detail = (mark.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        for prefix in [mark.administrativeArea, mark.locality, city, "南京市", "南京"] {
+            let text = prefix?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !text.isEmpty, detail.hasPrefix(text) {
+                detail = String(detail.dropFirst(text.count))
+            }
+        }
+        detail = detail.replacingOccurrences(of: "\\s+", with: "", options: .regularExpression)
+        guard !city.isEmpty || !detail.isEmpty else { return nil }
+        return HereAddress(city: city, detail: detail)
     }
 
     private var cityChoices: [String] {

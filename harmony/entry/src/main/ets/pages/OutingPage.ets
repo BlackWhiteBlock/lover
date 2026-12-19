@@ -590,6 +590,84 @@ struct OutingPage {
     return location.accuracy >= 0 && location.accuracy <= 50
   }
 
+  private hereAddressPresent(address: HereAddress): boolean {
+    return (address.city ?? '').trim().length > 0 || (address.detail ?? '').trim().length > 0
+  }
+
+  private async resolvedHereAddress(latitude: number, longitude: number): Promise<HereAddress | null> {
+    try {
+      const remote = await this.vm.repository.describeHere(latitude, longitude)
+      if (this.hereAddressPresent(remote)) {
+        return remote
+      }
+    } catch (_e) {
+    }
+    return await this.localHereAddress(latitude, longitude)
+  }
+
+  private async localHereAddress(latitude: number, longitude: number): Promise<HereAddress | null> {
+    try {
+      if (!geoLocationManager.isGeocoderAvailable()) {
+        return null
+      }
+      const request: geoLocationManager.ReverseGeoCodeRequest = {
+        latitude: latitude,
+        longitude: longitude,
+        locale: 'zh',
+        maxItems: 1
+      }
+      const list = await geoLocationManager.getAddressesFromLocation(request)
+      if (list.length === 0) {
+        return null
+      }
+      const address = list[0]
+      const city = this.firstAddressText([address.locality, address.subAdministrativeArea, address.administrativeArea])
+      const pieces: string[] = []
+      const parts: Array<string | undefined> = [address.subLocality, address.roadName, address.subRoadName, address.premises]
+      for (const part of parts) {
+        const text = (part ?? '').trim()
+        if (text.length > 0 && pieces.indexOf(text) < 0) {
+          pieces.push(text)
+        }
+      }
+      let detail = pieces.join('')
+      if (detail.length === 0) {
+        detail = (address.placeName ?? '').trim()
+      }
+      const prefixes: string[] = [
+        address.administrativeArea ?? '',
+        address.locality ?? '',
+        city,
+        '南京市',
+        '南京'
+      ]
+      for (const prefix of prefixes) {
+        const text = prefix.trim()
+        if (text.length > 0 && detail.startsWith(text)) {
+          detail = detail.substring(text.length)
+        }
+      }
+      detail = detail.replace(/\s+/g, '')
+      if (city.length === 0 && detail.length === 0) {
+        return null
+      }
+      const resolved: HereAddress = { city: city, detail: detail }
+      return resolved
+    } catch (_e) {
+      return null
+    }
+  }
+
+  private firstAddressText(values: Array<string | undefined>): string {
+    for (const value of values) {
+      const text = (value ?? '').trim()
+      if (text.length > 0) {
+        return text
+      }
+    }
+    return ''
+  }
+
   private async readStreetLocation(): Promise<StreetReading> {
     const reading = new StreetReading()
     try {
@@ -749,24 +827,15 @@ struct OutingPage {
         this.showBanner(reading.coarse ? '当前地理定位有偏差，暂时无法使用' : '没有拿到当前位置', 'info')
         return
       }
-      let described: HereAddress | null = null
-      try {
-        described = await this.vm.repository.describeHere(location.latitude, location.longitude)
-      } catch (_e) {
-        this.hereLat = location.latitude
-        this.hereLng = location.longitude
-        this.hasHere = true
+      const described = await this.resolvedHereAddress(location.latitude, location.longitude)
+      this.hereLat = location.latitude
+      this.hereLng = location.longitude
+      this.hasHere = true
+      if (described === null) {
         this.hereDetail = ''
         this.showBanner('当前位置已拿到，地址没有解析出来', 'info')
         return
       }
-      if (described === null) {
-        this.showBanner('当前位置已拿到，地址没有解析出来', 'info')
-        return
-      }
-      this.hereLat = location.latitude
-      this.hereLng = location.longitude
-      this.hasHere = true
       this.hereDetail = described.detail ?? ''
       const matched = this.matchCity(described.city ?? '')
       if (matched.length > 0) {

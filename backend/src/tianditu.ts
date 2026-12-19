@@ -17,10 +17,27 @@ function textOf(value: unknown) {
   return trimmed;
 }
 
+/** 天地图成功状态有时是字符串 "0"，有时是数字 0。 */
+function statusText(value: unknown) {
+  if (typeof value === 'number' && Number.isFinite(value)) return String(Math.trunc(value));
+  return textOf(value);
+}
+
+function geocodeSucceeded(body: unknown) {
+  if (!body || typeof body !== 'object') return false;
+  return statusText((body as { status?: unknown }).status) === '0';
+}
+
+function namedCity(city: string, province: string) {
+  if (!city || city === '市辖区') return province;
+  const municipality = /^(北京市|上海市|天津市|重庆市)/.exec(city);
+  if (municipality) return municipality[1];
+  return city;
+}
+
 /** 天地图逆地理结果收成「区 + 乡镇 + 路 + 门牌」。坐标不留在这里。 */
 export function parseTiandituAddress(body: unknown): HereAddress | null {
-  if (!body || typeof body !== 'object') return null;
-  if (textOf((body as { status?: unknown }).status) !== '0') return null;
+  if (!geocodeSucceeded(body)) return null;
   const result = (body as { result?: unknown }).result;
   if (!result || typeof result !== 'object') return null;
   const component = (result as { addressComponent?: unknown }).addressComponent;
@@ -33,7 +50,7 @@ export function parseTiandituAddress(body: unknown): HereAddress | null {
   const town = textOf(part.town);
   const road = textOf(part.road);
   const number = textOf(part.address);
-  const named = !city || city === '市辖区' ? province : city;
+  const named = namedCity(city, province);
   const pieces = [county, town, road, number].filter((item, index, all) => item.length > 0 && all.indexOf(item) === index);
   let detail = pieces.join('');
   if (!detail) detail = textOf((result as { formatted_address?: unknown }).formatted_address);
@@ -103,7 +120,7 @@ export async function reverseGeocodeHere(
   if (!address) {
     log?.warn({
       ...point,
-      tiandituStatus: textOf(record.status),
+      tiandituStatus: statusText(record.status),
       msg: textOf(record.msg),
       body: excerpt,
     }, 'outing here empty');
@@ -126,8 +143,7 @@ export function placeGeocodeKeyword(city: string, area: string, address: string)
 }
 
 export function parseTiandituPoint(body: unknown): PlacePoint | null {
-  if (!body || typeof body !== 'object') return null;
-  if (textOf((body as { status?: unknown }).status) !== '0') return null;
+  if (!geocodeSucceeded(body)) return null;
   const location = (body as { location?: unknown }).location;
   if (!location || typeof location !== 'object') return null;
   const latitude = Number((location as { lat?: unknown }).lat);
