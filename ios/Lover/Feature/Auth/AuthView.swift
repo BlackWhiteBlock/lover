@@ -206,7 +206,8 @@ struct AuthView: View {
 
     private func oneTap() async {
         message = nil
-        let ticket = await once(timeout: 30) { done in
+        // 授权页由桥接层统一处理超时与关闭，避免 Swift 先放行下一次登录。
+        let ticket: PnvsTicket = await withCheckedContinuation { continuation in
             let base = AppConfig.apiBaseURL
             let privacy = privacyURL.isEmpty
                 ? base.appendingPathComponent("legal").appendingPathComponent("privacy").absoluteString
@@ -215,14 +216,14 @@ struct AuthView: View {
                 ? base.appendingPathComponent("legal").appendingPathComponent("terms").absoluteString
                 : termsURL
             LoverPnvsBridge.login(withPrivacy: privacy, terms: terms) { token, code in
-                done(PnvsTicket(token: token, code: code))
+                continuation.resume(returning: PnvsTicket(token: token, code: code))
             }
         }
-        if ticket?.code == "700000" || ticket?.code == "700001" {
+        if ticket.code == "700000" || ticket.code == "700001" {
             showSms = true
             return
         }
-        guard let token = ticket?.token, !token.isEmpty, ticket?.code == "600000" else {
+        guard let token = ticket.token, !token.isEmpty, ticket.code == "600000" else {
             showSms = true
             message = "本机号登录失败，请改用验证码"
             return

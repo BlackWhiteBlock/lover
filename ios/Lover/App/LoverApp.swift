@@ -16,8 +16,8 @@ struct LoverApp: App {
                 .environment(repository.notices)
                 .environment(repository.session)
                 .task {
-                    LoverPush.onToken = { _ in
-                        Task { await repository.registerPushQuietly() }
+                    LoverPush.onToken = { id in
+                        Task { await repository.reportPush(id) }
                     }
                     await repository.bootstrap()
                 }

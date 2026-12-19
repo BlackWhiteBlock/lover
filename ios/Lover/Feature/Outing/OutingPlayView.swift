@@ -222,7 +222,8 @@ struct OutingPlayView: View {
     @State private var composing = false
     @State private var showComplete = false
     @State private var completeTarget: PendingOutingMemory?
-    private let locator = OnceLocation()
+    private enum LocationIntent { case city, distance }
+    @State private var locationIntent: LocationIntent?
 
     var body: some View {
         NavigationStack {
@@ -400,6 +401,20 @@ struct OutingPlayView: View {
             }
         }
         .task { await reload() }
+        .task(id: locationIntent) {
+            guard let intent = locationIntent else { return }
+            let outcome = await OnceLocation().requestStreet()
+            guard !Task.isCancelled else { return }
+            switch intent {
+            case .city: await useCity(outcome)
+            case .distance:
+                if case .ready(let location) = outcome { here = location.coordinate }
+                else { here = nil }
+                keepDrawn(in: drawPool)
+            }
+            if !Task.isCancelled { locationIntent = nil }
+        }
+        .onDisappear { locationIntent = nil }
         .onChange(of: pool.map(\.id)) { _, ids in
             if let drawnId, !ids.contains(drawnId) { self.drawnId = nil }
         }
@@ -456,7 +471,8 @@ struct OutingPlayView: View {
                 } else {
                     Spacer(minLength: 8)
                 }
-                Button("使用当前位置") { Task { await useCity() } }
+                Button("使用当前位置") { locationIntent = .city }
+                    .disabled(locationIntent != nil)
                     .font(.system(size: 15))
                     .foregroundStyle(mood.soft)
                     .buttonStyle(.plain)
@@ -625,7 +641,7 @@ struct OutingPlayView: View {
                 } else {
                     ForEach(["不限", "1 公里", "3 公里", "5 公里", "10 公里"], id: \.self) { label in
                         optionRow(label, selected: radiusLabel == label) {
-                            Task { await chooseRadius(label) }
+                            chooseRadius(label)
                             openSheet = nil
                         }
                     }
@@ -1091,7 +1107,7 @@ struct OutingPlayView: View {
         }
     }
 
-    private func chooseRadius(_ label: String) async {
+    private func chooseRadius(_ label: String) {
         let km: Int? = switch label {
         case "1 公里": 1
         case "3 公里": 3
@@ -1100,19 +1116,18 @@ struct OutingPlayView: View {
         default: nil
         }
         radiusKm = km
-        guard km != nil else { return }
-        here = await locator.request()?.coordinate
-        keepDrawn(in: drawPool)
+        locationIntent = km == nil ? nil : .distance
     }
 
-    private func useCity() async {
-        switch await locator.requestStreet() {
+    private func useCity(_ outcome: HereOutcome) async {
+        switch outcome {
         case .ready(let location):
             here = location.coordinate
             let described = try? await repository.describeHere(
                 latitude: location.coordinate.latitude,
                 longitude: location.coordinate.longitude
             )
+            guard !Task.isCancelled else { return }
             hereDetail = described?.detail ?? ""
             let located = described?.city ?? ""
             if let matched = matchCity(located) {
@@ -1473,36 +1488,36 @@ private enum HereOutcome {
     case unavailable
 }
 
-private final class OnceLocation: NSObject, CLLocationManagerDelegate {
+@MainActor
+private final class OnceLocation: NSObject, @preconcurrency CLLocationManagerDelegate {
     private let manager = CLLocationManager()
     private var continuation: CheckedContinuation<HereOutcome, Never>?
-    private var best: CLLocation?
     private var coarse: CLLocation?
-    private var finished = false
-
-    func request() async -> CLLocation? {
-        if case .ready(let location) = await requestStreet() {
-            return location
-        }
-        return nil
-    }
+    private var deadline: Task<Void, Never>?
+    private var updating = false
 
     func requestStreet() async -> HereOutcome {
-        manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyBest
         manager.distanceFilter = kCLDistanceFilterNone
         let status = manager.authorizationStatus
         if status == .denied || status == .restricted { return .denied }
-        return await withCheckedContinuation { continuation in
-            self.continuation = continuation
-            self.best = nil
-            self.coarse = nil
-            self.finished = false
-            if status == .notDetermined {
-                manager.requestWhenInUseAuthorization()
-            } else {
-                start()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                self.continuation = continuation
+                guard !Task.isCancelled else { finish(.unavailable); return }
+                deadline = Task {
+                    do { try await Task.sleep(for: .seconds(12)) } catch { return }
+                    finish(outcome(recentLocation()))
+                }
+                manager.delegate = self
+                if status == .notDetermined {
+                    manager.requestWhenInUseAuthorization()
+                } else {
+                    start()
+                }
             }
+        } onCancel: {
+            Task { @MainActor in self.finish(.unavailable) }
         }
     }
 
@@ -1520,19 +1535,16 @@ private final class OnceLocation: NSObject, CLLocationManagerDelegate {
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let location = locations.last, coordinatePresent(location), location.horizontalAccuracy >= 0 else { return }
         if location.horizontalAccuracy <= 50 {
-            if best == nil || location.horizontalAccuracy < best!.horizontalAccuracy {
-                best = location
-            }
             finish(.ready(location))
             return
         }
-        if coarse == nil || location.horizontalAccuracy < coarse!.horizontalAccuracy {
+        if location.horizontalAccuracy < (coarse?.horizontalAccuracy ?? .infinity) {
             coarse = location
         }
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        finish(outcome(precise(best) ?? recentLocation()))
+        finish(outcome(recentLocation()))
     }
 
     private func precise(_ location: CLLocation?) -> CLLocation? {
@@ -1566,24 +1578,23 @@ private final class OnceLocation: NSObject, CLLocationManagerDelegate {
     }
 
     private func start() {
-        guard continuation != nil else { return }
+        guard continuation != nil, !updating else { return }
         if let cached = recentLocation() {
             finish(.ready(cached))
             return
         }
+        updating = true
         manager.startUpdatingLocation()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
-            guard let self else { return }
-            self.finish(self.outcome(self.precise(self.best) ?? self.recentLocation()))
-        }
     }
 
     private func finish(_ outcome: HereOutcome) {
-        guard !finished else { return }
-        finished = true
-        manager.stopUpdatingLocation()
-        continuation?.resume(returning: outcome)
+        guard let pending = continuation else { return }
         continuation = nil
+        deadline?.cancel()
+        deadline = nil
+        manager.delegate = nil
+        manager.stopUpdatingLocation()
+        pending.resume(returning: outcome)
     }
 }
 

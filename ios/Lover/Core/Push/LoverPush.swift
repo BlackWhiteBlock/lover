@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 import UserNotifications
 
+@MainActor
 enum LoverPush {
     static var onToken: ((String) -> Void)?
     private static let defaultsKey = "lover.push.registrationId"

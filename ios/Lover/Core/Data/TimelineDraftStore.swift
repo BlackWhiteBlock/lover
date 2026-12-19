@@ -1,73 +1,94 @@
-import CryptoKit
 import Foundation
 
 /// 新建时光的一份本地草稿。照片和视频写进应用目录，下次点创建直接打开。
-enum TimelineDraftStore {
-    struct Snapshot {
+actor TimelineDraftStore {
+    static let shared = TimelineDraftStore()
+    static let videoLimit = 200 * 1024 * 1024
+
+    struct Snapshot: Sendable {
         var caption: String
         var date: Date
         var picks: [PickedMedia]
     }
 
-    private static var busyJobIds = Set<String>()
+    private var busyJobIds = Set<String>()
+    private var editors: [String: UUID] = [:]
+    private let fm = FileManager.default
+    private let root: URL?
 
-    static func load(userId: String) -> Snapshot? {
-        reclaimIdle(userId: userId)
-        let dir = directory(userId)
+    init(root: URL? = nil) { self.root = root }
+
+    func load(userId: String, editor: UUID) throws -> Snapshot? {
+        try Task.checkCancellation()
+        editors[userId] = editor
+        try reclaimIdle(userId: userId)
+        let dir = try directory(userId)
         let manifestURL = dir.appendingPathComponent("manifest.json")
-        guard let data = try? Data(contentsOf: manifestURL),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        let caption = json["caption"] as? String ?? ""
-        let day = json["date"] as? String ?? ""
-        let items = json["items"] as? [[String: Any]] ?? []
+        let data: Data
+        do { data = try Data(contentsOf: manifestURL) }
+        catch CocoaError.fileReadNoSuchFile { return nil }
+        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let caption = json["caption"] as? String,
+              let day = json["date"] as? String,
+              let items = json["items"] as? [[String: Any]], items.count <= 20 else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
         var picks: [PickedMedia] = []
         for item in items {
-            guard let name = item["name"] as? String, !name.contains("/"), !name.contains("..") else { continue }
+            try Task.checkCancellation()
+            guard let name = item["name"] as? String, !name.contains("/"), !name.contains(".."),
+                  let id = UUID(uuidString: item["id"] as? String ?? ""),
+                  !picks.contains(where: { $0.id == id }) else { throw CocoaError(.fileReadCorruptFile) }
             let file = dir.appendingPathComponent(name)
-            guard let bytes = try? Data(contentsOf: file), !bytes.isEmpty else { continue }
-            let id = UUID(uuidString: (item["id"] as? String) ?? "") ?? UUID()
+            let local = try LocalMediaFile(source: file, fromDraft: true)
+            if let size = item["size"] as? Int, size != local.size { throw CocoaError(.fileReadCorruptFile) }
             var pick = PickedMedia(
                 id: id,
-                data: bytes,
+                payload: .file(local),
                 filename: item["filename"] as? String ?? name,
                 mime: item["mime"] as? String ?? "image/jpeg",
                 isVideo: item["video"] as? Bool ?? false
             )
             pick.sourceIdentifier = item["source"] as? String
-            pick.contentDigest = (item["digest"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? digest(bytes)
+            pick.contentDigest = item["digest"] as? String
+            if pick.contentDigest?.isEmpty != false { pick.contentDigest = try pick.payload.digest() }
             if let taken = item["takenAt"] as? Double {
                 pick.takenAt = Date(timeIntervalSince1970: taken)
             }
             let thumbName = item["thumb"] as? String ?? ""
-            if !thumbName.isEmpty {
+            if !thumbName.isEmpty, !thumbName.contains("/"), !thumbName.contains("..") {
                 pick.thumbnailJPEG = try? Data(contentsOf: dir.appendingPathComponent(thumbName))
             }
+            if pick.thumbnailJPEG == nil, !pick.isVideo {
+                pick.thumbnailJPEG = DisplayImageFit.previewJPEG(at: local.url)
+            }
             picks.append(pick)
-        }
-        guard !caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !picks.isEmpty else {
-            discard(userId: userId)
-            return nil
         }
         return Snapshot(caption: caption, date: date(from: day) ?? Date(), picks: picks)
     }
 
-    static func save(userId: String, caption: String, date: Date, picks: [PickedMedia]) {
-        let trimmed = caption.trimmingCharacters(in: .whitespacesAndNewlines)
+    func save(userId: String, editor: UUID, snapshot: Snapshot, jobId: UUID? = nil) throws {
+        try Task.checkCancellation()
+        guard editors[userId] == editor else { throw CancellationError() }
+        let picks = snapshot.picks
+        let trimmed = snapshot.caption.trimmingCharacters(in: .whitespacesAndNewlines)
+        let dir = try directory(userId)
         if trimmed.isEmpty && picks.isEmpty {
-            discard(userId: userId)
+            try removeIfPresent(dir)
             return
         }
-        let dir = directory(userId)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         var items: [[String: Any]] = []
         var keep = Set<String>(["manifest.json"])
         for pick in picks {
             let ext = (pick.filename as NSString).pathExtension
             let name = ext.isEmpty ? pick.id.uuidString : "\(pick.id.uuidString).\(ext)"
             let file = dir.appendingPathComponent(name)
-            if !FileManager.default.fileExists(atPath: file.path) || fileSize(file) != pick.data.count {
-                try? pick.data.write(to: file, options: .atomic)
+            try Task.checkCancellation()
+            if !fm.fileExists(atPath: file.path) {
+                try pick.payload.persist(to: file)
             }
+            guard fileSize(file) == pick.payload.count else { throw CocoaError(.fileReadCorruptFile) }
             keep.insert(name)
             var item: [String: Any] = [
                 "id": pick.id.uuidString,
@@ -75,7 +96,8 @@ enum TimelineDraftStore {
                 "filename": pick.filename,
                 "mime": pick.mime,
                 "video": pick.isVideo,
-                "digest": pick.contentDigest ?? digest(pick.data),
+                "size": pick.payload.count,
+                "digest": try pick.contentDigest ?? pick.payload.digest(),
             ]
             if let source = pick.sourceIdentifier, !source.isEmpty {
                 item["source"] = source
@@ -86,59 +108,65 @@ enum TimelineDraftStore {
             if let thumb = pick.thumbnailJPEG {
                 let thumbName = "thumb-\(pick.id.uuidString).jpg"
                 let thumbFile = dir.appendingPathComponent(thumbName)
-                if !FileManager.default.fileExists(atPath: thumbFile.path) || fileSize(thumbFile) != thumb.count {
-                    try? thumb.write(to: thumbFile, options: .atomic)
+                if fileSize(thumbFile) != thumb.count {
+                    try thumb.write(to: thumbFile, options: .atomic)
                 }
                 item["thumb"] = thumbName
                 keep.insert(thumbName)
             }
             items.append(item)
         }
-        if let existing = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
-            for file in existing where !keep.contains(file.lastPathComponent) {
-                try? FileManager.default.removeItem(at: file)
-            }
-        }
         let payload: [String: Any] = [
             "caption": trimmed,
-            "date": dayString(date),
+            "date": dayString(snapshot.date),
             "items": items,
         ]
-        if let body = try? JSONSerialization.data(withJSONObject: payload) {
-            try? body.write(to: dir.appendingPathComponent("manifest.json"), options: .atomic)
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        try Task.checkCancellation()
+        try body.write(to: dir.appendingPathComponent("manifest.json"), options: .atomic)
+        // 清单成功切换才回收旧文件；清理失败不影响任一已提交快照。
+        if let existing = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
+            for file in existing where !keep.contains(file.lastPathComponent) {
+                try? fm.removeItem(at: file)
+            }
+        }
+        if let jobId {
+            let dest = try uploadsRoot(userId).appendingPathComponent(jobId.uuidString, isDirectory: true)
+            try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.moveItem(at: dir, to: dest)
+            busyJobIds.insert(jobId.uuidString)
+            editors[userId] = nil
         }
     }
 
-    static func discard(userId: String) {
-        try? FileManager.default.removeItem(at: directory(userId))
+    func discard(userId: String, editor: UUID) throws {
+        guard editors[userId] == editor else { throw CancellationError() }
+        try removeIfPresent(directory(userId))
+        editors[userId] = nil
     }
 
-    /// 把草稿目录交给上传任务。创建页不再恢复这批照片；进程结束后空闲任务会回到草稿。
-    static func adopt(userId: String, jobId: String) {
-        let src = directory(userId)
-        let manifest = src.appendingPathComponent("manifest.json")
-        guard FileManager.default.fileExists(atPath: manifest.path) else { return }
-        let dest = jobDirectory(userId: userId, jobId: jobId)
-        try? FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? FileManager.default.removeItem(at: dest)
-        do {
-            try FileManager.default.moveItem(at: src, to: dest)
-            busyJobIds.insert(safeId(jobId))
-        } catch {
-            return
-        }
+    private func removeIfPresent(_ url: URL) throws {
+        do { try fm.removeItem(at: url) }
+        catch CocoaError.fileNoSuchFile { return }
     }
 
-    static func release(userId: String, jobId: String) {
-        busyJobIds.remove(safeId(jobId))
-        try? FileManager.default.removeItem(at: jobDirectory(userId: userId, jobId: jobId))
+    func markIdle(_ ids: [UUID]) {
+        for id in ids { busyJobIds.remove(id.uuidString) }
     }
 
-    private static func reclaimIdle(userId: String) {
-        let draft = directory(userId)
+    func release(userId: String, jobId: UUID) {
+        busyJobIds.remove(jobId.uuidString)
+        do { try removeIfPresent(uploadsRoot(userId).appendingPathComponent(jobId.uuidString)) }
+        catch { NSLog("未能清理上传草稿：%@", error.localizedDescription) }
+    }
+
+    private func reclaimIdle(userId: String) throws {
+        let draft = try directory(userId)
         if FileManager.default.fileExists(atPath: draft.appendingPathComponent("manifest.json").path) { return }
-        let root = uploadsRoot(userId)
-        guard let names = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+        let root = try uploadsRoot(userId)
+        let names: [URL]
+        do { names = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey]) }
+        catch CocoaError.fileReadNoSuchFile { return }
         let idle = names.filter { url in
             !busyJobIds.contains(url.lastPathComponent)
                 && FileManager.default.fileExists(atPath: url.appendingPathComponent("manifest.json").path)
@@ -148,28 +176,28 @@ enum TimelineDraftStore {
             let right = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
             return left < right
         }) else { return }
-        try? FileManager.default.createDirectory(at: draft.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? FileManager.default.removeItem(at: draft)
-        try? FileManager.default.moveItem(at: newest, to: draft)
+        try fm.createDirectory(at: draft.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try removeIfPresent(draft)
+        try fm.moveItem(at: newest, to: draft)
     }
 
     static func sizeProblem(_ pick: PickedMedia) -> String? {
-        let limit = pick.isVideo ? 200 * 1024 * 1024 : 30 * 1024 * 1024
-        guard pick.data.count > limit else { return nil }
+        let limit = pick.isVideo ? videoLimit : 30 * 1024 * 1024
+        guard pick.payload.count > limit else { return nil }
         return pick.isVideo ? "视频不能超过 200 MB" : "图片不能超过 30 MB"
     }
 
-    private static func jobDirectory(userId: String, jobId: String) -> URL {
-        uploadsRoot(userId).appendingPathComponent(safeId(jobId), isDirectory: true)
+    private func baseURL() throws -> URL {
+        if let root { return root }
+        return try fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
     }
 
-    private static func uploadsRoot(_ userId: String) -> URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent("timeline-upload", isDirectory: true)
+    private func uploadsRoot(_ userId: String) throws -> URL {
+        try baseURL().appendingPathComponent("timeline-upload", isDirectory: true)
             .appendingPathComponent(safeId(userId), isDirectory: true)
     }
 
-    private static func safeId(_ value: String) -> String {
+    private func safeId(_ value: String) -> String {
         let mapped = value.map { character -> Character in
             if character.isLetter || character.isNumber || character == "-" || character == "_" { return character }
             return "_"
@@ -178,26 +206,16 @@ enum TimelineDraftStore {
         return folder.isEmpty ? "local" : folder
     }
 
-    private static func directory(_ userId: String) -> URL {
-        let safe = userId.map { character -> Character in
-            if character.isLetter || character.isNumber || character == "-" || character == "_" { return character }
-            return "_"
-        }
-        let folder = String(safe.prefix(80))
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent("timeline-draft", isDirectory: true)
-            .appendingPathComponent(folder.isEmpty ? "local" : folder, isDirectory: true)
+    private func directory(_ userId: String) throws -> URL {
+        try baseURL().appendingPathComponent("timeline-draft", isDirectory: true)
+            .appendingPathComponent(safeId(userId), isDirectory: true)
     }
 
-    private static func fileSize(_ url: URL) -> Int {
+    private func fileSize(_ url: URL) -> Int {
         (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? -1
     }
 
-    private static func digest(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    }
-
-    private static func date(from day: String) -> Date? {
+    private func date(from day: String) -> Date? {
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.locale = Locale(identifier: "en_US_POSIX")

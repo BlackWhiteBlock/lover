@@ -23,9 +23,13 @@ static UIImage *LoverPnvsRoundedImage(UIColor *color, CGFloat radius) {
 }
 
 static NSString *LoverPnvsCode(NSDictionary *result) {
+    if (![result isKindOfClass:NSDictionary.class]) return @"";
     id code = result[@"resultCode"] ?: result[@"code"];
     return code == nil ? @"" : [code description];
 }
+
+// SDK 只管理一个授权页。展示、超时、注销回调都在主队列按请求归属收口。
+static NSUUID *activeLogin;
 
 @implementation LoverPnvsBridge
 
@@ -36,7 +40,8 @@ static NSString *LoverPnvsCode(NSDictionary *result) {
 + (UIViewController *)topController {
     UIWindow *window = nil;
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-        if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+        if (![scene isKindOfClass:[UIWindowScene class]] ||
+            scene.activationState != UISceneActivationStateForegroundActive) continue;
         for (UIWindow *item in ((UIWindowScene *)scene).windows) {
             if (item.isKeyWindow) window = item;
         }
@@ -53,7 +58,6 @@ static NSString *LoverPnvsCode(NSDictionary *result) {
         dispatch_async(dispatch_get_main_queue(), ^{ done(NO); });
         return;
     }
-    TXCommonHandler *handler = [TXCommonHandler sharedInstance];
     __block BOOL settled = NO;
     void (^settle)(BOOL) = ^(BOOL ok) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -66,17 +70,17 @@ static NSString *LoverPnvsCode(NSDictionary *result) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         settle(YES);
     });
-    [handler setAuthSDKInfo:secret complete:^(NSDictionary *result) {
+    [[TXCommonHandler sharedInstance] setAuthSDKInfo:secret complete:^(NSDictionary *result) {
         if (![LoverPnvsCode(result) isEqualToString:PNSCodeSuccess]) {
             settle(NO);
             return;
         }
-        [handler checkEnvAvailableWithAuthType:PNSAuthTypeLoginToken complete:^(NSDictionary *env) {
+        [[TXCommonHandler sharedInstance] checkEnvAvailableWithAuthType:PNSAuthTypeLoginToken complete:^(NSDictionary *env) {
             if (![LoverPnvsCode(env) isEqualToString:PNSCodeSuccess]) {
                 settle(NO);
                 return;
             }
-            [handler accelerateLoginPageWithTimeout:5 complete:^(NSDictionary *_) {}];
+            [[TXCommonHandler sharedInstance] accelerateLoginPageWithTimeout:5 complete:^(NSDictionary *_) {}];
             settle(YES);
         }];
     }];
@@ -113,7 +117,7 @@ static NSString *LoverPnvsCode(NSDictionary *result) {
         NSForegroundColorAttributeName: UIColor.whiteColor,
         NSFontAttributeName: [UIFont systemFontOfSize:16 weight:UIFontWeightMedium],
     }];
-    model.loginBtnBgImgs = @[button, button, button];
+    if (button) model.loginBtnBgImgs = @[button, button, button];
 
     model.privacyPreText = @"我已阅读并同意";
     model.privacyColors = @[stone, rose];
@@ -151,7 +155,7 @@ static NSString *LoverPnvsCode(NSDictionary *result) {
     model.privacyAlertBtnCornerRadius = 22;
     model.privacyAlertButtonFont = [UIFont systemFontOfSize:16 weight:UIFontWeightMedium];
     model.privacyAlertButtonTextColors = @[UIColor.whiteColor, UIColor.whiteColor];
-    model.privacyAlertBtnBackgroundImages = @[button, button];
+    if (button) model.privacyAlertBtnBackgroundImages = @[button, button];
     model.privacyAlertFrameBlock = ^CGRect(CGSize screenSize, CGSize superViewSize, CGRect frame) {
         CGFloat parentWidth = superViewSize.width > 0 ? superViewSize.width : screenSize.width;
         CGFloat parentHeight = superViewSize.height > 0 ? superViewSize.height : screenSize.height;
@@ -165,29 +169,45 @@ static NSString *LoverPnvsCode(NSDictionary *result) {
 + (void)loginWithPrivacy:(NSString *)privacyURL
                    terms:(NSString *)termsURL
                     done:(void (^)(NSString *, NSString *))done {
-    if (![self sdkAvailable]) {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self loginWithPrivacy:privacyURL terms:termsURL done:done];
+        });
+        return;
+    }
+    if (![self sdkAvailable] || activeLogin != nil) {
         dispatch_async(dispatch_get_main_queue(), ^{ done(nil, nil); });
         return;
     }
     TXCommonHandler *handler = [TXCommonHandler sharedInstance];
     UIViewController *controller = [self topController];
-    if (controller == nil) {
+    if (controller.viewIfLoaded.window == nil || controller.isBeingDismissed) {
         dispatch_async(dispatch_get_main_queue(), ^{ done(nil, nil); });
         return;
     }
-    // 上次授权页没关掉时，SDK 会认为页面还在，再次拉起就失败。
-    [handler cancelLoginVCAnimated:NO complete:nil];
+    NSUUID *attempt = [NSUUID UUID];
+    activeLogin = attempt;
     TXCustomModel *model = [self loginModelWithPrivacy:privacyURL terms:termsURL];
     __block BOOL finished = NO;
+    __block void (^completion)(NSString *, NSString *) = [done copy];
     void (^finish)(NSString *, NSString *) = ^(NSString *token, NSString *code) {
-        if (finished) return;
+        if (activeLogin != attempt || finished) return;
         finished = YES;
-        [handler cancelLoginVCAnimated:YES complete:^{
-            dispatch_async(dispatch_get_main_queue(), ^{
-                done(token, code);
-            });
+        void (^completeOnce)(void) = ^{
+            if (activeLogin != attempt || !completion) return;
+            activeLogin = nil;
+            completion(token, code);
+            completion = nil;
+        };
+        [[TXCommonHandler sharedInstance] cancelLoginVCAnimated:YES complete:^{
+            dispatch_async(dispatch_get_main_queue(), completeOnce);
         }];
+        // 页面未成功展示时，SDK 不一定会返回注销完成回调。
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), completeOnce);
     };
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        finish(nil, nil);
+    });
     [handler getLoginTokenWithTimeout:8
                            controller:controller
                                 model:model

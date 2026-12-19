@@ -198,12 +198,10 @@ struct MediaDraftGrid: View {
         case .remote(let part):
             RemoteImage(urlString: part.previewURL)
         case .local(let pick):
-            if let image = UIImage(data: pick.thumbnailJPEG ?? pick.data), !pick.isVideo || pick.thumbnailJPEG != nil {
+            if let thumb = pick.thumbnailJPEG, let image = UIImage(data: thumb) {
                 Image(uiImage: image).resizable().scaledToFill()
             } else if pick.isVideo {
                 Color.black.opacity(0.72)
-            } else if let image = UIImage(data: pick.data) {
-                Image(uiImage: image).resizable().scaledToFill()
             } else {
                 Color.black.opacity(0.06)
             }
@@ -371,6 +369,7 @@ struct MediaPickEmptyCard: View {
     @Environment(\.mood) private var mood
     @Environment(NoticeCenter.self) private var notices
     @Binding var cells: [MediaDraftCell]
+    @Binding var importing: Bool
     var deduplicate = true
     @State private var pickerItems: [PhotosPickerItem] = []
 
@@ -407,6 +406,9 @@ struct MediaPickEmptyCard: View {
         }
         .buttonStyle(.plain)
         .task(id: pickerItems) {
+            guard !pickerItems.isEmpty else { return }
+            importing = true
+            defer { importing = false }
             await appendPickedMedia(pickerItems, into: $cells, reset: $pickerItems, deduplicate: deduplicate, notices: notices)
         }
     }
@@ -417,6 +419,7 @@ struct MediaAddButton: View {
     @Environment(\.mood) private var mood
     @Environment(NoticeCenter.self) private var notices
     @Binding var cells: [MediaDraftCell]
+    @Binding var importing: Bool
     var deduplicate = true
     @State private var pickerItems: [PhotosPickerItem] = []
 
@@ -438,6 +441,9 @@ struct MediaAddButton: View {
             }
             .buttonStyle(.plain)
             .task(id: pickerItems) {
+                guard !pickerItems.isEmpty else { return }
+                importing = true
+                defer { importing = false }
                 await appendPickedMedia(pickerItems, into: $cells, reset: $pickerItems, deduplicate: deduplicate, notices: notices)
             }
         }
@@ -454,12 +460,14 @@ private func appendPickedMedia(
     notices: NoticeCenter
 ) async {
     guard !items.isEmpty else { return }
-    let loaded = await GalleryFile.load(items)
+    let (loaded, failure) = await GalleryFile.load(items)
     guard !Task.isCancelled else { return }
     let skipped = duplicateCount(in: cells.wrappedValue, picks: loaded, deduplicate: deduplicate)
     cells.wrappedValue = MediaDraftOrdering.merging(cells.wrappedValue, picks: loaded, deduplicate: deduplicate)
     reset.wrappedValue = []
-    if skipped == 1 {
+    if let failure {
+        notices.error(failure)
+    } else if skipped == 1 {
         notices.info("这张照片或视频已经添加过了")
     } else if skipped > 1 {
         notices.info("有 \(skipped) 项已经添加过，没有重复加入")
@@ -487,7 +495,7 @@ private struct DraftPreviewItem: Identifiable {
     let id = UUID()
     let url: URL?
     let image: UIImage?
-    let videoData: Data?
+    let localFile: LocalMediaFile?
     let isVideo: Bool
 
     init(cell: MediaDraftCell) {
@@ -496,18 +504,13 @@ private struct DraftPreviewItem: Identifiable {
             isVideo = part.type == "video"
             url = URL(string: part.url.isEmpty ? (part.previewURL ?? "") : part.url)
             image = nil
-            videoData = nil
+            localFile = nil
         case .local(let pick):
             isVideo = pick.isVideo
-            if pick.isVideo {
-                url = nil
-                image = nil
-                videoData = pick.data
-            } else {
-                url = nil
-                image = UIImage(data: pick.data)
-                videoData = nil
-            }
+            if case .file(let file) = pick.payload { localFile = file }
+            else { localFile = nil }
+            url = localFile?.url
+            image = pick.thumbnailJPEG.flatMap { UIImage(data: $0) }
         }
     }
 }
@@ -515,6 +518,7 @@ private struct DraftPreviewItem: Identifiable {
 private struct DraftPreviewView: View {
     @Environment(\.dismiss) private var dismiss
     let item: DraftPreviewItem
+    @State private var fullImage: UIImage?
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -523,10 +527,7 @@ private struct DraftPreviewView: View {
                 if item.isVideo, let url = item.url {
                     DraftVideoPlayer(url: url)
                         .aspectRatio(16 / 9, contentMode: .fit)
-                } else if item.isVideo, let data = item.videoData {
-                    DraftVideoDataPlayer(data: data)
-                        .aspectRatio(16 / 9, contentMode: .fit)
-                } else if let image = item.image {
+                } else if let image = fullImage ?? item.image {
                     Image(uiImage: image).resizable().scaledToFit()
                 } else if let url = item.url {
                     RemoteMediaImage(urlString: url.absoluteString, fit: .fit)
@@ -534,6 +535,13 @@ private struct DraftPreviewView: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: 16))
             .padding(16)
+            .task(id: item.id) {
+                guard !item.isVideo, let file = item.localFile else { return }
+                let decoded = await Task.detached(priority: .userInitiated) {
+                    withExtendedLifetime(file) { DisplayImageFit.thumbnail(at: file.url, longEdge: 3072) }
+                }.value
+                if !Task.isCancelled { fullImage = decoded }
+            }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             Button { dismiss() } label: {
                 Image(systemName: "xmark")
@@ -546,48 +554,6 @@ private struct DraftPreviewView: View {
             .buttonStyle(LoverPressStyle())
             .accessibilityLabel("关闭预览")
             .padding(16)
-        }
-    }
-}
-
-private struct DraftVideoDataPlayer: View {
-    let data: Data
-    @State private var player: AVPlayer?
-    @State private var temporaryURL: URL?
-
-    var body: some View {
-        Group {
-            if let player {
-                VideoPlayer(player: player)
-            } else {
-                ProgressView().tint(.white)
-            }
-        }
-        .task {
-            guard player == nil else { return }
-            let payload = data
-            let url = await Task.detached(priority: .userInitiated) {
-                let file = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("lover-preview-\(UUID().uuidString).mp4")
-                try payload.write(to: file, options: .atomic)
-                return file
-            }.result
-            guard case .success(let file) = url else { return }
-            guard !Task.isCancelled else {
-                try? FileManager.default.removeItem(at: file)
-                return
-            }
-            temporaryURL = file
-            let created = AVPlayer(url: file)
-            player = created
-            created.play()
-        }
-        .onDisappear {
-            player?.pause()
-            player?.replaceCurrentItem(with: nil)
-            if let temporaryURL {
-                try? FileManager.default.removeItem(at: temporaryURL)
-            }
         }
     }
 }

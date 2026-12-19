@@ -37,7 +37,16 @@ struct RootView: View {
                     Group {
                         switch contentState {
                         case .loading:
-                            ProgressView()
+                            Group {
+                                if repository.bootstrapFailed {
+                                    VStack(spacing: 16) {
+                                        Text("暂时无法读取登录状态，请解锁后重试")
+                                        Button("重新加载") { Task { await repository.bootstrap() } }
+                                    }
+                                } else {
+                                    ProgressView()
+                                }
+                            }
                                 .controlSize(.large)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 .background(solo ? MoodPalette.soleil.background : MoodPalette.couple.background)
@@ -80,7 +89,10 @@ struct RootView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { return }
-            Task { await repository.refreshSessionQuietly() }
+            Task {
+                if repository.bootstrapFailed { await repository.bootstrap() }
+                else { await repository.refreshSessionQuietly() }
+            }
         }
     }
 

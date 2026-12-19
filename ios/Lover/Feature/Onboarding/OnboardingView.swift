@@ -16,6 +16,7 @@ struct OnboardingView: View {
     @State private var avatarPreview: UIImage?
     @State private var avatarJPEG: Data?
     @State private var avatarItem: PhotosPickerItem?
+    @State private var loadedAvatar: PhotosPickerItem?
 
     var body: some View {
         ScrollView {
@@ -78,7 +79,7 @@ struct OnboardingView: View {
                     Task { await submit() }
                 }
                 .buttonStyle(LoverPrimaryButtonStyle())
-                .disabled(nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || submitting)
+                .disabled(nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || submitting || loadedAvatar != avatarItem)
                 .padding(.top, 16)
             }
             .padding(.horizontal, 24)
@@ -97,17 +98,14 @@ struct OnboardingView: View {
         }
         .environment(\.mood, mood)
         .tint(mood.accent)
-        .onChange(of: avatarItem) { _, item in
-            Task { await loadAvatar(item) }
-        }
+        .task(id: avatarItem) { await loadAvatar(avatarItem) }
     }
 
     private func submit() async {
         submitting = true
         defer { submitting = false }
         let name = spaceName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parts = Calendar.current.dateComponents([.year, .month, .day], from: birthday)
-        let birthdayText = String(format: "%04d-%02d-%02d", parts.year ?? 2000, parts.month ?? 1, parts.day ?? 1)
+        let birthdayText = dayString(birthday)
         do {
             try await repository.completeOnboarding(
                 nickname: nickname,
@@ -128,12 +126,16 @@ struct OnboardingView: View {
     }
 
     private func loadAvatar(_ item: PhotosPickerItem?) async {
-        guard let item,
-              let file = try? await item.loadTransferable(type: GalleryFile.self),
-              !file.isVideo,
-              let image = UIImage(data: file.data) else { return }
+        guard let item else { loadedAvatar = nil; return }
+        let data = await GalleryFile.photoJPEG(item, longEdge: 1024)
+        guard !Task.isCancelled, avatarItem == item else { return }
+        loadedAvatar = item
+        guard let data, let image = UIImage(data: data) else {
+            notices.error("无法读取照片，请重新选择")
+            return
+        }
         avatarPreview = image
-        avatarJPEG = image.jpegData(compressionQuality: 0.86)
+        avatarJPEG = data
     }
 }
 

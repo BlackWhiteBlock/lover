@@ -76,6 +76,8 @@ final class AppRepository {
     private var restoring = false
     private var bootstrapped = false
     private var bootstrapStarted = false
+    private(set) var bootstrapFailed = false
+    private var registeringPush = Set<String>()
     var mediaCursor: String?
     var loadingMore = false
     var mediaYear: Int?
@@ -90,12 +92,20 @@ final class AppRepository {
     /// 默认自建 APIClient；测试可注入带 stub 会话的实例，行为不变。
     init(api: APIClient? = nil) {
         self.api = api ?? APIClient(sessionStore: session)
+        session.onClear = { [weak self] in self?.resetMediaSession() }
     }
 
     func bootstrap() async {
         guard !bootstrapStarted else { return }
         bootstrapStarted = true
-        session.loadFromDisk()
+        bootstrapFailed = false
+        do {
+            try session.loadFromDisk()
+        } catch {
+            bootstrapStarted = false
+            bootstrapFailed = true
+            return
+        }
         await restoreSession()
         bootstrapped = true
     }
@@ -126,7 +136,8 @@ final class AppRepository {
 
     private func finishLogin(_ auth: AuthResponse) async throws {
         letterHistoryFilter = "all"
-        session.saveTokens(access: auth.accessToken, refresh: auth.refreshToken)
+        try session.saveTokens(access: auth.accessToken, refresh: auth.refreshToken)
+        let owner = session.generation
         do {
             let me = try await api.me()
             session.applyMe(me, clearContent: true)
@@ -137,13 +148,14 @@ final class AppRepository {
             }
             await registerPushQuietly()
         } catch {
-            session.clearSession()
+            if session.generation == owner { session.clearSession() }
             throw error
         }
     }
 
     func restoreSession() async {
         guard session.accessToken != nil else { return }
+        let owner = session.generation
         restoring = true
         session.sessionReady = false
         defer { restoring = false }
@@ -157,6 +169,7 @@ final class AppRepository {
             }
             await registerPushQuietly()
         } catch {
+            guard owner == session.generation else { return }
             session.markReady()
             if let backend = error as? BackendError, backend.isUnauthorized || session.accessToken == nil {
                 notices.clear()
@@ -167,6 +180,7 @@ final class AppRepository {
     }
 
     func completeOnboarding(nickname: String, gender: String, birthday: String, spaceName: String) async throws {
+        let owner = session.generation
         session.sessionReady = false
         do {
             let result = try await api.onboarding(
@@ -178,7 +192,7 @@ final class AppRepository {
             session.applyOnboarding(result)
             try await refreshHomeEssentials(fetchMe: true)
         } catch {
-            if !session.sessionReady {
+            if session.generation == owner, !session.sessionReady {
                 session.markReady()
             }
             throw error
@@ -212,17 +226,27 @@ final class AppRepository {
     }
 
     func registerPushQuietly() async {
+        let owner = session.generation
+        guard session.accessToken != nil else { return }
         await LoverPush.ensureRegistered()
-        let id = LoverPush.savedId()
-        guard !id.isEmpty else { return }
+        guard owner == session.generation else { return }
+        await reportPush(LoverPush.savedId())
+    }
+
+    func reportPush(_ id: String) async {
+        guard session.accessToken != nil, !id.isEmpty else { return }
+        let key = session.generation.uuidString + id
+        guard registeringPush.insert(key).inserted else { return }
+        defer { registeringPush.remove(key) }
         _ = try? await api.registerPush(registrationId: id, sandbox: LoverPush.sandbox)
     }
 
     func unregisterPushQuietly() async {
+        let owner = session.generation
         let id = LoverPush.savedId()
         guard !id.isEmpty else { return }
         _ = try? await api.unregisterPush(registrationId: id)
-        LoverPush.clear()
+        if owner == session.generation, id == LoverPush.savedId() { LoverPush.clear() }
     }
 
     func markRevealShown(_ linkId: String) {
@@ -231,20 +255,27 @@ final class AppRepository {
 
     /// 空间首页必需数据。时光 / 纪念 / 信封的预热留到对应切片。
     func refreshHomeEssentials(fetchMe: Bool) async throws {
+        let owner = session.generation
         let me: MeResponse?
         if fetchMe {
             me = try? await api.me()
         } else {
             me = nil
         }
+        guard owner == session.generation else { throw CancellationError() }
         let bootstrap = try? await api.bootstrap()
+        guard owner == session.generation else { throw CancellationError() }
         let couple = try? await api.coupleSpace()
+        guard owner == session.generation else { throw CancellationError() }
         let pending = try? await api.pendingBinds()
+        try Task.checkCancellation()
+        guard owner == session.generation else { throw CancellationError() }
         if me == nil && bootstrap == nil && couple == nil && pending == nil {
             throw BackendError(code: "NETWORK_ERROR", message: "刷新失败，请检查网络后重试")
         }
         session.applyHome(me: me, bootstrap: bootstrap, couple: couple, pending: pending)
         await loadSecondary()
+        guard owner == session.generation else { throw CancellationError() }
     }
 
     func outingPlaces() async throws -> OutingPlacesPage {

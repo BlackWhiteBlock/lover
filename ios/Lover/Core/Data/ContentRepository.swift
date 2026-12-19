@@ -1,25 +1,33 @@
-import AVFoundation
 import Foundation
-import UIKit
 
 extension AppRepository {
     func loadSecondary() async {
+        let owner = session.generation
         await refreshMedia(year: mediaYear)
+        guard session.generation == owner, !Task.isCancelled else { return }
         await refreshMediaYears()
+        guard session.generation == owner, !Task.isCancelled else { return }
         await refreshMediaUnread()
+        guard session.generation == owner, !Task.isCancelled else { return }
         await refreshLetterUnread()
+        guard session.generation == owner, !Task.isCancelled else { return }
         if let page = try? await api.anniversaries() {
             session.anniversaries = page.items
         }
+        guard session.generation == owner, !Task.isCancelled else { return }
         if let page = try? await api.letters(filter: letterHistoryFilter) {
             session.letters = page.items
         }
+        guard session.generation == owner, !Task.isCancelled else { return }
         await refreshOutingState()
     }
 
     func refreshMedia(year: Int? = nil) async {
         mediaYear = year
         mediaRequestEpoch += 1
+        loadingMore = false
+        mediaCursor = nil
+        mediaHasMore = false
         let requestEpoch = mediaRequestEpoch
         let requestUserId = session.user?.id
         mediaLoading = true
@@ -33,8 +41,6 @@ extension AppRepository {
             let page = try await api.media(cursor: nil, year: year)
             guard mediaRequestEpoch == requestEpoch, mediaYear == year,
                   session.accessToken != nil, session.user?.id == requestUserId else { return }
-            mediaCursor = page.nextCursor
-            mediaHasMore = page.nextCursor != nil
             let signed = await signCovers(page.items)
             guard mediaRequestEpoch == requestEpoch, mediaYear == year,
                   session.accessToken != nil, session.user?.id == requestUserId else { return }
@@ -42,6 +48,9 @@ extension AppRepository {
                 if lhs.mediaDate != rhs.mediaDate { return lhs.mediaDate > rhs.mediaDate }
                 return lhs.createdAt > rhs.createdAt
             }
+            mediaCursor = page.nextCursor
+            mediaHasMore = page.nextCursor != nil && !signed.isEmpty
+            mediaLoading = false
             if session.linked { await refreshOutingState() }
         } catch {
             if mediaRequestEpoch == requestEpoch {
@@ -51,10 +60,7 @@ extension AppRepository {
     }
 
     func loadMoreMedia() async {
-        guard let cursor = mediaCursor, !loadingMore else {
-            if mediaCursor == nil { mediaHasMore = false }
-            return
-        }
+        guard !mediaLoading, !loadingMore, mediaHasMore, let cursor = mediaCursor else { return }
         loadingMore = true
         let requestEpoch = mediaRequestEpoch
         let requestYear = mediaYear
@@ -68,25 +74,27 @@ extension AppRepository {
             let page = try await api.media(cursor: cursor, year: requestYear)
             guard mediaRequestEpoch == requestEpoch, mediaYear == requestYear,
                   session.accessToken != nil, session.user?.id == requestUserId else { return }
-            mediaCursor = page.nextCursor
-            mediaHasMore = page.nextCursor != nil && !page.items.isEmpty
             let signed = await signCovers(page.items)
             guard mediaRequestEpoch == requestEpoch, mediaYear == requestYear,
                   session.accessToken != nil, session.user?.id == requestUserId else { return }
-            let merged = session.media + signed
+            var seen = Set(session.media.map(\.id))
+            let added = signed.filter { seen.insert($0.id).inserted }
+            mediaCursor = page.nextCursor
+            mediaHasMore = page.nextCursor != nil && page.nextCursor != cursor && !added.isEmpty
+            let merged = session.media + added
             session.media = merged.sorted { lhs, rhs in
                 if lhs.mediaDate != rhs.mediaDate { return lhs.mediaDate > rhs.mediaDate }
                 return lhs.createdAt > rhs.createdAt
             }
         } catch {
-            if mediaRequestEpoch == requestEpoch, session.user?.id == requestUserId {
+            if !Task.isCancelled, mediaRequestEpoch == requestEpoch, session.user?.id == requestUserId {
                 notices.error((error as? BackendError)?.message ?? "加载更多失败")
             }
         }
     }
 
     func refreshMediaYears() async {
-        session.mediaYears = (try? await api.mediaYears())?.years ?? []
+        if let result = try? await api.mediaYears() { session.mediaYears = result.years ?? [] }
     }
 
     func refreshMediaUnread() async {
@@ -135,8 +143,10 @@ extension AppRepository {
     }
 
     func ensureOriginals(_ item: MediaItem) async -> MediaItem {
+        let owner = session.generation
         var copy = item
         for index in copy.assets.indices {
+            guard !Task.isCancelled, session.generation == owner else { return item }
             let part = copy.assets[index]
             if part.type == "video",
                (part.thumbnailUrl?.isEmpty ?? true),
@@ -145,6 +155,7 @@ extension AppRepository {
                let thumbnail = try? await api.signAsset(id: thumbnailId, variant: "original").url {
                 copy.assets[index].thumbnailUrl = thumbnail
             }
+            guard !Task.isCancelled, session.generation == owner else { return item }
             if copy.assets[index].url.isEmpty {
                 let assetId = copy.assets[index].assetId
                 if let url = try? await api.signAsset(id: assetId, variant: "original").url {
@@ -160,7 +171,8 @@ extension AppRepository {
         caption: String,
         date: String,
         expectedUserId: String? = nil,
-        onProgress: ((Int, Int, Double, String) -> Void)? = nil
+        draftJob: UUID? = nil,
+        onProgress: (@MainActor (Int, Int, Double, String) -> Void)? = nil
     ) async throws {
         guard !picks.isEmpty else { throw BackendError(code: "EMPTY", message: "请选择至少一张照片或视频") }
         var assets: [CreateAssetBody] = []
@@ -175,28 +187,33 @@ extension AppRepository {
             })
             onProgress?(index + 1, picks.count, 1, "正在存下")
         }
+        try Task.checkCancellation()
+        if let expectedUserId, session.user?.id != expectedUserId { throw CancellationError() }
         _ = try await api.createMedia(CreateMediaBody(caption: caption.trimmingCharacters(in: .whitespacesAndNewlines), mediaDate: date, assets: assets))
+        // 创建成功即结束草稿，不能等列表和所有封面签名完成后才清理。
+        if let draftJob {
+            await TimelineDraftStore.shared.release(userId: expectedUserId ?? "local", jobId: draftJob)
+            try Task.checkCancellation()
+        }
         await refreshMedia(year: mediaYear)
     }
 
-    func enqueueMedia(picks: [PickedMedia], caption: String, date: String) {
-        guard !picks.isEmpty else {
+    func enqueueMedia(id: UUID = UUID(), picks: [PickedMedia], caption: String, date: String) {
+        guard let first = picks.first else {
             notices.error("请选择至少一张照片或视频")
             return
         }
         let job = PendingMediaUpload(
-            id: UUID(),
+            id: id,
             caption: caption.trimmingCharacters(in: .whitespacesAndNewlines),
             mediaDate: date,
-            previewData: picks[0].thumbnailJPEG ?? picks[0].data,
+            previewData: first.thumbnailJPEG ?? Data(),
             assetCount: picks.count,
             picks: picks,
             completed: 0,
             total: picks.count,
             phase: "正在存下"
         )
-        let userId = session.user?.id ?? "local"
-        TimelineDraftStore.adopt(userId: userId, jobId: job.id.uuidString)
         pendingMediaUploads.insert(job, at: 0)
         startMediaUpload(job.id)
     }
@@ -214,7 +231,8 @@ extension AppRepository {
     func abandonMediaUpload(id: UUID) {
         mediaUploadTasks[id]?.cancel()
         mediaUploadTasks[id] = nil
-        TimelineDraftStore.release(userId: session.user?.id ?? "local", jobId: id.uuidString)
+        let userId = session.user?.id ?? "local"
+        Task { await TimelineDraftStore.shared.release(userId: userId, jobId: id) }
         pendingMediaUploads.removeAll { $0.id == id }
     }
 
@@ -232,9 +250,11 @@ extension AppRepository {
                     picks: picks,
                     caption: caption,
                     date: date,
-                    expectedUserId: expectedUserId
+                    expectedUserId: expectedUserId,
+                    draftJob: id
                 ) { completed, total, fraction, phase in
-                    guard let index = self.pendingMediaUploads.firstIndex(where: { $0.id == id }) else { return }
+                    guard let index = self.pendingMediaUploads.firstIndex(where: { $0.id == id && !$0.failed }),
+                          completed >= self.pendingMediaUploads[index].completed else { return }
                     self.pendingMediaUploads[index].completed = completed
                     self.pendingMediaUploads[index].total = total
                     self.pendingMediaUploads[index].fileFraction = fraction
@@ -242,7 +262,6 @@ extension AppRepository {
                     self.pendingMediaUploads[index].failed = false
                 }
                 guard pendingMediaUploads.contains(where: { $0.id == id }) else { return }
-                TimelineDraftStore.release(userId: self.session.user?.id ?? "local", jobId: id.uuidString)
                 pendingMediaUploads.removeAll { $0.id == id }
                 notices.success("已保存")
             } catch is CancellationError {
@@ -283,7 +302,9 @@ extension AppRepository {
             for cell in cells {
                 switch cell {
                 case .remote(let part):
-                    guard !part.id.isEmpty else { continue }
+                    guard !part.id.isEmpty else {
+                        throw BackendError(code: "INCOMPLETE", message: "媒体信息不完整，请重新加载")
+                    }
                     order?.append(AssetOrderBody(partId: part.id, type: nil, assetId: nil, thumbnailAssetId: nil))
                 case .local(let pick):
                     let uploaded = try await uploadPart(pick)
@@ -398,19 +419,27 @@ extension AppRepository {
     }
 
     func logout() async {
+        let owner = session.generation
+        resetMediaSession()
         await unregisterPushQuietly()
+        guard owner == session.generation else { return }
+        _ = try? await api.logout()
+        if owner == session.generation { session.clearSession() }
+    }
+
+    func resetMediaSession() {
+        let ids = pendingMediaUploads.map(\.id)
+        if !ids.isEmpty { Task { await TimelineDraftStore.shared.markIdle(ids) } }
         mediaUploadTasks.values.forEach { $0.cancel() }
         mediaUploadTasks.removeAll()
         pendingMediaUploads.removeAll()
         mediaRequestEpoch += 1
         mediaLoading = false
         loadingMore = false
-        _ = try? await api.logout()
         mediaCursor = nil
         mediaHasMore = false
         mediaYear = nil
         letterHistoryFilter = "all"
-        session.clearSession()
     }
 
     func sendCurrentPhoneCode() async throws -> SendSmsResponse {
@@ -431,18 +460,10 @@ extension AppRepository {
     }
 
     func deleteAccount() async throws {
+        let owner = session.generation
         await unregisterPushQuietly()
+        guard owner == session.generation else { throw CancellationError() }
         try await api.deleteAccount()
-        mediaUploadTasks.values.forEach { $0.cancel() }
-        mediaUploadTasks.removeAll()
-        pendingMediaUploads.removeAll()
-        mediaRequestEpoch += 1
-        mediaLoading = false
-        loadingMore = false
-        mediaCursor = nil
-        mediaHasMore = false
-        mediaYear = nil
-        letterHistoryFilter = "all"
         session.clearSession()
     }
 
@@ -566,6 +587,9 @@ extension AppRepository {
     /// 补记页加载已有草稿媒体并签名缩略图，供 MediaDraftGrid 显示/删除/混排（对齐安卓 OutingMemoryScreen.loadMedia）。
     func outingMemoryMedia(id: String) async throws -> MediaItem {
         let item = try await api.mediaDetail(id: id)
+        guard item.id == id, item.hasCompleteAssetList else {
+            throw BackendError(code: "INCOMPLETE", message: "草稿信息不完整，请重新加载")
+        }
         return await signCovers([item]).first ?? item
     }
 
@@ -582,19 +606,21 @@ extension AppRepository {
     }
 
     private func signCovers(_ items: [MediaItem]) async -> [MediaItem] {
+        let owner = session.generation
         var copy = items
         for index in copy.indices {
             let visible = copy[index].assets
                 .sorted { $0.sortOrder < $1.sortOrder }
                 .prefix(5)
             for part in visible {
-                let thumbnailId = part.type == "video" ? (part.thumbnailAssetId ?? part.assetId) : part.assetId
+                guard !Task.isCancelled, session.generation == owner else { return items }
+                let thumbnailId = part.type == "video" ? (part.thumbnailAssetId ?? "") : part.assetId
                 guard !thumbnailId.isEmpty else { continue }
                 var url = try? await api.signAsset(
                     id: thumbnailId,
                     variant: part.type == "video" ? "original" : "thumb"
                 ).url
-                if url == nil, part.type != "video" {
+                if url == nil, part.type != "video", !Task.isCancelled, session.generation == owner {
                     url = try? await api.signAsset(id: part.assetId, variant: "original").url
                 }
                 if let url,
@@ -610,14 +636,27 @@ extension AppRepository {
 
     private func uploadPart(
         _ pick: PickedMedia,
-        onFraction: (@MainActor (Double) -> Void)? = nil
+        onFraction: (@MainActor @Sendable (Double) -> Void)? = nil
     ) async throws -> CreateAssetBody {
+        let owner = session.generation
+        if let message = TimelineDraftStore.sizeProblem(pick) {
+            throw BackendError(code: "SIZE", message: message)
+        }
         var thumbId: String?
-        if pick.isVideo, let jpeg = pick.thumbnailJPEG ?? videoThumbnail(pick.data) {
+        if pick.isVideo {
+            var thumbnail = pick.thumbnailJPEG
+            if thumbnail == nil, case .file(let file) = pick.payload {
+                thumbnail = await GalleryFile.videoMetadata(url: file.url).thumbnail
+            }
+            guard let jpeg = thumbnail else {
+                throw BackendError(code: "PREVIEW", message: "无法生成视频封面，请重新选择")
+            }
+            guard owner == session.generation else { throw CancellationError() }
             thumbId = try await uploadImage(jpeg, filename: "thumb.jpg", purpose: "media")
         }
+        guard owner == session.generation else { throw CancellationError() }
         let assetId = try await uploadBytes(
-            pick.data,
+            pick.payload,
             filename: pick.filename,
             mime: pick.mime,
             purpose: "media",
@@ -627,30 +666,21 @@ extension AppRepository {
     }
 
     private func uploadImage(_ data: Data, filename: String, purpose: String) async throws -> String {
-        try await uploadBytes(data, filename: filename, mime: "image/jpeg", purpose: purpose)
+        try await uploadBytes(.bytes(data), filename: filename, mime: "image/jpeg", purpose: purpose)
     }
 
     private func uploadBytes(
-        _ data: Data,
+        _ data: MediaPayload,
         filename: String,
         mime: String,
         purpose: String,
-        onFraction: (@MainActor (Double) -> Void)? = nil
+        onFraction: (@MainActor @Sendable (Double) -> Void)? = nil
     ) async throws -> String {
+        try Task.checkCancellation()
         let grant = try await api.assetToken(fileName: filename, mimeType: mime, sizeBytes: data.count, purpose: purpose)
         try await api.upload(grant: grant, data: data, fileName: filename, mime: mime, onFraction: onFraction)
+        try Task.checkCancellation()
         try await api.completeAsset(id: grant.assetId)
         return grant.assetId
-    }
-
-    private func videoThumbnail(_ data: Data) -> Data? {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mp4")
-        guard (try? data.write(to: url)) != nil else { return nil }
-        defer { try? FileManager.default.removeItem(at: url) }
-        let asset = AVURLAsset(url: url)
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-        guard let image = try? generator.copyCGImage(at: CMTime(seconds: 0.2, preferredTimescale: 600), actualTime: nil) else { return nil }
-        return UIImage(cgImage: image).jpegData(compressionQuality: 0.72)
     }
 }

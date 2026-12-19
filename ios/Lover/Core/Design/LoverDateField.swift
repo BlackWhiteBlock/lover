@@ -134,6 +134,7 @@ struct LoverDateSheet: View {
             .loverSheetContentHeight()
         }
         .environment(\.locale, Locale(identifier: "zh_CN"))
+        .environment(\.calendar, .localGregorian)
     }
 
     /// 与安卓 dateWithWeekday 同格式：yyyy年M月d日 周X。
@@ -146,7 +147,7 @@ struct LoverDateSheet: View {
 
     /// 默认范围对齐安卓：1970-01-01 ... 2100-12-31；边界按天归一，避免时分秒截掉边界日。
     private var range: ClosedRange<Date> {
-        let calendar = Calendar.current
+        let calendar = Calendar.localGregorian
         let lower = minDate.map { calendar.startOfDay(for: $0) }
             ?? calendar.date(from: DateComponents(year: 1970, month: 1, day: 1))
             ?? .distantPast
@@ -157,7 +158,7 @@ struct LoverDateSheet: View {
     }
 
     static func clamped(_ date: Date, minDate: Date?, maxDate: Date?) -> Date {
-        let calendar = Calendar.current
+        let calendar = Calendar.localGregorian
         var result = date
         if let minDate { result = max(result, calendar.startOfDay(for: minDate)) }
         if let maxDate {

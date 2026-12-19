@@ -289,11 +289,9 @@ struct AvatarEditSheet: View {
             if !Task.isCancelled, picker == item { loadedPicker = item }
         }
         guard let item else { return }
-        let file = try? await item.loadTransferable(type: GalleryFile.self)
+        let data = await GalleryFile.photoJPEG(item, longEdge: 1024)
         guard !Task.isCancelled, picker == item else { return }
-        guard let file, !file.isVideo,
-              let image = UIImage(data: file.data),
-              let data = image.jpegData(compressionQuality: 0.86) else {
+        guard let data, let image = UIImage(data: data) else {
             notices.error("无法读取照片，请重新选择")
             return
         }
@@ -400,11 +398,9 @@ struct PersonalCardEditSheet: View {
             if !Task.isCancelled, picker == item { loadedPicker = item }
         }
         guard let item else { return }
-        let file = try? await item.loadTransferable(type: GalleryFile.self)
+        let data = await GalleryFile.photoJPEG(item, longEdge: 1024)
         guard !Task.isCancelled, picker == item else { return }
-        guard let file, !file.isVideo,
-              let image = UIImage(data: file.data),
-              let data = image.jpegData(compressionQuality: 0.86) else {
+        guard let data, let image = UIImage(data: data) else {
             notices.error("无法读取照片，请重新选择")
             return
         }
@@ -547,11 +543,9 @@ struct CoupleCardEditSheet: View {
             if !Task.isCancelled, picker == item { loadedPicker = item }
         }
         guard let item else { return }
-        let file = try? await item.loadTransferable(type: GalleryFile.self)
+        let data = await GalleryFile.photoJPEG(item)
         guard !Task.isCancelled, picker == item else { return }
-        guard let file, !file.isVideo,
-              let image = UIImage(data: file.data),
-              let data = image.jpegData(compressionQuality: 0.86) else {
+        guard let data, let image = UIImage(data: data) else {
             notices.error("无法读取照片，请重新选择")
             return
         }

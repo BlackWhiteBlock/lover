@@ -9,6 +9,8 @@ final class SessionStore {
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
+    private(set) var generation = UUID()
+    @ObservationIgnored var onClear: (() -> Void)?
     private(set) var sessionLoaded = false
     var sessionReady = false
     var accessToken: String?
@@ -40,9 +42,17 @@ final class SessionStore {
     var pendingOutingMemories: [PendingOutingMemory] = []
     var pendingOutings: [OutingInviteDTO] = []
 
-    func loadFromDisk() {
-        accessToken = KeychainStore.read(account: "accessToken")
-        refreshToken = KeychainStore.read(account: "refreshToken")
+    func loadFromDisk() throws {
+        let pair = try KeychainStore.load()
+        accessToken = pair?.access
+        refreshToken = pair?.refresh
+        // 没有可用的令牌对时，不能把旧账号的资料带入下次登录。
+        guard accessToken?.isEmpty == false, refreshToken?.isEmpty == false else {
+            accessToken = nil
+            refreshToken = nil
+            sessionLoaded = true
+            return
+        }
         if let data = UserDefaults.standard.data(forKey: Self.diskKey) {
             if let disk = try? decoder.decode(SessionDisk.self, from: data) {
                 apply(disk)
@@ -52,26 +62,26 @@ final class SessionStore {
                 UserDefaults.standard.removeObject(forKey: Self.diskKey)
             }
         }
-        // Keychain 中没有完整 token 对时，本地缓存不能被当作有效会话。
-        if accessToken?.isEmpty != false || refreshToken?.isEmpty != false {
-            accessToken = nil
-            refreshToken = nil
-        }
         sessionLoaded = true
     }
 
-    func saveTokens(access: String, refresh: String, holdSession: Bool = false) {
+    func saveTokens(access: String, refresh: String, holdSession: Bool = false) throws {
+        guard !access.isEmpty, !refresh.isEmpty else {
+            throw BackendError(code: "DECODE", message: "服务器未返回完整登录信息")
+        }
+        try KeychainStore.save(.init(access: access, refresh: refresh))
         accessToken = access
         refreshToken = refresh
         if !holdSession {
+            generation = UUID()
             sessionReady = false
         }
-        KeychainStore.write(access, account: "accessToken")
-        KeychainStore.write(refresh, account: "refreshToken")
         persist()
     }
 
     func clearSession() {
+        generation = UUID()
+        onClear?()
         accessToken = nil
         refreshToken = nil
         user = nil
@@ -101,8 +111,7 @@ final class SessionStore {
         pendingOutings = []
         sessionReady = true
         sessionLoaded = true
-        KeychainStore.write(nil, account: "accessToken")
-        KeychainStore.write(nil, account: "refreshToken")
+        KeychainStore.clear()
         UserDefaults.standard.removeObject(forKey: Self.diskKey)
     }
 

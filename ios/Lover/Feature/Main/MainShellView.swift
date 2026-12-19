@@ -366,10 +366,12 @@ private struct HomeShellPage: View {
     private var dateBlock: some View {
         let today = Date()
         let weekday = chineseWeekday(today)
-        let day = Calendar.current.component(.day, from: today)
-        let month = Calendar.current.component(.month, from: today)
-        let year = Calendar.current.component(.year, from: today)
-        let months = ["一月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "十一月", "十二月"]
+        let calendar = Calendar.localGregorian
+        let day = calendar.component(.day, from: today)
+        let month = today.formatted(Date.FormatStyle(
+            locale: Locale(identifier: "zh_CN"), calendar: calendar, timeZone: calendar.timeZone
+        ).month(.wide))
+        let year = calendar.component(.year, from: today)
         return VStack(alignment: .trailing, spacing: 1) {
             Text(weekday)
                 .font(mood.solo ? LoverFont.lato(10, light: true) : .system(size: 10, weight: .medium))
@@ -378,7 +380,7 @@ private struct HomeShellPage: View {
             Text("\(day)")
                 .font(mood.solo ? LoverFont.garamond(30) : .system(size: 30, weight: .regular, design: .serif))
                 .foregroundStyle(mood.accent.opacity(0.88))
-            Text("\(months[month - 1]) · \(year)")
+            Text("\(month) · \(year)")
                 .font(mood.solo ? LoverFont.lato(10, light: true) : .system(size: 10, weight: .light))
                 .tracking(1.2)
                 .foregroundStyle(mood.stone.opacity(0.65))

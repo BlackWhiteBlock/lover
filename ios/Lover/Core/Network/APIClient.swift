@@ -2,29 +2,21 @@ import Foundation
 
 @MainActor
 protocol SessionStoring: AnyObject {
+    var generation: UUID { get }
     var accessToken: String? { get }
     var refreshToken: String? { get }
 
-    func saveTokens(access: String, refresh: String, holdSession: Bool)
+    func saveTokens(access: String, refresh: String, holdSession: Bool) throws
     func clearSession()
 }
 
 extension SessionStore: SessionStoring {}
 
-private final class UploadBodyDelegate: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate {
-    private let onFraction: (Double) -> Void
-    private var received = Data()
-    private var continuation: CheckedContinuation<(Data, URLResponse), Error>?
+private final class UploadProgressDelegate: NSObject, URLSessionTaskDelegate {
+    private let onFraction: @MainActor @Sendable (Double) -> Void
 
-    init(onFraction: @escaping (Double) -> Void) {
+    init(onFraction: @escaping @MainActor @Sendable (Double) -> Void) {
         self.onFraction = onFraction
-    }
-
-    func result(for task: URLSessionTask) async throws -> (Data, URLResponse) {
-        try await withCheckedThrowingContinuation { continuation in
-            self.continuation = continuation
-            task.resume()
-        }
     }
 
     func urlSession(
@@ -35,23 +27,8 @@ private final class UploadBodyDelegate: NSObject, URLSessionTaskDelegate, URLSes
         totalBytesExpectedToSend: Int64
     ) {
         guard totalBytesExpectedToSend > 0 else { return }
-        onFraction(Double(totalBytesSent) / Double(totalBytesExpectedToSend))
-    }
-
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        received.append(data)
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        defer { session.finishTasksAndInvalidate() }
-        if let error {
-            continuation?.resume(throwing: error)
-        } else if let response = task.response {
-            continuation?.resume(returning: (received, response))
-        } else {
-            continuation?.resume(throwing: BackendError(code: "UPLOAD_FAILED", message: "上传没有响应"))
-        }
-        continuation = nil
+        let fraction = Double(totalBytesSent) / Double(totalBytesExpectedToSend)
+        Task { @MainActor in onFraction(fraction) }
     }
 }
 
@@ -87,7 +64,7 @@ final class APIClient {
     private let baseURL: URL
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
-    private var refreshTask: Task<Void, Error>?
+    private var refreshTask: (owner: UUID, task: Task<Void, Error>)?
 
     init(
         sessionStore: any SessionStoring,
@@ -201,9 +178,8 @@ final class APIClient {
     }
 
     func markPartnerActivityRead(ids: [String]) async throws {
-        struct Ack: Decodable { var ok: Bool? }
         struct Body: Encodable { var ids: [String] }
-        _ = try await sendJSON(Ack.self, method: "POST", path: "api/activity/read", body: Body(ids: ids))
+        _ = try await sendJSON(DiscardBody.self, method: "POST", path: "api/activity/read", body: Body(ids: ids))
     }
 
     func outingHistory() async throws -> OutingHistoryPage {
@@ -481,10 +457,10 @@ final class APIClient {
 
     func upload(
         grant: UploadGrant,
-        data: Data,
+        data: MediaPayload,
         fileName: String,
         mime: String,
-        onFraction: (@MainActor (Double) -> Void)? = nil
+        onFraction: (@MainActor @Sendable (Double) -> Void)? = nil
     ) async throws {
         let boundary = "LoverBoundary\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
         var body = Data()
@@ -500,8 +476,6 @@ final class APIClient {
             throw BackendError(code: "UNSUPPORTED_STORAGE_PROVIDER", message: "不支持的存储服务：\(grant.provider)")
         }
         append("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(fileName)\"\r\nContent-Type: \(mime)\r\n\r\n")
-        body.append(data)
-        append("\r\n--\(boundary)--\r\n")
         guard let url = URL(string: grant.uploadUrl) else {
             throw BackendError(code: "UPLOAD_FAILED", message: "上传地址无效")
         }
@@ -511,8 +485,13 @@ final class APIClient {
         if grant.provider == "local" {
             request.setValue("Bearer \(grant.uploadToken)", forHTTPHeaderField: "Authorization")
         }
-        request.httpBody = body
-        let (responseData, response) = try await sendUpload(request, body: body, onFraction: onFraction)
+        let owner = sessionStore.generation
+        let file = try await data.multipartFile(header: body, trailer: Data("\r\n--\(boundary)--\r\n".utf8))
+        defer { try? FileManager.default.removeItem(at: file) }
+        try checkSession(owner)
+        let delegate = onFraction.map(UploadProgressDelegate.init)
+        let (responseData, response) = try await urlSession.upload(for: request, fromFile: file, delegate: delegate)
+        try checkSession(owner)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             throw BackendError(
@@ -524,25 +503,6 @@ final class APIClient {
                 )
             )
         }
-    }
-
-    private func sendUpload(
-        _ request: URLRequest,
-        body: Data,
-        onFraction: (@MainActor (Double) -> Void)?
-    ) async throws -> (Data, URLResponse) {
-        let stubbed = !(urlSession.configuration.protocolClasses ?? []).isEmpty
-        if stubbed || onFraction == nil {
-            return try await urlSession.data(for: request)
-        }
-        var uploading = request
-        uploading.httpBody = nil
-        let delegate = UploadBodyDelegate { fraction in
-            Task { @MainActor in onFraction?(fraction) }
-        }
-        let session = URLSession(configuration: urlSession.configuration, delegate: delegate, delegateQueue: nil)
-        let task = session.uploadTask(with: uploading, from: body)
-        return try await delegate.result(for: task)
     }
 
     /// 对齐安卓 `AssetUploader.uploadError`：把存储直传的校验错误翻译成友好文案，并按图片/视频区分。
@@ -583,20 +543,24 @@ final class APIClient {
         body: Body?,
         retryUnauthorized: Bool = true
     ) async throws -> T {
+        let owner = sessionStore.generation
         let usedToken = sessionStore.accessToken
         let payload = try body.map { try encoder.encode($0) }
         let (data, status) = try await executeData(method: method, path: path, body: payload, token: usedToken)
+        try checkSession(owner)
         if status == 401 && retryUnauthorized {
             let latest = sessionStore.accessToken
             if let latest, let usedToken, latest != usedToken {
                 return try await sendJSON(type, method: method, path: path, body: body, retryUnauthorized: false)
             }
-            try await refreshSingleFlight(failedAccessToken: usedToken)
+            try await refreshSingleFlight(failedAccessToken: usedToken, owner: owner)
+            try checkSession(owner)
             return try await sendJSON(type, method: method, path: path, body: body, retryUnauthorized: false)
         }
         if (200..<300).contains(status) {
-            if data.isEmpty || T.self == DiscardBody.self {
-                return DiscardBody() as! T
+            if let ack = DiscardBody() as? T { return ack }
+            guard !data.isEmpty else {
+                throw BackendError(code: "EMPTY_RESPONSE", message: "服务器未返回预期数据")
             }
             return try decoder.decode(T.self, from: data)
         }
@@ -604,7 +568,7 @@ final class APIClient {
     }
 
     private func executeData(method: String, path: String, body: Data?, token: String?) async throws -> (Data, Int) {
-        let url = endpoint(path)
+        let url = try endpoint(path)
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -636,14 +600,17 @@ final class APIClient {
         authorize: Bool = true,
         retryUnauthorized: Bool = true
     ) async throws -> T {
+        let owner = sessionStore.generation
         let usedToken = authorize ? sessionStore.accessToken : nil
         let (data, status) = try await execute(method: method, path: path, body: body, token: usedToken)
+        try checkSession(owner)
         if status == 401 && authorize && retryUnauthorized {
             let latest = sessionStore.accessToken
             if let latest, let usedToken, latest != usedToken {
                 return try await send(type, method: method, path: path, body: body, authorize: true, retryUnauthorized: false)
             }
-            try await refreshSingleFlight(failedAccessToken: usedToken)
+            try await refreshSingleFlight(failedAccessToken: usedToken, owner: owner)
+            try checkSession(owner)
             return try await send(type, method: method, path: path, body: body, authorize: true, retryUnauthorized: false)
         }
         if (200..<300).contains(status) {
@@ -656,18 +623,24 @@ final class APIClient {
         throw parseError(data: data, status: status, method: method, path: path)
     }
 
-    private func refreshSingleFlight(failedAccessToken: String?) async throws {
-        if let refreshTask {
-            try await refreshTask.value
+    private func checkSession(_ owner: UUID) throws {
+        try Task.checkCancellation()
+        guard owner == sessionStore.generation else { throw CancellationError() }
+    }
+
+    private func refreshSingleFlight(failedAccessToken: String?, owner: UUID) async throws {
+        if let refreshTask, refreshTask.owner == owner {
+            try await refreshTask.task.value
             return
         }
-        let task = Task { try await self.performRefresh(failedAccessToken: failedAccessToken) }
-        refreshTask = task
-        defer { refreshTask = nil }
+        let task = Task { try await self.performRefresh(failedAccessToken: failedAccessToken, owner: owner) }
+        refreshTask = (owner, task)
+        defer { if refreshTask?.owner == owner { refreshTask = nil } }
         try await task.value
     }
 
-    private func performRefresh(failedAccessToken: String?) async throws {
+    private func performRefresh(failedAccessToken: String?, owner: UUID) async throws {
+        try checkSession(owner)
         let latest = sessionStore.accessToken
         if let latest, let failedAccessToken, latest != failedAccessToken {
             return
@@ -683,14 +656,16 @@ final class APIClient {
                 body: ["refreshToken": refresh],
                 token: nil
             )
+            try checkSession(owner)
+            guard sessionStore.refreshToken == refresh else { throw CancellationError() }
             guard (200..<300).contains(status) else {
                 if Self.shouldInvalidateSessionAfterRefresh(status: status) {
-                    invalidateSessionIfCurrent(refreshToken: refresh, failedAccessToken: failedAccessToken)
+                    sessionStore.clearSession()
                 }
                 throw parseError(data: data, status: status, method: "POST", path: "api/auth/refresh")
             }
             let tokens = try decoder.decode(TokenResponse.self, from: data)
-            sessionStore.saveTokens(access: tokens.accessToken, refresh: tokens.refreshToken, holdSession: true)
+            try sessionStore.saveTokens(access: tokens.accessToken, refresh: tokens.refreshToken, holdSession: true)
         } catch is DecodingError {
             throw BackendError(code: "DECODE", message: "服务器响应无法解析")
         } catch is CancellationError {
@@ -699,12 +674,6 @@ final class APIClient {
             throw error
         } catch {
             throw networkError(error)
-        }
-    }
-
-    private func invalidateSessionIfCurrent(refreshToken: String, failedAccessToken: String?) {
-        if sessionStore.refreshToken == refreshToken || sessionStore.accessToken == failedAccessToken {
-            sessionStore.clearSession()
         }
     }
 
@@ -719,7 +688,7 @@ final class APIClient {
         body: [String: String]?,
         token: String?
     ) async throws -> (Data, Int) {
-        let url = endpoint(path)
+        let url = try endpoint(path)
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -743,10 +712,13 @@ final class APIClient {
         }
     }
 
-    private func endpoint(_ path: String) -> URL {
+    private func endpoint(_ path: String) throws -> URL {
         let base = baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let suffix = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        return URL(string: base + "/" + suffix)!
+        guard let url = URL(string: base + "/" + suffix), isAPIHost(url) else {
+            throw BackendError(code: "BAD_URL", message: "请求地址无效")
+        }
+        return url
     }
 
     private func isAPIHost(_ url: URL) -> Bool {

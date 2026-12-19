@@ -39,6 +39,16 @@ enum DisplayImageFit {
         return nil
     }
 
+    static func thumbnail(at url: URL, longEdge: Int) -> UIImage? {
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, options) else { return nil }
+        return thumbnail(source, longEdge: longEdge)
+    }
+
+    static func previewJPEG(at url: URL) -> Data? {
+        thumbnail(at: url, longEdge: 512)?.jpegData(compressionQuality: 0.8)
+    }
+
     private static func thumbnail(_ source: CGImageSource, longEdge: Int) -> UIImage? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,

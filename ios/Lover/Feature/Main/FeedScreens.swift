@@ -1,5 +1,4 @@
 import AVFoundation
-import CryptoKit
 import ImageIO
 import Photos
 import PhotosUI
@@ -1961,6 +1960,13 @@ struct MediaComposeSheet: View {
     @State private var confirmAbandon = false
     @State private var sameDayPrompt: SameDayPromptModel?
     @State private var draftDropped = false
+    @State private var draftEditor = UUID()
+    @State private var draftUserId = ""
+    @State private var draftOwner: UUID?
+    @State private var draftLoadFailed = false
+    @State private var draftAttempt = 0
+    @State private var autosave: Task<Void, Never>?
+    @State private var importing = false
     @State private var resumedDraft = false
     @State private var problemIndex: Int? = nil
     @State private var formError: String? = nil
@@ -2004,13 +2010,13 @@ struct MediaComposeSheet: View {
     }
 
     private var actionEnabled: Bool {
-        !busy && !cells.isEmpty && (existing == nil || dirty)
+        seeded && !busy && !importing && !cells.isEmpty && (existing == nil || dirty)
     }
 
     var body: some View {
         LoverComposerPage(
             title: pageTitle,
-            subtitle: pageSubtitle,
+            subtitle: importing ? "正在读取照片或视频…" : pageSubtitle,
             actionEnabled: actionEnabled,
             actionLabel: existing == nil
                 ? (busy ? "上传中…" : "存下这段时光")
@@ -2024,7 +2030,8 @@ struct MediaComposeSheet: View {
         ) {
             if existing == nil {
                 if cells.isEmpty {
-                    MediaPickEmptyCard(cells: $cells, deduplicate: true)
+                    MediaPickEmptyCard(cells: $cells, importing: $importing)
+                        .disabled(importing)
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
                         MediaDraftGrid(cells: $cells, keepAtLeastOne: false, problemIndex: problemIndex)
@@ -2037,7 +2044,8 @@ struct MediaComposeSheet: View {
                             .font(.system(size: 13))
                             .foregroundStyle(mood.stone)
                     }
-                    MediaAddButton(cells: $cells, deduplicate: true)
+                    MediaAddButton(cells: $cells, importing: $importing)
+                        .disabled(importing)
                 }
                 SoftField(label: "这一刻想说…", text: $caption, placeholder: "写给这段时光的一句话", limit: 200, minLines: 3)
                 LoverDateField(
@@ -2065,7 +2073,8 @@ struct MediaComposeSheet: View {
                     }
                 }
                 if canEditMedia {
-                    MediaAddButton(cells: $cells, deduplicate: true)
+                    MediaAddButton(cells: $cells, importing: $importing)
+                        .disabled(importing)
                 }
                 SoftField(label: "这一刻想说…", text: $caption, placeholder: "写给这段时光的一句话", limit: 200, minLines: 3)
                 if canEditMedia {
@@ -2100,32 +2109,62 @@ struct MediaComposeSheet: View {
                 }
             }
         }
-        .disabled(busy)
+        .disabled(busy || !seeded)
         .interactiveDismissDisabled(busy)
-        .onAppear {
+        .overlay {
+            if !seeded {
+                ZStack {
+                    mood.background.ignoresSafeArea()
+                    if draftLoadFailed {
+                        VStack(spacing: 16) {
+                            Text("草稿读取失败，已保留原文件")
+                            Button("重新加载") { draftAttempt += 1 }
+                            Button("返回") { dismiss() }
+                            Button("放弃草稿", role: .destructive) { confirmAbandon = true }
+                        }
+                    } else {
+                        ProgressView()
+                    }
+                }
+            }
+        }
+        .task(id: draftAttempt) {
             guard !seeded else { return }
-            seeded = true
+            draftLoadFailed = false
             if let existing {
                 caption = existing.caption
                 if let parsed = dateFromDay(existing.mediaDate) { date = parsed }
                 cells = existing.assets.sorted { $0.sortOrder < $1.sortOrder }.map { .remote($0) }
-            } else if let draft = TimelineDraftStore.load(userId: draftUserId) {
-                caption = draft.caption
-                date = draft.date
-                cells = draft.picks.map { .local($0) }
-                resumedDraft = true
+            } else {
+                draftUserId = repository.session.user?.id ?? "local"
+                draftOwner = repository.session.generation
+                do {
+                    let draft = try await TimelineDraftStore.shared.load(userId: draftUserId, editor: draftEditor)
+                    guard !Task.isCancelled, draftOwner == repository.session.generation else { return }
+                    if let draft {
+                        caption = draft.caption
+                        date = draft.date
+                        cells = draft.picks.map { .local($0) }
+                        datePrefill.manuallyEdited = true
+                        resumedDraft = true
+                    }
+                } catch {
+                    if !Task.isCancelled { draftLoadFailed = true }
+                    return
+                }
             }
             initialKeys = cells.map(\.id)
+            seeded = true
         }
         .onChange(of: cells.map(\.id)) { _, _ in
             guard existing == nil else { return }
-            persistDraft()
+            scheduleDraft()
             guard case .local(let first) = cells.first else { return }
             if let suggested = datePrefill.consume(takenAt: first.takenAt) { date = suggested }
         }
-        .onChange(of: caption) { _, _ in persistDraft() }
-        .onChange(of: date) { _, _ in persistDraft() }
-        .onDisappear { persistDraft() }
+        .onChange(of: caption) { _, _ in scheduleDraft(debounce: true) }
+        .onChange(of: date) { _, _ in scheduleDraft() }
+        .onDisappear { scheduleDraft() }
         .alert("放弃这次创建？", isPresented: $confirmAbandon) {
             Button("继续编辑", role: .cancel) {}
             Button("放弃", role: .destructive) { abandonDraft() }
@@ -2158,21 +2197,60 @@ struct MediaComposeSheet: View {
         }
     }
 
-    private var draftUserId: String { repository.session.user?.id ?? "local" }
-
-    private func persistDraft() {
-        guard existing == nil, !draftDropped, seeded else { return }
+    private var draftSnapshot: TimelineDraftStore.Snapshot {
         let picks = cells.compactMap { cell -> PickedMedia? in
             if case .local(let pick) = cell { return pick }
             return nil
         }
-        TimelineDraftStore.save(userId: draftUserId, caption: caption, date: date, picks: picks)
+        return .init(caption: caption, date: date, picks: picks)
+    }
+
+    private func scheduleDraft(debounce: Bool = false) {
+        guard existing == nil, !draftDropped, seeded, !busy else { return }
+        autosave?.cancel()
+        let snapshot = draftSnapshot
+        let user = draftUserId
+        let editor = draftEditor
+        autosave = Task {
+            do {
+                if debounce { try await Task.sleep(for: .milliseconds(300)) }
+                try await TimelineDraftStore.shared.save(userId: user, editor: editor, snapshot: snapshot)
+            } catch is CancellationError { return }
+            catch { notices.error("草稿未能保存，请检查存储空间") }
+        }
     }
 
     private func closeComposer() {
-        if busy { return }
-        persistDraft()
-        dismiss()
+        guard !busy else { return }
+        guard existing == nil else { dismiss(); return }
+        finishDraft(publish: false)
+    }
+
+    private func finishDraft(publish: Bool) {
+        guard !busy, !draftDropped, draftOwner == repository.session.generation else { return }
+        busy = true
+        autosave?.cancel()
+        let snapshot = draftSnapshot
+        let jobId = publish ? UUID() : nil
+        Task {
+            defer { busy = false }
+            do {
+                try await TimelineDraftStore.shared.save(userId: draftUserId, editor: draftEditor,
+                                                        snapshot: snapshot, jobId: jobId)
+                draftDropped = true
+                guard draftOwner == repository.session.generation else {
+                    if let jobId { await TimelineDraftStore.shared.markIdle([jobId]) }
+                    return
+                }
+                if let jobId {
+                    repository.enqueueMedia(id: jobId, picks: snapshot.picks, caption: snapshot.caption,
+                                            date: dayString(snapshot.date))
+                }
+                dismiss()
+            } catch {
+                notices.error("草稿未能保存，请检查存储空间后重试")
+            }
+        }
     }
 
     private func oversizeNotice(_ messages: [String]) -> String {
@@ -2191,13 +2269,25 @@ struct MediaComposeSheet: View {
     }
 
     private func abandonDraft() {
-        draftDropped = true
-        TimelineDraftStore.discard(userId: draftUserId)
-        dismiss()
+        guard !busy else { return }
+        busy = true
+        autosave?.cancel()
+        Task {
+            defer { busy = false }
+            do {
+                try await TimelineDraftStore.shared.discard(userId: draftUserId, editor: draftEditor)
+                draftDropped = true
+                dismiss()
+            } catch { notices.error("未能删除草稿，请重试") }
+        }
     }
 
     private func save(forceNew: Bool = false) async {
-        guard actionEnabled || forceNew else { return }
+        guard actionEnabled else { return }
+        guard existing?.hasCompleteAssetList != false else {
+            notices.error("媒体信息不完整，请重新加载")
+            return
+        }
         if existing == nil {
             let picks = cells.compactMap { cell -> PickedMedia? in
                 if case .local(let pick) = cell { return pick }
@@ -2225,10 +2315,7 @@ struct MediaComposeSheet: View {
                     return
                 }
             }
-            persistDraft()
-            draftDropped = true
-            repository.enqueueMedia(picks: picks, caption: caption, date: dayString(date))
-            dismiss()
+            finishDraft(publish: true)
             return
         }
         busy = true
@@ -2274,17 +2361,30 @@ struct MemoryComposeSheet: View {
     @State private var offer: OutingCompleteResult?
     @State private var date = Date()
     @State private var confirmDeleteDraft = false
+    @State private var importing = false
     @State private var seeded = false
+    @State private var loadFailed = false
+    @State private var attempt = 0
 
     var body: some View {
         Group {
             if let offer, !offer.favorited {
                 favoriteOffer(offer)
+            } else if !seeded {
+                VStack(spacing: 16) {
+                    if loadFailed {
+                        Text("草稿加载失败，暂时无法编辑")
+                        Button("重新加载") { attempt += 1 }
+                    } else {
+                        ProgressView("正在加载草稿")
+                    }
+                    Button("返回") { dismiss() }
+                }
             } else {
                 LoverComposerPage(
                     title: "补记这次时光",
-                    subtitle: cells.isEmpty ? "添加照片或视频" : "已选 \(cells.count) 项 · 点击预览 · 长按排序",
-                    actionEnabled: !busy && !cells.isEmpty,
+                    subtitle: importing ? "正在读取照片或视频…" : (cells.isEmpty ? "添加照片或视频" : "已选 \(cells.count) 项 · 点击预览 · 长按排序"),
+                    actionEnabled: !busy && !importing && !cells.isEmpty,
                     actionLabel: "完成这次时光",
                     showTopAction: false,
                     onClose: { dismiss() },
@@ -2292,7 +2392,8 @@ struct MemoryComposeSheet: View {
                 ) {
                     MemoryPlaceHeader(memory: memory)
                     if cells.isEmpty {
-                        MediaPickEmptyCard(cells: $cells, deduplicate: true)
+                        MediaPickEmptyCard(cells: $cells, importing: $importing)
+                            .disabled(importing)
                     } else {
                         VStack(alignment: .leading, spacing: 8) {
                             MediaDraftGrid(cells: $cells)
@@ -2302,7 +2403,8 @@ struct MemoryComposeSheet: View {
                                     .foregroundStyle(mood.stone)
                             }
                         }
-                        MediaAddButton(cells: $cells, deduplicate: true)
+                        MediaAddButton(cells: $cells, importing: $importing)
+                            .disabled(importing)
                     }
                     SoftField(label: "这一次想说…", text: $caption, placeholder: "想补一句就写在这里", limit: 200, minLines: 3)
                     LoverDateField(
@@ -2314,20 +2416,29 @@ struct MemoryComposeSheet: View {
                     LoverDangerOutlineButton(label: "删除这次时光记录") { confirmDeleteDraft = true }
                         .disabled(busy)
                 }
+                .disabled(busy)
             }
         }
-        .task {
+        .interactiveDismissDisabled(busy)
+        .task(id: attempt) {
             guard !seeded else { return }
-            seeded = true
+            loadFailed = false
             caption = memory.caption
             if let parsed = dateFromDay(memory.mediaDate) { date = parsed }
-            // 编辑已有草稿：加载并签名已有媒体，seed 成 remote cells，支持显示/删除/混排（对齐安卓 loadMedia）。
-            if !memory.mediaItemId.isEmpty,
-               let item = try? await repository.outingMemoryMedia(id: memory.mediaItemId) {
-                cells = item.assets.sorted { $0.sortOrder < $1.sortOrder }.map { .remote($0) }
-                if caption.isEmpty { caption = item.caption }
-                if let parsed = dateFromDay(item.mediaDate) { date = parsed }
+            // assetOrder 是全量替换，旧草稿未读完时不能开放编辑。
+            if !memory.mediaItemId.isEmpty {
+                do {
+                    let item = try await repository.outingMemoryMedia(id: memory.mediaItemId)
+                    guard !Task.isCancelled else { return }
+                    cells = item.assets.sorted { $0.sortOrder < $1.sortOrder }.map { .remote($0) }
+                    if caption.isEmpty { caption = item.caption }
+                    if let parsed = dateFromDay(item.mediaDate) { date = parsed }
+                } catch {
+                    if !Task.isCancelled { loadFailed = true }
+                    return
+                }
             }
+            seeded = true
         }
         .alert("删除这次时光记录？", isPresented: $confirmDeleteDraft) {
             Button("再想想", role: .cancel) {}
@@ -2396,6 +2507,7 @@ struct MemoryComposeSheet: View {
     }
 
     private func save() async {
+        guard seeded, !busy, !importing else { return }
         guard !cells.isEmpty else {
             notices.error("请至少保留一项照片或视频")
             return
@@ -3163,7 +3275,13 @@ struct UnreadMediaSheet: View {
         var snapshot = page.items ?? []
         var cursor = page.nextCursor
         var completeSnapshot = true
+        var visited = Set<String>()
         while let current = cursor {
+            guard !Task.isCancelled else { return }
+            guard visited.insert(current).inserted else {
+                completeSnapshot = false
+                break
+            }
             guard let next = await repository.fetchUnreadMediaPage(cursor: current) else {
                 completeSnapshot = false
                 break
@@ -3196,40 +3314,77 @@ struct UnreadMediaSheet: View {
 }
 
 struct GalleryFile: Transferable {
-    var data: Data
+    var file: LocalMediaFile
     var isVideo: Bool
 
     static var transferRepresentation: some TransferRepresentation {
-        DataRepresentation(importedContentType: .image) { data in
-            GalleryFile(data: data, isVideo: false)
+        FileRepresentation(importedContentType: .image) { input in
+            GalleryFile(file: try LocalMediaFile(source: input.file), isVideo: false)
         }
-        DataRepresentation(importedContentType: .movie) { data in
-            GalleryFile(data: data, isVideo: true)
+        FileRepresentation(importedContentType: .movie) { input in
+            guard let size = try input.file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                  size <= TimelineDraftStore.videoLimit else {
+                throw BackendError(code: "SIZE", message: "视频不能超过 200 MB")
+            }
+            return GalleryFile(file: try LocalMediaFile(source: input.file), isVideo: true)
         }
     }
 
-    static func load(_ items: [PhotosPickerItem]) async -> [PickedMedia] {
+    static func photoJPEG(_ item: PhotosPickerItem, longEdge: Int = 2048) async -> Data? {
+        guard let value = try? await item.loadTransferable(type: GalleryFile.self),
+              !Task.isCancelled, !value.isVideo else { return nil }
+        return withExtendedLifetime(value) {
+            DisplayImageFit.thumbnail(at: value.file.url, longEdge: longEdge)?.jpegData(compressionQuality: 0.86)
+        }
+    }
+
+    static func load(_ items: [PhotosPickerItem]) async -> (picks: [PickedMedia], error: String?) {
         var result: [PickedMedia] = []
+        var failure: String?
         for item in items.prefix(20) {
             guard !Task.isCancelled else { break }
-            guard let file = try? await item.loadTransferable(type: GalleryFile.self) else { continue }
-            let video = file.isVideo
-            let videoInfo = video ? await videoMetadata(file.data) : (thumbnail: nil, takenAt: nil)
-            let takenAt = accessibleAssetDate(item.itemIdentifier)
-                ?? (video ? videoInfo.takenAt : imageTakenDate(file.data))
-            let bytes = video ? file.data : DisplayImageFit.fit(file.data)
-            result.append(PickedMedia(
-                data: bytes,
-                filename: video ? "clip.mp4" : "photo.jpg",
-                mime: video ? "video/mp4" : "image/jpeg",
-                isVideo: video,
-                thumbnailJPEG: videoInfo.thumbnail,
-                sourceIdentifier: item.itemIdentifier,
-                contentDigest: SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined(),
-                takenAt: takenAt
-            ))
+            do {
+                guard let value = try await item.loadTransferable(type: GalleryFile.self) else {
+                    throw CocoaError(.fileReadUnknown)
+                }
+                try Task.checkCancellation()
+                let pick = try await value.prepare(identifier: item.itemIdentifier)
+                if let message = TimelineDraftStore.sizeProblem(pick) { failure = message }
+                else { result.append(pick) }
+            } catch {
+                failure = (error as? BackendError)?.message ?? "部分照片或视频无法读取，请重新选择"
+            }
         }
-        return result
+        return (result, failure)
+    }
+
+    private func prepare(identifier: String?) async throws -> PickedMedia {
+        var selected = file
+        var takenAt = Self.accessibleAssetDate(identifier)
+        let thumbnail: Data?
+        if isVideo {
+            let info = await Self.videoMetadata(url: file.url)
+            takenAt = takenAt ?? info.takenAt
+            thumbnail = info.thumbnail
+        } else {
+            selected = try autoreleasepool {
+                let data = try Data(contentsOf: file.url, options: .mappedIfSafe)
+                takenAt = takenAt ?? Self.imageTakenDate(data)
+                let fitted = DisplayImageFit.fit(data)
+                return fitted == data ? file : try LocalMediaFile(image: fitted)
+            }
+            thumbnail = DisplayImageFit.previewJPEG(at: selected.url)
+        }
+        guard let thumbnail else {
+            throw BackendError(code: "PREVIEW", message: "无法生成预览，请换一张照片或视频")
+        }
+        let payload = MediaPayload.file(selected)
+        return PickedMedia(
+            payload: payload, filename: isVideo ? "clip.mp4" : "photo.jpg",
+            mime: isVideo ? "video/mp4" : "image/jpeg", isVideo: isVideo,
+            thumbnailJPEG: thumbnail, sourceIdentifier: identifier,
+            contentDigest: try payload.digest(), takenAt: takenAt
+        )
     }
 
     private static func accessibleAssetDate(_ identifier: String?) -> Date? {
@@ -3266,6 +3421,10 @@ struct GalleryFile: Transferable {
             .appendingPathComponent("lover-picker-\(UUID().uuidString).mp4")
         guard (try? data.write(to: url, options: .atomic)) != nil else { return (nil, nil) }
         defer { try? FileManager.default.removeItem(at: url) }
+        return await videoMetadata(url: url)
+    }
+
+    static func videoMetadata(url: URL) async -> (thumbnail: Data?, takenAt: Date?) {
         let asset = AVURLAsset(url: url)
         var takenAt: Date?
         if let metadata = try? await asset.load(.creationDate) {
@@ -3273,16 +3432,11 @@ struct GalleryFile: Transferable {
         }
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
-        let image = try? await generator.image(at: CMTime(seconds: 0.2, preferredTimescale: 600))
+        generator.maximumSize = CGSize(width: 1024, height: 1024)
+        var image = try? await generator.image(at: CMTime(seconds: 0.2, preferredTimescale: 600))
+        if image == nil, !Task.isCancelled { image = try? await generator.image(at: .zero) }
         let thumbnail = image.flatMap { UIImage(cgImage: $0.image).jpegData(compressionQuality: 0.72) }
         return (thumbnail, takenAt)
-    }
-}
-
-extension Anniversary {
-    static var empty: Anniversary {
-        let data = #"{"id":"","title":"","date":"","type":"yearly"}"#.data(using: .utf8)!
-        return (try? JSONDecoder().decode(Anniversary.self, from: data))!
     }
 }
 

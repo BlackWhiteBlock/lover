@@ -117,8 +117,8 @@ final class AlignmentFixtureTests: XCTestCase {
         }
         let repository = AppRepository(api: makeClient(session: session))
         let picks = [
-            PickedMedia(data: Data([0x01]), filename: "a.jpg", mime: "image/jpeg", isVideo: false, thumbnailJPEG: nil),
-            PickedMedia(data: Data([0x02]), filename: "b.jpg", mime: "image/jpeg", isVideo: false, thumbnailJPEG: nil),
+            PickedMedia(payload: .bytes(Data([0x01])), filename: "a.jpg", mime: "image/jpeg", isVideo: false, thumbnailJPEG: nil),
+            PickedMedia(payload: .bytes(Data([0x02])), filename: "b.jpg", mime: "image/jpeg", isVideo: false, thumbnailJPEG: nil),
         ]
         repository.enqueueMedia(picks: picks, caption: "你好", date: "2026-12-07")
         XCTAssertEqual(repository.pendingMediaUploads.count, 1)
@@ -377,7 +377,7 @@ final class AlignmentFixtureTests: XCTestCase {
     }
 
     private func pick(source: String?, digest: String) -> PickedMedia {
-        PickedMedia(data: Data(digest.utf8), filename: "photo.jpg", mime: "image/jpeg", isVideo: false,
+        PickedMedia(payload: .bytes(Data(digest.utf8)), filename: "photo.jpg", mime: "image/jpeg", isVideo: false,
                     thumbnailJPEG: nil, sourceIdentifier: source, contentDigest: digest)
     }
 
@@ -451,6 +451,7 @@ final class AlignmentFixtureTests: XCTestCase {
 
 @MainActor
 private final class FixtureSessionStub: SessionStoring {
+    let generation = UUID()
     private var accessTokens: [String?]
     private var accessReadIndex = 0
     var refreshToken: String?

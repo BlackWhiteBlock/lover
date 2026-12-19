@@ -89,7 +89,7 @@ struct MediaAssetPart: Decodable, Equatable, Identifiable {
     var previewURL: String? {
         let thumb = thumbnailUrl?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !thumb.isEmpty { return thumb }
-        return url.isEmpty ? nil : url
+        return type == "video" || url.isEmpty ? nil : url
     }
 
     init(from decoder: Decoder) throws {
@@ -115,6 +115,8 @@ struct MediaItem: Decodable, Equatable, Identifiable {
     var uploaderId: String?
     var createdAt: String
     var assets: [MediaAssetPart]
+    // 列表允许降级展示；全量编辑必须基于完整快照，不能把解码失败当作用户删除。
+    private(set) var hasCompleteAssetList: Bool
     /// upload=手动添加；outing=去哪玩邀约来源（双方均可编辑）
     var origin: String = "upload"
     var outingMeetAt: String = ""
@@ -131,7 +133,10 @@ struct MediaItem: Decodable, Equatable, Identifiable {
         mediaDate = c.flex(String.self, .mediaDate) ?? ""
         uploaderId = c.flex(String.self, .uploaderId)
         createdAt = c.flex(String.self, .createdAt) ?? ""
-        assets = c.flex([MediaAssetPart].self, .assets) ?? []
+        let parts = c.flex([MediaAssetPart].self, .assets)
+        assets = parts ?? []
+        hasCompleteAssetList = parts != nil && assets.allSatisfy { !$0.id.isEmpty && !$0.assetId.isEmpty }
+            && Set(assets.map(\.id)).count == assets.count
         origin = c.flex(String.self, .origin) ?? "upload"
         outingMeetAt = c.flex(String.self, .outingMeetAt) ?? ""
         outingCompletedAt = c.flex(String.self, .outingCompletedAt) ?? ""
@@ -466,7 +471,7 @@ enum LetterAttention {
 
 struct PickedMedia: Identifiable, Sendable {
     var id = UUID()
-    var data: Data
+    var payload: MediaPayload
     var filename: String
     var mime: String
     var isVideo: Bool
@@ -507,7 +512,7 @@ struct MediaDatePrefill {
         guard !consumed else { return nil }
         consumed = true
         guard !manuallyEdited else { return nil }
-        let lower = Calendar.current.date(from: DateComponents(year: 1970, month: 1, day: 1)) ?? .distantPast
+        let lower = Calendar.localGregorian.date(from: DateComponents(year: 1970, month: 1, day: 1)) ?? .distantPast
         return min(max(takenAt ?? now, lower), now)
     }
 }
@@ -535,7 +540,15 @@ func waitingDaysSinceRegistration(_ createdAt: String?) -> Int {
     return max(days + 1, 1)
 }
 
+extension Calendar {
+    static var localGregorian: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        return calendar
+    }
+}
+
 func dayString(_ date: Date) -> String {
-    let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
+    let parts = Calendar.localGregorian.dateComponents([.year, .month, .day], from: date)
     return String(format: "%04d-%02d-%02d", parts.year ?? 2000, parts.month ?? 1, parts.day ?? 1)
 }
