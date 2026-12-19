@@ -28,10 +28,10 @@ function geocodeSucceeded(body: unknown) {
   return statusText((body as { status?: unknown }).status) === '0';
 }
 
-function namedCity(city: string, province: string) {
+function namedCity(city: string, province: string): string {
   if (!city || city === '市辖区') return province;
   const municipality = /^(北京市|上海市|天津市|重庆市)/.exec(city);
-  if (municipality) return municipality[1];
+  if (municipality?.[1]) return municipality[1];
   return city;
 }
 
