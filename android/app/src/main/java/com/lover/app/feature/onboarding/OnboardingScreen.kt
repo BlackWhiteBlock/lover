@@ -35,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -55,6 +56,7 @@ import com.lover.app.core.design.SoftTextField
 import com.lover.app.core.design.Stone
 import com.lover.app.core.design.WarmBackground
 import com.lover.app.core.media.PickGalleryImage
+import com.lover.app.core.media.launchGallerySafely
 import java.time.LocalDate
 
 @Composable
@@ -66,8 +68,8 @@ fun OnboardingScreen(viewModel: OnboardingViewModel) {
     var avatarUri by rememberSaveable { mutableStateOf<String?>(null) }
     val submitting by viewModel.submitting.collectAsState()
 
-    val pickAvatar = rememberLauncherForActivityResult(PickGalleryImage()) { uri: Uri? ->
-        avatarUri = uri?.toString()
+    val pickAvatar = rememberLauncherForActivityResult(remember { PickGalleryImage() }) { uri: Uri? ->
+        if (uri != null) avatarUri = uri.toString()
     }
 
     Column(
@@ -87,7 +89,9 @@ fun OnboardingScreen(viewModel: OnboardingViewModel) {
 
         OnboardingAvatarPicker(
             avatarUri = avatarUri,
-            onClick = { pickAvatar.launch(Unit) },
+            onClick = {
+                launchGallerySafely(viewModel::reportIssue) { pickAvatar.launch(Unit) }
+            },
         )
         Spacer(Modifier.height(24.dp))
 

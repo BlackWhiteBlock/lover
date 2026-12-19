@@ -31,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -78,9 +79,14 @@ fun AuthScreen(viewModel: AuthViewModel) {
     val cooldown by viewModel.cooldownSeconds.collectAsState()
     val pnvsReady by viewModel.pnvsReady.collectAsState()
     val showSms by viewModel.showSmsFallback.collectAsState()
-    val pnvsBusy by viewModel.pnvsBusy.collectAsState()
+    val action by viewModel.activeAction.collectAsState()
+    val busy = action != null
     val pnvsHint by viewModel.pnvsHint.collectAsState()
     val activity = LocalActivity.current
+
+    DisposableEffect(activity, viewModel) {
+        onDispose { viewModel.cancelAuthorization() }
+    }
 
     Box(
         modifier = Modifier
@@ -120,13 +126,13 @@ fun AuthScreen(viewModel: AuthViewModel) {
                             if (activity != null) viewModel.oneClickLogin(activity)
                         },
                         modifier = Modifier.fillMaxWidth().height(52.dp),
-                        enabled = pnvsReady && !pnvsBusy && activity != null,
+                        enabled = pnvsReady && !busy && activity != null,
                         shape = RoundedCornerShape(22.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Rose),
                     ) {
                         Text(
                             when {
-                                pnvsBusy -> "正在拉起…"
+                                action == AuthAction.PNVS -> "正在拉起…"
                                 pnvsReady -> "本机号码一键登录"
                                 else -> "本机号码一键登录（暂不可用）"
                             },
@@ -142,6 +148,7 @@ fun AuthScreen(viewModel: AuthViewModel) {
                     if (!showSms) {
                         TextButton(
                             onClick = { viewModel.showSmsFallback() },
+                            enabled = !busy,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text("其他手机号 / 验证码登录", color = Stone)
@@ -169,7 +176,7 @@ fun AuthScreen(viewModel: AuthViewModel) {
                             )
                             FilledTonalButton(
                                 onClick = { continueWithAgreement("send") },
-                                enabled = phone.length == 11 && cooldown == 0,
+                                enabled = !busy && phone.length == 11 && cooldown == 0,
                                 modifier = Modifier.padding(top = 8.dp).height(56.dp),
                                 shape = RoundedCornerShape(20.dp),
                                 colors = ButtonDefaults.filledTonalButtonColors(
@@ -183,10 +190,10 @@ fun AuthScreen(viewModel: AuthViewModel) {
                         Button(
                             onClick = { continueWithAgreement("login") },
                             modifier = Modifier.fillMaxWidth().height(52.dp),
-                            enabled = phone.length == 11 && code.length == 6,
+                            enabled = !busy && phone.length == 11 && code.length == 6,
                             shape = RoundedCornerShape(22.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Rose),
-                        ) { Text("登录 / 注册") }
+                        ) { Text(if (action == AuthAction.SMS_LOGIN) "登录中…" else "登录 / 注册") }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.Center,
@@ -296,11 +303,12 @@ fun AuthScreen(viewModel: AuthViewModel) {
                     }
                     Spacer(Modifier.height(18.dp))
                     Button(
+                        enabled = !busy,
                         onClick = {
-                            val action = agreementAction
+                            val agreedAction = agreementAction
                             agreed = true
                             agreementAction = ""
-                            runAgreementAction(action)
+                            runAgreementAction(agreedAction)
                         },
                         modifier = Modifier.fillMaxWidth().height(48.dp),
                         shape = RoundedCornerShape(22.dp),

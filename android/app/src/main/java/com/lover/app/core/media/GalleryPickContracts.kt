@@ -11,6 +11,20 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
+import kotlinx.coroutines.CancellationException
+
+/** 解析图库 Intent 和实际启动都可能被 ROM 拒绝，包括已解析的应用刚被停用的情况。 */
+fun launchGallerySafely(onError: (String) -> Unit, launch: () -> Unit) {
+    try {
+        launch()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: SecurityException) {
+        onError("无法访问相册，请检查相册权限")
+    } catch (_: Exception) {
+        onError("无法打开相册，请检查是否有可用的图库应用")
+    }
+}
 
 // Gallery pick (Android APK, including Huawei / HarmonyOS compatibility layer).
 //

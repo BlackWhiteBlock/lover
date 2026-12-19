@@ -2,7 +2,7 @@
  * Media edit — mirrors Android MediaEditScreen essentials:
  * media grid preview, caption, date (owner), delete (owner).
  */
-import { AppNav, AppDialog, MediaDetailParams } from '../core/nav/AppNav'
+import { AppNav, AppDialog, MediaDetailParams, PageScope } from '../core/nav/AppNav'
 import { AppViewModel } from '../core/data/AppViewModel'
 import { CoupleMood, SoleilMood, Colors, FontSizes } from '../core/design/Theme'
 import type { MoodPalette } from '../core/design/Theme'
@@ -12,6 +12,9 @@ import { MediaItem, MediaAssetPart, MediaType, MediaFileInput, MediaEditStep } f
 import { DateUtils } from '../core/util/DateUtils'
 import { relocateItem } from '../core/util/ListReorder'
 import { appendUniqueMedia, duplicateMediaNotice } from '../core/media/MediaDigest'
+import { MediaFileAccess } from '../core/media/MediaFileAccess'
+import { MediaPicker } from '../core/media/MediaPicker'
+import type { common } from '@kit.AbilityKit'
 import { LoverNoticeBar, NoticeKind } from '../core/design/LoverNotice'
 
 class EditCell {
@@ -29,6 +32,9 @@ struct MediaEditPage {
   @State caption: string = ''
   @State date: string = ''
   @State cells: EditCell[] = []
+  @State duplicateIds: string[] = []
+  @State duplicateFlashOn: boolean = false
+  private duplicateFlashTimer: number = -1
   @State saving: boolean = false
   @State deleting: boolean = false
   @State errorMsg: string = ''
@@ -45,12 +51,32 @@ struct MediaEditPage {
   private originalCaption: string = ''
   private originalDate: string = ''
   private originalOrder: string = ''
+  private active: boolean = false
+  private owner: string = ''
+  private page: PageScope = new PageScope()
+
+  onPageShow(): void { this.page.show() }
+  onPageHide(): void { this.page.hide() }
 
   aboutToAppear(): void {
+    this.active = true
+    this.owner = this.vm.data.user?.id ?? ''
     this.mood = this.vm.data.linked ? CoupleMood : SoleilMood
     const params = AppNav.params<MediaDetailParams>()
     this.mediaId = params?.mediaId ?? ''
     this.bootstrap()
+  }
+
+  private current(): boolean {
+    return this.active && this.owner === (this.vm.data.user?.id ?? '')
+  }
+
+  private blocked(): boolean {
+    return !this.current() || !this.ready || this.saving || this.deleting || this.picking
+  }
+
+  onBackPress(): boolean {
+    return this.saving || this.deleting || !this.active
   }
 
   async bootstrap(): Promise<void> {
@@ -58,7 +84,11 @@ struct MediaEditPage {
     if (!item && this.mediaId.length > 0) {
       item = await this.vm.fetchMediaDetail(this.mediaId)
     }
+    if (!this.current()) {
+      return
+    }
     if (!item) {
+      this.mediaId = ''
       this.ready = true
       return
     }
@@ -67,6 +97,9 @@ struct MediaEditPage {
       item = await this.vm.openMediaDetail(item)
     } catch (_e) {
       // keep list URLs
+    }
+    if (!this.current()) {
+      return
     }
     this.caption = item.caption
     this.date = item.mediaDate
@@ -131,6 +164,9 @@ struct MediaEditPage {
   }
 
   private removeCell(cellId: string): void {
+    if (this.blocked()) {
+      return
+    }
     let target: EditCell | null = null
     for (let i = 0; i < this.cells.length; i++) {
       if (this.cells[i].id === cellId) {
@@ -148,12 +184,61 @@ struct MediaEditPage {
       }
     }
     this.cells = next
+    if (target.file) {
+      void MediaFileAccess.removePicked(target.file)
+    }
   }
 
   aboutToDisappear(): void {
+    this.active = false
+    this.page.dispose()
+    if (!this.saving) {
+      this.cleanup()
+    }
     if (this.noticeTimer >= 0) {
       clearTimeout(this.noticeTimer)
       this.noticeTimer = -1
+    }
+    this.clearDuplicateFlash()
+  }
+
+  private isDuplicateFlashing(id: string): boolean {
+    return this.duplicateFlashOn && this.duplicateIds.includes(id)
+  }
+
+  private clearDuplicateFlash(): void {
+    if (this.duplicateFlashTimer >= 0) {
+      clearTimeout(this.duplicateFlashTimer)
+      this.duplicateFlashTimer = -1
+    }
+    this.duplicateFlashOn = false
+    this.duplicateIds = []
+  }
+
+  private triggerDuplicateFlash(ids: string[]): void {
+    this.clearDuplicateFlash()
+    if (ids.length === 0) {
+      return
+    }
+    this.duplicateIds = ids
+    let step = 0
+    const tick = (): void => {
+      if (!this.current() || step >= 4) {
+        this.clearDuplicateFlash()
+        return
+      }
+      this.duplicateFlashOn = step % 2 === 0
+      step += 1
+      this.duplicateFlashTimer = setTimeout(tick, step % 2 === 1 ? 180 : 200)
+    }
+    tick()
+  }
+
+  private cleanup(): void {
+    for (const cell of this.cells) {
+      if (cell.file) {
+        void MediaFileAccess.removePicked(cell.file)
+      }
     }
   }
 
@@ -165,7 +250,12 @@ struct MediaEditPage {
           .fontSize(28)
           .fontColor(this.mood.accent)
           .width(40)
-          .onClick(() => AppNav.back())
+          .onClick(() => {
+            if (!this.saving && !this.deleting && this.active && this.page.visible) {
+              this.active = false
+              this.page.back()
+            }
+          })
         Column({ space: 2 }) {
           Text('编辑时光')
             .fontSize(FontSizes.titleLarge)
@@ -252,10 +342,25 @@ struct MediaEditPage {
                           .borderRadius(6)
                           .backgroundColor(this.mood.soft)
                           .position({ x: 6, y: '78%' })
+                        if (this.duplicateIds.includes(cell.id)) {
+                          Column()
+                            .width('100%')
+                            .height('100%')
+                            .borderRadius(16)
+                            .backgroundColor(this.mood.accent)
+                            .opacity(this.duplicateFlashOn ? 0.32 : 0)
+                            .animation({ duration: 160, curve: Curve.EaseInOut })
+                            .hitTestBehavior(HitTestMode.None)
+                        }
                       }
                       .width('100%')
                       .aspectRatio(1)
                       .clip(true)
+                      .scale(this.isDuplicateFlashing(cell.id) ? { x: 1.03, y: 1.03 } : { x: 1, y: 1 })
+                      .animation({ duration: 160, curve: Curve.EaseInOut })
+                      .border(this.isDuplicateFlashing(cell.id)
+                        ? { width: 2.5, color: this.mood.accent, radius: 16 }
+                        : { width: 0, color: '#00000000', radius: 16 })
                     }
                   }, (cell: EditCell) => cell.id)
                 }
@@ -342,7 +447,7 @@ struct MediaEditPage {
             SoftPrimaryButton({
               mood: this.mood,
               label: this.saving ? '保存中…' : '保存',
-              isEnabled: !this.saving && !this.deleting && this.dirty() && this.cells.length > 0,
+              isEnabled: !this.blocked() && this.dirty() && this.cells.length > 0,
               onTap: () => {
                 this.save()
               },
@@ -357,7 +462,7 @@ struct MediaEditPage {
                 .fontColor(Colors.error)
                 .border({ width: 1, color: Colors.error })
                 .fontFamily(Fonts.LATO)
-                .enabled(!this.deleting && !this.saving)
+                .enabled(!this.blocked())
                 .onClick(() => this.confirmDelete())
             }
           }
@@ -366,6 +471,7 @@ struct MediaEditPage {
         }
         .layoutWeight(1)
         .scrollBar(BarState.Off)
+        .enabled(!this.blocked())
       }
     }
     .width('100%')
@@ -450,20 +556,27 @@ struct MediaEditPage {
   }
 
   private onEditDrop(from: number, insertIndex: number, isSuccess: boolean): void {
-    if (!this.canEditMedia || !isSuccess || insertIndex < 0 || from === insertIndex) {
+    if (this.blocked() || !this.canEditMedia || !isSuccess || insertIndex < 0 || from === insertIndex) {
       return
     }
     this.cells = relocateItem(this.cells, from, insertIndex)
   }
 
   async pickMore(): Promise<void> {
-    if (!this.canEditMedia || this.picking || this.remaining() <= 0) {
+    if (!this.canEditMedia || this.blocked() || this.remaining() <= 0) {
       return
     }
     this.picking = true
     this.errorMsg = ''
     try {
-      const files = await this.vm.pickMediaFiles(this.remaining())
+      const picker = new MediaPicker(getContext(this) as common.UIAbilityContext)
+      const files = MediaPicker.toMediaInputs(await picker.pickMedia(this.remaining()))
+      if (!this.current()) {
+        for (const file of files) {
+          await MediaFileAccess.removePicked(file)
+        }
+        return
+      }
       if (files.length === 0) {
         return
       }
@@ -474,7 +587,7 @@ struct MediaEditPage {
           existing.push(file)
         }
       }
-      const merged = appendUniqueMedia(existing, files, this.cells.length + files.length)
+      const merged = appendUniqueMedia(existing, files, existing.length + this.remaining())
       const next: EditCell[] = []
       for (let i = 0; i < this.cells.length; i++) {
         next.push(this.cells[i])
@@ -490,14 +603,21 @@ struct MediaEditPage {
         next.push(cell)
       }
       this.cells = next
-      const notice = duplicateMediaNotice(merged.skipped)
+      if (merged.duplicateIds.length > 0) {
+        this.triggerDuplicateFlash(merged.duplicateIds)
+      }
+      const notice = picker.warning || duplicateMediaNotice(merged.skipped)
       if (notice.length > 0) {
         this.showNotice(notice)
       }
     } catch (e) {
-      this.errorMsg = e instanceof Error ? e.message : '选择媒体失败'
+      if (this.current()) {
+        this.errorMsg = e instanceof Error ? e.message : '选择媒体失败'
+      }
     } finally {
-      this.picking = false
+      if (this.current()) {
+        this.picking = false
+      }
     }
   }
 
@@ -510,11 +630,12 @@ struct MediaEditPage {
   }
 
   async save(): Promise<void> {
-    if (!this.dirty() || this.saving || this.cells.length === 0) {
+    if (this.blocked() || !this.page.visible || !this.dirty() || this.cells.length === 0) {
       return
     }
     this.saving = true
     this.errorMsg = ''
+    const epoch = this.page.epoch
     try {
       const dateToSave = (this.canEditMedia && this.date !== this.originalDate) ? this.date : null
       if (this.canEditMedia && this.mediaDirty()) {
@@ -522,42 +643,70 @@ struct MediaEditPage {
       } else {
         await this.vm.updateMedia(this.mediaId, this.caption.trim(), dateToSave, null)
       }
-      AppNav.back()
+      if (this.current() && this.page.current(epoch)) {
+        this.active = false
+        this.page.back(epoch)
+      } else if (this.current()) {
+        this.originalOrder = this.orderKey()
+        this.originalCaption = this.caption
+        this.originalDate = this.date
+      }
     } catch (e) {
-      this.errorMsg = e instanceof Error ? e.message : '保存失败'
+      if (this.current()) {
+        this.errorMsg = e instanceof Error ? e.message : '保存失败'
+      }
     } finally {
-      this.saving = false
+      if (this.current()) {
+        this.saving = false
+      } else {
+        this.cleanup()
+      }
     }
   }
 
   async confirmDelete(): Promise<void> {
-    if (this.deleting || this.mediaId.length === 0) {
-      return
-    }
-    const ok = await AppDialog.confirm(
-      '删除这段时光？',
-      '将删除整条时光及其中的全部照片/视频，确认删除吗？',
-      '删除',
-      '取消',
-    )
-    if (!ok) {
+    if (this.blocked() || !this.page.visible || !this.canDelete || this.mediaId.length === 0) {
       return
     }
     this.deleting = true
     this.errorMsg = ''
+    const epoch = this.page.epoch
     try {
+      const ok = await AppDialog.confirm(
+        '删除这段时光？',
+        '将删除整条时光及其中的全部照片/视频，确认删除吗？',
+        '删除',
+        '取消',
+      )
+      if (!ok || !this.current() || !this.page.current(epoch)) {
+        return
+      }
       await this.vm.deleteMedia(this.mediaId)
-      // Android closes edit + detail overlays; pop both pages.
-      AppNav.back()
-      setTimeout(() => {
-        AppNav.back()
-      }, 16)
+      if (!this.current() || !this.page.current(epoch)) {
+        return
+      }
+      // 仅在相邻上一页确实是此条详情时跨过它，一次导航完成。
+      const router = this.getUIContext().getRouter()
+      const top = router.getState()
+      if (top.name !== 'MediaEditPage') {
+        return
+      }
+      const previous = top.index > 2 ? router.getStateByIndex(top.index - 1) : undefined
+      if (previous?.name === 'MediaDetailPage' && (previous.params as MediaDetailParams)?.mediaId === this.mediaId) {
+        router.back(top.index - 2)
+      } else {
+        this.page.back(epoch)
+      }
+      this.active = false
     } catch (e) {
-      const msg = e instanceof Error ? e.message : '删除失败'
-      this.errorMsg = msg
-      AppDialog.toast(msg)
+      if (this.current()) {
+        this.errorMsg = e instanceof Error ? e.message : '删除失败'
+        AppDialog.toast(this.errorMsg)
+      }
     } finally {
-      this.deleting = false
+      if (this.current()) {
+        this.deleting = false
+      }
     }
   }
 }

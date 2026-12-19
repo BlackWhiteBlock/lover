@@ -5,10 +5,9 @@
 import http from '@ohos.net.http'
 import { Constants } from '../../common/Constants'
 import { BackendException } from './NetworkErrors'
-import type { TokenResponse, JsonObject } from '../model/Models'
+import type { JsonObject } from '../model/Models'
 
 export type TokenProvider = () => string | null
-export type TokenRefresher = (refreshToken: string) => Promise<TokenResponse>
 export type TokenSaver = (accessToken: string, refreshToken: string) => Promise<void>
 export type SessionClearer = () => Promise<void>
 
@@ -17,23 +16,22 @@ const MAX_AUTH_RETRY = 1
 export class HttpClient {
   private tokenProvider: TokenProvider
   private getRefreshToken: () => string | null = () => null
-  private tokenRefresher: TokenRefresher | null = null
+  private sessionEpoch: () => number
   private tokenSaver: TokenSaver | null = null
   private sessionClearer: SessionClearer | null = null
-  private refreshing: boolean = false
-  private refreshQueue: Array<(token: string | null, permanent: boolean) => void> = []
+  private refreshEpoch: number = -1
+  private refreshTask: Promise<string> | null = null
 
-  constructor(tokenProvider: TokenProvider, getRefreshToken: () => string | null) {
+  constructor(tokenProvider: TokenProvider, getRefreshToken: () => string | null, sessionEpoch: () => number) {
     this.tokenProvider = tokenProvider
     this.getRefreshToken = getRefreshToken
+    this.sessionEpoch = sessionEpoch
   }
 
   setRefreshHandlers(
-    refresher: TokenRefresher,
     saver: TokenSaver,
     clearer: SessionClearer,
   ): void {
-    this.tokenRefresher = refresher
     this.tokenSaver = saver
     this.sessionClearer = clearer
   }
@@ -77,9 +75,10 @@ export class HttpClient {
     withJsonContentType: boolean = true,
   ): Promise<JsonObject> {
     const fullUrl = url.startsWith('http') ? url : `${Constants.API_BASE_URL}${url}`
+    const epoch = this.sessionEpoch()
+    const sentToken = this.tokenProvider()
     const headers = this.buildAuthHeaders(extraHeaders, withJsonContentType)
     try {
-      const httpRequest = http.createHttp()
       const options: http.HttpRequestOptions = {
         method: method as http.RequestMethod,
         header: headers,
@@ -89,8 +88,8 @@ export class HttpClient {
       if (body !== undefined) {
         options.extraData = body
       }
-      const response = await httpRequest.request(fullUrl, options)
-      httpRequest.destroy()
+      const response = await this.requestOnce(fullUrl, options)
+      this.checkEpoch(epoch)
 
       const respData = response.result as string
       if (response.responseCode === 401) {
@@ -99,7 +98,7 @@ export class HttpClient {
         }
         let newToken: string | null = null
         try {
-          newToken = await this.tryRefresh()
+          newToken = sentToken !== this.tokenProvider() ? this.tokenProvider() : await this.tryRefresh(epoch)
         } catch (refreshError) {
           if (refreshError instanceof BackendException && refreshError.code === 'REFRESH_UNAVAILABLE') {
             throw new BackendException('NETWORK_ERROR', '暂时无法刷新会话，请稍后再试')
@@ -113,6 +112,7 @@ export class HttpClient {
           throw new BackendException('NETWORK_ERROR', '暂时无法刷新会话，请稍后再试')
         }
         if (newToken) {
+          this.checkEpoch(epoch)
           return this.doRequest(url, method, body, extraHeaders, authRetry + 1, withJsonContentType)
         }
         throw new BackendException('UNAUTHORIZED', '访问令牌无效或已过期')
@@ -176,84 +176,66 @@ export class HttpClient {
     return `${where}\n${text}`
   }
 
-  private finishRefreshQueue(token: string | null, permanent: boolean): void {
-    const waiters = this.refreshQueue
-    this.refreshQueue = []
-    waiters.forEach((cb) => cb(token, permanent))
+  private async requestOnce(url: string, options: http.HttpRequestOptions): Promise<http.HttpResponse> {
+    const req = http.createHttp()
+    try {
+      return await req.request(url, options)
+    } finally {
+      try { req.destroy() } catch (_e) { console.warn('HTTP 请求资源释放失败') }
+    }
   }
 
-  private async tryRefresh(): Promise<string | null> {
+  private checkEpoch(epoch: number): void {
+    if (epoch !== this.sessionEpoch()) {
+      throw new BackendException('SESSION_CHANGED', '登录状态已变更')
+    }
+  }
+
+  /** 同一登录代次共享一次刷新，所有调用方共享成功、失败和取消。 */
+  private async tryRefresh(epoch: number): Promise<string | null> {
+    this.checkEpoch(epoch)
     const refreshToken = this.getRefreshToken()
-    if (!refreshToken) return null
-    if (!this.tokenRefresher || !this.tokenSaver) return null
-
-    if (this.refreshing) {
-      return new Promise<string | null>((resolve, reject) => {
-        this.refreshQueue.push((token: string | null, permanent: boolean) => {
-          if (token !== null && token.length > 0) {
-            resolve(token)
-            return
-          }
-          if (permanent) {
-            reject(new BackendException('REFRESH_REJECTED', '会话已失效，请重新登录'))
-            return
-          }
-          reject(new BackendException('REFRESH_UNAVAILABLE', '暂时无法刷新会话，请稍后再试'))
-        })
-      })
-    }
-
-    this.refreshing = true
+    if (!refreshToken || !this.tokenSaver) return null
+    if (this.refreshTask && this.refreshEpoch === epoch) return this.refreshTask
+    const task = this.rotate(epoch, refreshToken, this.tokenSaver)
+    this.refreshTask = task
+    this.refreshEpoch = epoch
     try {
-      const body: JsonObject = {}
-      body.refreshToken = refreshToken
-      const bodyStr = JSON.stringify(body)
-
-      const httpRequest = http.createHttp()
-      const refreshHeaders: Record<string, string> = {}
-      refreshHeaders['Content-Type'] = 'application/json'
-      const response = await httpRequest.request(`${Constants.API_BASE_URL}api/auth/refresh`, {
-        method: http.RequestMethod.POST,
-        header: refreshHeaders as Object,
-        extraData: bodyStr,
-        connectTimeout: 30000,
-        readTimeout: 30000,
-      })
-      httpRequest.destroy()
-
-      const status = response.responseCode
-      if (status === 401 || status === 403) {
-        await this.sessionClearer?.()
-        this.finishRefreshQueue(null, true)
-        throw new BackendException('REFRESH_REJECTED', '会话已失效，请重新登录')
-      }
-      if (status < 200 || status >= 300) {
-        this.finishRefreshQueue(null, false)
-        throw new BackendException('REFRESH_UNAVAILABLE', '暂时无法刷新会话，请稍后再试')
-      }
-
-      const respData = response.result as string
-      if (!respData || respData.length === 0) {
-        this.finishRefreshQueue(null, false)
-        throw new BackendException('REFRESH_UNAVAILABLE', '暂时无法刷新会话，请稍后再试')
-      }
-      const data = JSON.parse(respData) as JsonObject
-      const accessToken = (data.accessToken as string) ?? ''
-      const newRefreshToken = (data.refreshToken as string) ?? ''
-      if (!accessToken) {
-        this.finishRefreshQueue(null, false)
-        throw new BackendException('REFRESH_UNAVAILABLE', '暂时无法刷新会话，请稍后再试')
-      }
-      await this.tokenSaver(accessToken, newRefreshToken)
-      this.finishRefreshQueue(accessToken, false)
-      return accessToken
-    } catch (error) {
-      if (error instanceof BackendException) throw error
-      this.finishRefreshQueue(null, false)
-      throw new BackendException('REFRESH_UNAVAILABLE', '暂时无法刷新会话，请稍后再试')
+      return await task
     } finally {
-      this.refreshing = false
+      if (this.refreshTask === task) this.refreshTask = null
     }
+  }
+
+  private async rotate(epoch: number, refreshToken: string, save: TokenSaver): Promise<string> {
+    const body: JsonObject = { refreshToken }
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+    const response = await this.requestOnce(`${Constants.API_BASE_URL}api/auth/refresh`, {
+      method: http.RequestMethod.POST,
+      header: headers,
+      extraData: JSON.stringify(body),
+      connectTimeout: 30000,
+      readTimeout: 30000,
+    })
+    this.checkEpoch(epoch)
+    if (this.getRefreshToken() !== refreshToken) {
+      throw new BackendException('SESSION_CHANGED', '登录状态已变更')
+    }
+    if (response.responseCode === 401 || response.responseCode === 403) {
+      await this.sessionClearer?.()
+      throw new BackendException('REFRESH_REJECTED', '会话已失效，请重新登录')
+    }
+    if (response.responseCode < 200 || response.responseCode >= 300) {
+      throw new BackendException('REFRESH_UNAVAILABLE', '暂时无法刷新会话，请稍后再试')
+    }
+    const data = JSON.parse(response.result as string) as JsonObject
+    const access = data.accessToken
+    const refresh = data.refreshToken
+    if (typeof access !== 'string' || !access || typeof refresh !== 'string' || !refresh) {
+      throw new BackendException('REFRESH_UNAVAILABLE', '暂时无法刷新会话，请稍后再试')
+    }
+    await save(access, refresh)
+    return access
   }
 
   async get<T>(url: string, queryParams?: Map<string, string>): Promise<T> {
@@ -265,12 +247,12 @@ export class HttpClient {
     return result as T
   }
 
-  async post<T>(url: string, data?: Object): Promise<T> {
+  async post<T>(url: string, data?: Object, headers?: Record<string, string>): Promise<T> {
     // Harmony 的请求会带上 Content-Type: application/json。
     // 没有 body 时 Fastify 抛出 FST_ERR_CTP_EMPTY_JSON_BODY，错误处理会把它变成 500「服务器内部错误」。
     // 接受/拒绝邀约这类无业务字段的 POST 也要带一个空对象。
     const body = data ? JSON.stringify(data) : '{}'
-    const result = await this.doRequest(url, http.RequestMethod.POST, body)
+    const result = await this.doRequest(url, http.RequestMethod.POST, body, headers)
     return result as T
   }
 

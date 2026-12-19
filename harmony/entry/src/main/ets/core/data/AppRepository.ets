@@ -6,6 +6,7 @@ import { pushService } from '@kit.PushKit'
 import { ApiService } from '../network/ApiService'
 import { PushBridge } from '../push/PushBridge'
 import { AssetUploader } from '../network/AssetUploader'
+import { MediaFileAccess } from '../media/MediaFileAccess'
 import { TokenStore } from './TokenStore'
 import { BackendException, toUserFacing } from '../network/NetworkErrors'
 import {
@@ -38,6 +39,9 @@ export class AppRepository {
   private tokenStore: TokenStore
   private mediaCursor: string | null = null
   private mediaYearFilter: number | null = null
+  private requestedYear: number | null = null
+  private pageGeneration: number = 0
+  private refreshingMedia: boolean = false
   private letterHistoryFilter: string = 'all'
   private loadingMore: boolean = false
   mediaHasMore: boolean = false
@@ -54,6 +58,27 @@ export class AppRepository {
 
   get mediaYearFilterState(): number | null {
     return this.mediaYearFilter
+  }
+
+  resetSessionLists(): void {
+    this.uploader.cancelAll()
+    this.pageGeneration++
+    this.requestedYear = null
+    this.mediaYearFilter = null
+    this.mediaCursor = null
+    this.refreshingMedia = false
+    this.loadingMore = false
+    this.mediaHasMore = false
+    this.mediaYears = []
+    this.mediaUnreadCount = 0
+    this.letterUnreadCount = 0
+    this.letterHistoryFilter = 'all'
+  }
+
+  private checkSession(epoch: number): void {
+    if (this.tokenStore.epoch !== epoch) {
+      throw new BackendException('SESSION_CHANGED', '登录状态已变更')
+    }
   }
 
   setSecondaryReadyListener(listener: (() => void) | null): void {
@@ -99,6 +124,7 @@ export class AppRepository {
   private async applyAuthSession(auth: AuthResponse): Promise<void> {
     this.letterHistoryFilter = 'all'
     await this.tokenStore.saveTokens(auth.accessToken, auth.refreshToken)
+    const epoch = this.tokenStore.epoch
     try {
       const me = await this.call(() => this.api.me())
       this.applyMe(me, true)
@@ -110,13 +136,14 @@ export class AppRepository {
         this.tokenStore.update((s) => { s.sessionReady = true; return s })
       }
     } catch (error) {
-      await this.tokenStore.clearSession()
+      if (epoch === this.tokenStore.epoch) await this.tokenStore.clearSession()
       return Promise.reject(error)
     }
   }
 
   async restoreSession(): Promise<void> {
     if (!this.tokenStore.snapshot.accessToken) return
+    const epoch = this.tokenStore.epoch
     this.tokenStore.update((s) => { s.sessionReady = false; return s })
     try {
       const me = await this.call(() => this.api.me())
@@ -128,7 +155,9 @@ export class AppRepository {
         this.tokenStore.update((s) => { s.sessionReady = true; return s })
       }
     } catch (error) {
-      this.tokenStore.update((s) => { s.sessionReady = true; return s })
+      if (epoch === this.tokenStore.epoch) {
+        this.tokenStore.update((s) => { s.sessionReady = s.user !== null; return s })
+      }
       return Promise.reject(error)
     }
   }
@@ -161,7 +190,6 @@ export class AppRepository {
   async completeOnboarding(
     nickname: string, gender: string, birthday: string, spaceName: string,
   ): Promise<void> {
-    this.tokenStore.update((s) => { s.sessionReady = false; return s })
     const result = await this.call(() =>
       this.api.onboarding({
         nickname: nickname.trim(),
@@ -177,10 +205,11 @@ export class AppRepository {
       s.personalSpaceId = result.personalSpaceId
       s.activeSpaceId = result.personalSpaceId
       s.profileCompleted = true
+      s.sessionReady = true
       s.linked = false
       return s
     })
-    await this.refreshAll()
+    try { await this.refreshAll() } catch (_e) { console.warn('建档已完成，首页待刷新') }
   }
 
   // ─── Couple Binding ─────────────────────────────────
@@ -242,7 +271,7 @@ export class AppRepository {
 
   async updateTogetherDate(togetherDate: string | null): Promise<void> {
     await this.call(() =>
-      this.api.updateCoupleLink({ togetherDate, name: null } as UpdateCoupleLinkRequest)
+      this.api.updateCoupleLink({ togetherDate } as UpdateCoupleLinkRequest)
     )
     await this.refreshAll()
   }
@@ -263,7 +292,6 @@ export class AppRepository {
     } else if (togetherDate !== undefined) {
       await this.call(() =>
         this.api.updateCoupleLink({
-          name: null,
           togetherDate,
         } as UpdateCoupleLinkRequest)
       )
@@ -271,9 +299,7 @@ export class AppRepository {
     if (clearCover) {
       await this.call(() => this.api.patchMe({ clearCoupleCover: true } as PatchMeRequest))
     } else if (coverFile) {
-      const assetId = await this.uploadAsset(
-        coverFile.fileName, coverFile.mimeType, coverFile.data.byteLength, coverFile.data, 'cover',
-      )
+      const assetId = await this.uploadFile(coverFile, 'cover', this.tokenStore.epoch)
       await this.call(() => this.api.patchMe({ coupleCoverAssetId: assetId } as PatchMeRequest))
     }
     await this.refreshAll()
@@ -306,9 +332,7 @@ export class AppRepository {
       throw new BackendException('VALIDATION', '头像仅支持图片')
     }
     const previousUrl = this.tokenStore.snapshot.user?.avatarUrl ?? ''
-    const assetId = await this.uploadAsset(
-      avatarFile.fileName, avatarFile.mimeType, avatarFile.data.byteLength, avatarFile.data, 'avatar',
-    )
+    const assetId = await this.uploadFile(avatarFile, 'avatar', this.tokenStore.epoch)
     // 显式 JsonMap，避免 ArkTS 对 interface 字面量 JSON.stringify 丢字段
     const body: JsonMap = {}
     body.avatarAssetId = assetId
@@ -399,6 +423,7 @@ export class AppRepository {
    * 掠影只用 bootstrap.recentMedia（8 条）并为封面签 thumb，不再拉 media?limit=100。
    */
   async refreshHomeEssentials(fetchMe: boolean = true): Promise<void> {
+    const epoch = this.tokenStore.epoch
     const previous = this.tokenStore.snapshot
     let meResult: MeResponse | null = null
     let bootstrapResult: BootstrapResponse | null = null
@@ -441,6 +466,7 @@ export class AppRepository {
       }
     }
 
+    this.checkSession(epoch)
     if (!meResult && !bootstrapResult && !coupleBase && !pendingResult) {
       throw new BackendException('REFRESH_FAILED', '刷新失败，请检查网络后重试')
     }
@@ -460,7 +486,7 @@ export class AppRepository {
       }
       coupleLinkId = bootstrapResult.coupleLinkId ?? coupleLinkId
       const recent = bootstrapResult.recentMedia ?? []
-      if (recent.length > 0) {
+      if (recent.length > 0 && previous.media.length === 0 && this.mediaYearFilter === null) {
         const raw = recent.map((m) => MediaItem.fromJson(m as JsonMap))
         mediaItems = await this.signMediaCovers(this.sortByDate(raw), previous.media)
       } else if (previous.media.length === 0) {
@@ -468,6 +494,7 @@ export class AppRepository {
       }
     }
 
+    this.checkSession(epoch)
     const incoming = pendingResult
       ? pendingResult.incoming
       : (coupleBase ? coupleBase.pendingIncomingBinds : previous.pendingIncomingBinds)
@@ -505,7 +532,7 @@ export class AppRepository {
       s.lovingDays = lovingDays
       s.needsTogetherDate = needsTogetherDate
       s.dailyQuote = dailyQuote
-      s.media = mediaItems
+      if (s.media.length === 0 && this.mediaYearFilter === null) s.media = mediaItems
       s.sessionReady = true
       return s
     })
@@ -513,6 +540,7 @@ export class AppRepository {
   }
 
   async refreshOutingState(linked: boolean = this.tokenStore.snapshot.linked): Promise<void> {
+    const epoch = this.tokenStore.epoch
     if (!linked) {
       this.tokenStore.update((s) => {
         s.currentOuting = null
@@ -545,6 +573,7 @@ export class AppRepository {
     } catch (_e) {
       pendings = this.tokenStore.snapshot.pendingOutings
     }
+    this.checkSession(epoch)
     this.tokenStore.update((s) => {
       s.currentOuting = current
       s.pendingOutingMemories = pending
@@ -656,18 +685,14 @@ export class AppRepository {
     files: MediaFileInput[],
   ): Promise<void> {
     const order: MediaAssetOrderItem[] = []
+    const epoch = this.tokenStore.epoch
     for (const partId of existingPartIds) {
       const kept: MediaAssetOrderItem = { partId }
       order.push(kept)
     }
     for (const file of files) {
-      let thumbnailAssetId: string | null = null
-      if (file.isVideo) {
-        thumbnailAssetId = await this.tryUploadVideoThumbnail(file)
-      }
-      const assetId = await this.uploadAsset(
-        file.fileName, file.mimeType, file.data.byteLength, file.data, 'media',
-      )
+      const thumbnailAssetId = await this.uploadCover(file, epoch)
+      const assetId = await this.uploadFile(file, 'media', epoch)
       const added: MediaAssetOrderItem = {
         type: file.isVideo ? MediaType.VIDEO : MediaType.IMAGE,
         assetId,
@@ -675,6 +700,7 @@ export class AppRepository {
       }
       order.push(added)
     }
+    this.checkSession(epoch)
     await this.updateMedia(mediaId, caption, date, order.length > 0 ? order : null)
   }
 
@@ -689,17 +715,13 @@ export class AppRepository {
     steps: MediaEditStep[],
   ): Promise<void> {
     const order: MediaAssetOrderItem[] = []
+    const epoch = this.tokenStore.epoch
     for (let i = 0; i < steps.length; i++) {
       const step = steps[i]
       if (step.file) {
         const file = step.file
-        let thumbnailAssetId: string | null = null
-        if (file.isVideo) {
-          thumbnailAssetId = await this.tryUploadVideoThumbnail(file)
-        }
-        const assetId = await this.uploadAsset(
-          file.fileName, file.mimeType, file.data.byteLength, file.data, 'media',
-        )
+        const thumbnailAssetId = await this.uploadCover(file, epoch)
+        const assetId = await this.uploadFile(file, 'media', epoch)
         const added: MediaAssetOrderItem = {
           type: file.isVideo ? MediaType.VIDEO : MediaType.IMAGE,
           assetId,
@@ -711,6 +733,7 @@ export class AppRepository {
         order.push(kept)
       }
     }
+    this.checkSession(epoch)
     await this.updateMedia(id, caption, date, order.length > 0 ? order : null)
   }
 
@@ -738,10 +761,12 @@ export class AppRepository {
   }
 
   private async refreshAnniversariesAndLetters(): Promise<void> {
+    const epoch = this.tokenStore.epoch
     const results = await Promise.allSettled([
       this.api.anniversaries(),
       this.api.letters(this.letterHistoryFilter),
     ])
+    this.checkSession(epoch)
     let anniversariesList: Anniversary[] = this.tokenStore.snapshot.anniversaries
     let lettersList: Letter[] = this.tokenStore.snapshot.letters
     if (results[0].status === 'fulfilled') {
@@ -759,27 +784,35 @@ export class AppRepository {
 
   // ─── Media ──────────────────────────────────────────
 
-  async refreshMedia(year: number | null = this.mediaYearFilter): Promise<void> {
-    this.mediaYearFilter = year
-    const page = await this.call(() => this.api.media(null, 30, year))
-    this.mediaCursor = page.nextCursor
-    this.mediaHasMore = page.nextCursor !== null && page.nextCursor !== undefined
-    const previous = this.tokenStore.snapshot.media
-    const items = page.items.map((m) => MediaItem.fromJson(m as JsonMap))
-    let signed = previous
+  async refreshMedia(year: number | null = this.requestedYear): Promise<void> {
+    const generation = ++this.pageGeneration
+    this.requestedYear = year
+    this.refreshingMedia = true
+    this.loadingMore = false
     try {
-      signed = await this.signMediaCovers(this.sortByDate(items), previous)
-    } catch (_e) {
-      signed = previous
+      const page = await this.call(() => this.api.media(null, 30, year))
+      if (generation !== this.pageGeneration) return
+      const previous = this.tokenStore.snapshot.media
+      const items = page.items.map((m) => MediaItem.fromJson(m as JsonMap))
+      const signed = await this.signMediaCovers(this.sortByDate(items), previous)
+      if (generation !== this.pageGeneration) return
+      this.mediaYearFilter = year
+      this.mediaCursor = page.nextCursor ?? null
+      this.mediaHasMore = this.mediaCursor !== null
+      this.tokenStore.update((s) => { s.media = signed; return s })
+    } finally {
+      if (generation === this.pageGeneration) {
+        this.refreshingMedia = false
+        this.requestedYear = this.mediaYearFilter
+      }
     }
-    this.tokenStore.update((s) => { s.media = signed; return s })
     if (this.tokenStore.snapshot.linked) {
       await this.refreshOutingState(true)
     }
   }
 
   async setMediaYearFilter(year: number | null): Promise<void> {
-    if (this.mediaYearFilter === year) {
+    if (this.requestedYear === year) {
       return
     }
     await this.refreshMedia(year)
@@ -845,6 +878,7 @@ export class AppRepository {
   }
 
   async fetchUnreadMedia(cursor: string | null = null, limit: number = 30): Promise<MediaUnreadPage> {
+    const epoch = this.tokenStore.epoch
     const page = await this.call(() => this.api.mediaUnread(cursor, limit))
     const previous = this.tokenStore.snapshot.media
     const rawItems = (page.items ?? []).map((m) => MediaItem.fromJson(m as JsonMap))
@@ -854,6 +888,7 @@ export class AppRepository {
     } catch (_e) {
       signed = rawItems
     }
+    this.checkSession(epoch)
     this.mediaUnreadCount = page.count ?? 0
     const result: MediaUnreadPage = {
       items: signed,
@@ -874,11 +909,11 @@ export class AppRepository {
 
   async markAllUnreadMediaRead(): Promise<void> {
     try {
-      const req: MarkMediaReadRequest = { ids: null, all: true }
+      const req: MarkMediaReadRequest = { all: true }
       const summary: MediaUnreadSummary = await this.call(() => this.api.markMediaReadBatch(req))
       this.mediaUnreadCount = summary.count ?? 0
     } catch (_e) {
-      // ignore
+      console.warn('时光全部已读未同步')
     }
   }
 
@@ -893,15 +928,16 @@ export class AppRepository {
       this.mediaHasMore = false
       return false
     }
-    if (this.loadingMore) {
+    if (this.loadingMore || this.refreshingMedia) {
       return false
     }
+    const generation = this.pageGeneration
     this.loadingMore = true
     try {
       const page = await this.call(() => this.api.media(cursor, 30, this.mediaYearFilter))
-      this.mediaCursor = page.nextCursor
-      this.mediaHasMore = page.nextCursor !== null && page.nextCursor !== undefined
+      if (generation !== this.pageGeneration) return false
       if (page.items.length === 0) {
+        this.mediaCursor = null
         this.mediaHasMore = false
         return false
       }
@@ -913,11 +949,20 @@ export class AppRepository {
       } catch (_e) {
         signed = newItems
       }
-      const merged = [...previous, ...signed]
+      if (generation !== this.pageGeneration) return false
+      this.mediaCursor = page.nextCursor === cursor ? null : (page.nextCursor ?? null)
+      this.mediaHasMore = this.mediaCursor !== null
+      const merged = [...this.tokenStore.snapshot.media]
+      const seen = new Set<string>(merged.map((item: MediaItem) => item.id))
+      for (const item of signed) {
+        if (seen.has(item.id)) continue
+        seen.add(item.id)
+        merged.push(item)
+      }
       this.tokenStore.update((s) => { s.media = this.sortByDate(merged); return s })
       return true
     } finally {
-      this.loadingMore = false
+      if (generation === this.pageGeneration) this.loadingMore = false
     }
   }
 
@@ -1093,6 +1138,9 @@ export class AppRepository {
     m.uploaderId = item.uploaderId
     m.createdAt = item.createdAt
     m.updatedAt = item.updatedAt
+    m.origin = item.origin
+    m.outingMeetAt = item.outingMeetAt
+    m.outingCompletedAt = item.outingCompletedAt
     m.assets = assets
     return m
   }
@@ -1119,15 +1167,7 @@ export class AppRepository {
         }
       })
     )
-    const result = new MediaItem()
-    result.id = item.id
-    result.caption = item.caption
-    result.mediaDate = item.mediaDate
-    result.uploaderId = item.uploaderId
-    result.createdAt = item.createdAt
-    result.updatedAt = item.updatedAt
-    result.assets = signedAssets
-    return result
+    return this.cloneMediaItem(item, signedAssets)
   }
 
   async signAssetOriginalUrl(assetId: string): Promise<string> {
@@ -1141,6 +1181,8 @@ export class AppRepository {
     fileDataList: Array<MediaFileInput>,
     caption: string,
     date: string,
+    requestId: string,
+    epoch: number,
     onProgress?: (completed: number, total: number, fraction: number, phase: string) => void,
   ): Promise<void> {
     if (fileDataList.length === 0) {
@@ -1154,20 +1196,14 @@ export class AppRepository {
       const file = fileDataList[i]
       this.notifyProgress(onProgress, i, total, 0, '读取文件')
 
-      let thumbnailAssetId: string | null = null
-      if (file.isVideo) {
-        this.notifyProgress(onProgress, i, total, 0.05, '生成封面')
-        thumbnailAssetId = await this.tryUploadVideoThumbnail(file)
-      }
+      this.checkSession(epoch)
+      if (file.isVideo) this.notifyProgress(onProgress, i, total, 0.05, '生成封面')
+      const thumbnailAssetId = await this.uploadCover(file, epoch)
 
       this.notifyProgress(onProgress, i, total, 0.1, '上传媒体')
       const progressCb = onProgress
-      const assetId = await this.uploadAsset(
-        file.fileName,
-        file.mimeType,
-        file.data.byteLength,
-        file.data,
-        'media',
+      const assetId = await this.uploadFile(
+        file, 'media', epoch,
         (fraction: number) => {
           this.notifyProgress(progressCb, i, total, 0.1 + fraction * 0.85, '上传媒体')
         },
@@ -1188,8 +1224,8 @@ export class AppRepository {
       mediaDate: date,
       assets: assets,
     }
-    await this.call(() => this.api.createMedia(req))
-    await this.refreshMedia()
+    this.checkSession(epoch)
+    await this.call(() => this.api.createMedia(req, requestId))
   }
 
   private notifyProgress(
@@ -1208,14 +1244,16 @@ export class AppRepository {
     id: string, caption: string, date: string | null,
     assetOrder: MediaAssetOrderItem[] | null = null,
   ): Promise<void> {
-    await this.call(() => this.api.updateMedia(id, {
-      caption: caption.trim(),
-      mediaDate: date,
-      addAssets: null,
-      removeAssetPartIds: null,
-      assetOrder,
-    } as UpdateMediaRequest))
-    await this.refreshMedia()
+    const request: UpdateMediaRequest = { caption: caption.trim() }
+    if (date !== null) request.mediaDate = date
+    if (assetOrder !== null) request.assetOrder = assetOrder
+    const result = await this.call(() => this.api.updateMedia(id, request))
+    const updated = MediaItem.fromJson(result as JsonMap)
+    this.tokenStore.update((s) => {
+      s.media = s.media.map((item) => item.id === id ? updated : item)
+      return s
+    })
+    try { await this.refreshMedia() } catch (_e) { console.warn('时光已更新，列表待刷新') }
   }
 
   async deleteMedia(id: string): Promise<void> {
@@ -1288,9 +1326,9 @@ export class AppRepository {
   // ─── Unbinding ──────────────────────────────────────
 
   async requestUnbinding(reason: string | null): Promise<void> {
-    await this.call(() => this.api.requestUnbinding({
-      reason: reason?.trim() || null,
-    } as CreateUnbindingRequest))
+    const req: CreateUnbindingRequest = {}
+    if (reason?.trim()) req.reason = reason.trim()
+    await this.call(() => this.api.requestUnbinding(req))
     await this.refreshAll()
   }
 
@@ -1306,6 +1344,7 @@ export class AppRepository {
 
   async syncPushDevice(): Promise<void> {
     if (!this.tokenStore.snapshot.accessToken) return
+    const epoch = this.tokenStore.epoch
     let registrationId = PushBridge.registrationId
     if (registrationId.length === 0) {
       try {
@@ -1314,7 +1353,7 @@ export class AppRepository {
         registrationId = ''
       }
     }
-    if (registrationId.length === 0) return
+    if (epoch !== this.tokenStore.epoch || !registrationId) return
     PushBridge.registrationId = registrationId
     try {
       await this.api.registerPushDevice({ registrationId, platform: 'harmony', vendor: 'harmony' })
@@ -1322,22 +1361,17 @@ export class AppRepository {
   }
 
   async logout(): Promise<void> {
+    const epoch = this.tokenStore.epoch
     const registrationId = PushBridge.registrationId
     if (registrationId.length > 0) {
       try {
         await this.api.unregisterPushDevice({ registrationId })
       } catch (_e) { /* ignore */ }
     }
+    if (epoch !== this.tokenStore.epoch) return
     PushBridge.registrationId = ''
     try { await this.api.logout() } catch (_e) { /* ignore */ }
-    this.mediaCursor = null
-    this.mediaYearFilter = null
-    this.mediaHasMore = false
-    this.letterHistoryFilter = 'all'
-    this.mediaYears = []
-    this.mediaUnreadCount = 0
-    this.letterUnreadCount = 0
-    await this.tokenStore.clearSession()
+    if (epoch === this.tokenStore.epoch) await this.tokenStore.clearSession()
   }
 
   async sendCurrentPhoneCode(): Promise<SendSmsResponse> {
@@ -1375,15 +1409,9 @@ export class AppRepository {
   }
 
   async deleteAccount(): Promise<void> {
+    const epoch = this.tokenStore.epoch
     await this.api.deleteAccount()
-    this.mediaCursor = null
-    this.mediaYearFilter = null
-    this.mediaHasMore = false
-    this.letterHistoryFilter = 'all'
-    this.mediaYears = []
-    this.mediaUnreadCount = 0
-    this.letterUnreadCount = 0
-    await this.tokenStore.clearSession()
+    if (epoch === this.tokenStore.epoch) await this.tokenStore.clearSession()
   }
 
   // ─── Activity ───────────────────────────────────────
@@ -1401,22 +1429,38 @@ export class AppRepository {
   async markPartnerActivityRead(ids: string[] | null = null, all: boolean = false): Promise<void> {
     if (!ids?.length && !all) return
     try {
-      await this.api.markActivityRead({ ids, all: all || null } as MarkActivityReadRequest)
-    } catch (_e) { /* ignore */ }
+      const req: MarkActivityReadRequest = {}
+      if (all) req.all = true
+      else if (ids) req.ids = ids
+      await this.api.markActivityRead(req)
+    } catch (_e) { console.warn('伴侣动态已读未同步') }
   }
 
   // ─── Private Helpers ────────────────────────────────
 
-  private async uploadAsset(
-    fileName: string, mimeType: string, sizeBytes: number,
-    fileData: ArrayBuffer, purpose: string = 'media',
+  private async uploadFile(
+    file: MediaFileInput, purpose: string, epoch: number,
     onBytes?: (fraction: number) => void,
   ): Promise<string> {
+    this.checkSession(epoch)
+    const sizeBytes = await MediaFileAccess.size(file)
+    this.checkSession(epoch)
+    const fileName = file.fileName
+    const mimeType = file.mimeType
     const token = await this.call(() =>
       this.api.assetToken({ fileName, mimeType, sizeBytes, purpose } as TokenAssetRequest)
     )
-    await this.uploader.upload(token, fileName, fileData, mimeType, onBytes)
+    this.checkSession(epoch)
+    if (file.cachePath.length > 0) {
+      await this.uploader.uploadPath(token, fileName, file.cachePath, mimeType, onBytes)
+    } else {
+      const bytes = await MediaFileAccess.bytes(file)
+      this.checkSession(epoch)
+      await this.uploader.upload(token, fileName, bytes, mimeType, onBytes)
+    }
+    this.checkSession(epoch)
     await this.call(() => this.api.completeAsset({ assetId: token.assetId } as AssetRequest))
+    this.checkSession(epoch)
     return token.assetId
   }
 
@@ -1441,36 +1485,31 @@ export class AppRepository {
     return `${y}-${m}-${day}T00:00:00${sign}${oh}:${om}`
   }
 
-  /**
-   * Upload pre-extracted video cover JPEG when available.
-   * Prefer no thumbnail over failing the whole media create.
-   */
-  private async tryUploadVideoThumbnail(file: MediaFileInput): Promise<string | null> {
+  /** 后端要求视频必须有封面。先恢复/提取并上传，失败时不要继续传视频本体。 */
+  private async uploadCover(file: MediaFileInput, epoch: number): Promise<string | null> {
+    this.checkSession(epoch)
+    if (!file.isVideo) return null
+    await MediaFileAccess.ensureCover(file)
+    if (!file.thumbData || !file.thumbData.byteLength) {
+      throw new BackendException('VIDEO_COVER_FAILED', '视频封面生成失败，请重新选择视频')
+    }
+    const cover = new MediaFileInput()
+    cover.fileName = file.thumbFileName
+    cover.mimeType = 'image/jpeg'
+    cover.data = file.thumbData
     try {
-      if (!file.isVideo) {
-        return null
-      }
-      if (!file.thumbData || file.thumbData.byteLength === 0) {
-        return null
-      }
-      const name = file.thumbFileName.length > 0
-        ? file.thumbFileName
-        : `${file.fileName}-thumbnail.jpg`
-      return await this.uploadAsset(
-        name,
-        'image/jpeg',
-        file.thumbData.byteLength,
-        file.thumbData,
-        'media',
-      )
-    } catch (_e) {
-      return null
+      return await this.uploadFile(cover, 'media', epoch)
+    } finally {
+      if (file.cachePath.length > 0) file.thumbData = null
     }
   }
 
   private async call<T>(block: () => Promise<T>): Promise<T> {
+    const epoch = this.tokenStore.epoch
     try {
-      return await block()
+      const result = await block()
+      this.checkSession(epoch)
+      return result
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error))
       const facing = toUserFacing(err)

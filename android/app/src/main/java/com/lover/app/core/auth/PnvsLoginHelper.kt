@@ -8,11 +8,15 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.Gravity
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
+import androidx.annotation.MainThread
 import java.lang.reflect.Proxy
 import java.security.MessageDigest
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 /**
@@ -22,7 +26,8 @@ import org.json.JSONObject
 class PnvsLoginHelper(
     private val appContext: Context,
 ) {
-    private val mainHandler = Handler(Looper.getMainLooper())
+    // SDK 只有一个全局监听器；旧请求完成清理前不能让新请求替换它。
+    private val sdkAccess = Mutex()
     private var helper: Any? = null
     private var lastSecretPreview: String = ""
     private var lastPrivacyUrl: String = ""
@@ -43,45 +48,32 @@ class PnvsLoginHelper(
         "termsUrl" to lastTermsUrl.ifBlank { "(empty)" },
     )
 
-    fun prepare(
+    @MainThread
+    suspend fun prepare(
         secretInfo: String,
         privacyUrl: String,
         termsUrl: String,
         onLog: (String) -> Unit = {},
-        onEnvReady: (Boolean) -> Unit,
-    ) {
+    ): Boolean = sdkAccess.withLock {
         if (!isSdkAvailable() || secretInfo.isBlank()) {
-            onLog("prepare: sdk missing or secret blank")
-            onEnvReady(false)
-            return
+            return@withLock false
         }
         lastSecretPreview = secretPreview(secretInfo)
         lastPrivacyUrl = privacyUrl
         lastTermsUrl = termsUrl
-        onLog("prepare: secret=$lastSecretPreview privacy=$privacyUrl")
-
-        runCatching {
-            var settled = false
-            fun settle(ready: Boolean, reason: String) {
-                if (settled) return
-                settled = true
-                onLog("prepare: settle ready=$ready ($reason)")
-                if (!ready) helper = null
-                mainHandler.post { onEnvReady(ready) }
-            }
-
+        val ready = CompletableDeferred<Boolean>()
+        var success = false
+        try {
             val envOk = resultCodeConst("CODE_ERROR_ENV_CHECK_SUCCESS")
             val envFail = resultCodeConst("CODE_ERROR_ENV_CHECK_FAIL")
             val analyzeFail = resultCodeConst("CODE_ERROR_ANALYZE_SDK_INFO")
-            val listener = tokenListener(onLog) { payload ->
+            val listener = tokenListener { payload ->
                 val code = payloadCode(payload)
-                val msg = payload.optString("msg", payload.optString("message", ""))
-                onLog("prepare.cb code=$code msg=$msg")
+                onLog("prepare.cb code=$code")
                 when (code) {
-                    envOk -> settle(true, "envCheck ok")
-                    envFail -> settle(false, "envCheck fail: $msg")
-                    analyzeFail -> settle(false, "密钥/包名/签名不匹配: $msg")
-                    else -> Unit // wait for env callback or optimistic timeout
+                    envOk -> ready.complete(code.isNotBlank())
+                    envFail, analyzeFail -> ready.complete(false)
+                    else -> Unit
                 }
             }
             val getInstance = Class.forName(HELPER).getMethod(
@@ -90,7 +82,6 @@ class PnvsLoginHelper(
                 Class.forName(TOKEN_LISTENER),
             )
             helper = getInstance.invoke(null, appContext.applicationContext, listener)
-            enableSdkLogger()
             helper!!.javaClass.getMethod("setAuthSDKInfo", String::class.java)
                 .invoke(helper, secretInfo)
             applyUiConfig(privacyUrl, termsUrl)
@@ -98,7 +89,7 @@ class PnvsLoginHelper(
             val serviceType = Class.forName(HELPER).getField("SERVICE_TYPE_LOGIN").getInt(null)
             helper!!.javaClass.getMethod("checkEnvAvailable", Int::class.javaPrimitiveType)
                 .invoke(helper, serviceType)
-            runCatching {
+            optionalSdkCall {
                 val preLogin = Class.forName(PRE_LOGIN_LISTENER)
                 val accelerateListener = Proxy.newProxyInstance(
                     preLogin.classLoader,
@@ -117,76 +108,59 @@ class PnvsLoginHelper(
                     Int::class.javaPrimitiveType,
                     preLogin,
                 ).invoke(helper, 5_000, accelerateListener)
-            }.onFailure {
-                onLog("accelerate skipped: ${it.message}")
             }
-            // If env-check callback never arrives, fall back to optimistic ready after short wait.
-            mainHandler.postDelayed({
-                if (!settled && helper != null) {
-                    settle(true, "envCheck timeout → optimistic ready")
-                }
-            }, 2_500)
-        }.onFailure {
-            Log.e(TAG, "prepare failed", it)
-            onLog("prepare exception: ${it.javaClass.simpleName}: ${it.message}")
-            helper = null
-            mainHandler.post { onEnvReady(false) }
+            success = withTimeoutOrNull(5_000L) { ready.await() } == true
+            success
+        } catch (error: LinkageError) {
+            Log.w(TAG, "PNVS SDK 不可用", error)
+            false
+        } finally {
+            ready.cancel()
+            clearAuthListener()
+            if (!success) helper = null
         }
     }
 
-    fun getLoginToken(
+    @MainThread
+    suspend fun getLoginToken(
         activity: Activity,
         timeoutMs: Int = 8_000,
         onLog: (String) -> Unit = {},
-        onResult: (Result<String>) -> Unit,
-    ) {
-        val h = helper
-        if (h == null) {
-            onLog("getLoginToken: helper null")
-            onResult(Result.failure(IllegalStateException("本机号登录不可用，请使用短信验证码")))
-            return
-        }
-        onLog("getLoginToken: timeout=${timeoutMs}ms activity=${activity.javaClass.simpleName}")
+    ): String = sdkAccess.withLock {
+        val h = checkNotNull(helper) { "本机号登录不可用，请使用短信验证码" }
+        check(!activity.isDestroyed && !activity.isFinishing) { "已取消本机号登录" }
+        val started = CompletableDeferred<Unit>()
+        val result = CompletableDeferred<String>()
         // 上次授权页关掉时如果没走 quit，SDK 会一直认为页面还在，再次拉起就报「授权页已存在」。
         quitLoginPage()
-        runCatching {
-            val delivered = java.util.concurrent.atomic.AtomicBoolean(false)
-            val quitting = java.util.concurrent.atomic.AtomicBoolean(false)
-            fun deliver(result: Result<String>) {
-                if (delivered.compareAndSet(false, true)) onResult(result)
-            }
-            fun closePage() {
-                if (quitting.compareAndSet(false, true)) quitLoginPage()
-            }
-            val listener = tokenListener(onLog) { payload ->
+        try {
+            val listener = tokenListener { payload ->
                 val code = payloadCode(payload)
                 val msg = payload.optString("msg", payload.optString("message", "本机号登录失败"))
                 val vendor = payload.optString("vendor", payload.optString("carrier", ""))
-                onLog("token.cb code=$code vendor=$vendor msg=$msg raw=${payload.toString().take(240)}")
+                onLog("token.cb code=$code vendor=$vendor")
+                started.complete(Unit)
                 when (code) {
                     "600000" -> {
                         val token = payload.optString("token", payload.optString("_token", ""))
-                        closePage()
                         if (token.isNotBlank()) {
-                            deliver(Result.success(token))
+                            result.complete(token)
                         } else {
-                            deliver(Result.failure(IllegalStateException("取号失败，请使用短信验证码")))
+                            result.completeExceptionally(IllegalStateException("取号失败，请使用短信验证码"))
                         }
                     }
                     "600001" -> Unit // auth page shown
                     "700000", "700001" -> {
-                        closePage()
-                        deliver(Result.failure(IllegalStateException("已取消本机号登录")))
+                        result.completeExceptionally(IllegalStateException("已取消本机号登录"))
                     }
                     else -> {
-                        if (code.isNotBlank() && !code.startsWith("700")) {
-                            closePage()
+                        if (!code.startsWith("700")) {
                             val detail = buildString {
                                 append(msg.ifBlank { "本机号登录失败，请使用短信验证码" })
                                 if (code.isNotBlank()) append(" [$code]")
                                 if (vendor.isNotBlank()) append(" ($vendor)")
                             }
-                            deliver(Result.failure(IllegalStateException(detail)))
+                            result.completeExceptionally(IllegalStateException(detail))
                         }
                     }
                 }
@@ -198,27 +172,39 @@ class PnvsLoginHelper(
                 Context::class.java,
                 Int::class.javaPrimitiveType,
             ).invoke(h, activity, timeoutMs)
-        }.onFailure {
-            Log.e(TAG, "getLoginToken failed", it)
-            onLog("getLoginToken exception: ${it.javaClass.simpleName}: ${it.message}")
-            onResult(Result.failure(IllegalStateException(it.message ?: "本机号登录失败")))
+            // 没有任何回调时尽快解锁；授权页已显示时另留阅读协议的时间。
+            withTimeoutOrNull(timeoutMs + 2_000L) { started.await() }
+                ?: error("本机号登录超时，请使用短信验证码")
+            withTimeoutOrNull(90_000L) { result.await() }
+                ?: error("本机号登录超时，请使用短信验证码")
+        } catch (error: LinkageError) {
+            throw IllegalStateException("本机号登录不可用，请使用短信验证码", error)
+        } finally {
+            started.cancel()
+            result.cancel()
+            clearAuthListener()
+            quitLoginPage()
         }
     }
 
-    fun quitLoginPage() {
-        runCatching {
-            helper?.javaClass?.getMethod("quitLoginPage")?.invoke(helper)
-        }
+    private fun quitLoginPage() = optionalSdkCall {
+        helper?.javaClass?.getMethod("quitLoginPage")?.invoke(helper)
     }
 
-    private fun enableSdkLogger() {
-        runCatching {
-            val reporter = helper!!.javaClass.getMethod("getReporter").invoke(helper)
-            reporter.javaClass.getMethod("setLoggerEnable", Boolean::class.javaPrimitiveType)
-                .invoke(reporter, true)
-            Log.i(TAG, "Aliyun AuthSDK logger enabled")
-        }.onFailure {
-            Log.w(TAG, "enableSdkLogger failed: ${it.message}")
+    private fun clearAuthListener() = optionalSdkCall {
+        helper?.javaClass?.getMethod("setAuthListener", Class.forName(TOKEN_LISTENER))
+            ?.invoke(helper, null)
+    }
+
+    private inline fun optionalSdkCall(block: () -> Unit) {
+        try {
+            block()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w(TAG, "PNVS SDK 操作失败", error)
+        } catch (error: LinkageError) {
+            Log.w(TAG, "PNVS SDK 接口不可用", error)
         }
     }
 
@@ -361,10 +347,7 @@ class PnvsLoginHelper(
             .invoke(builder, intArrayOf(20, 20, 20, 20))
     }
 
-    private fun tokenListener(
-        onLog: (String) -> Unit,
-        onPayload: (JSONObject) -> Unit,
-    ): Any {
+    private fun tokenListener(onPayload: (JSONObject) -> Unit): Any {
         val listenerClass = Class.forName(TOKEN_LISTENER)
         return Proxy.newProxyInstance(
             listenerClass.classLoader,
@@ -373,8 +356,6 @@ class PnvsLoginHelper(
             when (method.name) {
                 "onTokenSuccess", "onTokenFailed" -> {
                     val raw = args?.getOrNull(0)?.toString().orEmpty()
-                    Log.i(TAG, "${method.name}: $raw")
-                    onLog("${method.name}: ${raw.take(300)}")
                     val payload = runCatching { JSONObject(raw) }.getOrElse {
                         JSONObject().put("msg", raw).put(
                             "code",
@@ -384,7 +365,7 @@ class PnvsLoginHelper(
                     if (!payload.has("code") && payload.has("resultCode")) {
                         payload.put("code", payload.optString("resultCode"))
                     }
-                    mainHandler.post { onPayload(payload) }
+                    onPayload(payload)
                 }
             }
             null

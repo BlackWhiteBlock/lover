@@ -26,6 +26,7 @@ TRUNCATE TABLE
   feedback_tickets,
   letter_item_reads,
   letter_unread_baselines,
+  media_create_keys,
   media_item_reads,
   media_unread_baselines,
   partner_activity_events,

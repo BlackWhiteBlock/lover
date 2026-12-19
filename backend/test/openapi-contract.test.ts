@@ -71,3 +71,16 @@ test('critical contract shapes match runtime semantics', () => {
   assert.ok('requestBody' in openApiDocument.paths['/api/auth/refresh'].post);
   assert.ok('429' in openApiDocument.paths['/api/auth/refresh'].post.responses);
 });
+
+test('media creation accepts an optional job key and returns a MediaItem on replay', () => {
+  const post = openApiDocument.paths['/api/media'].post;
+  const header = post.parameters.find((param) => param.name === 'Idempotency-Key');
+  assert.equal(header?.in, 'header');
+  assert.equal(header?.required, false);
+  assert.deepEqual(header?.schema, {
+    type: 'string', minLength: 1, maxLength: 80, pattern: '^[a-zA-Z0-9_-]{1,80}$',
+  });
+  assert.equal(post.responses['201'].content['application/json'].schema.$ref, '#/components/schemas/MediaItem');
+  assert.ok('400' in post.responses && '404' in post.responses);
+  assert.deepEqual(openApiDocument.components.schemas.CreateMediaRequest.required, ['mediaDate', 'assets']);
+});

@@ -6,11 +6,27 @@ import android.content.Context
 import android.os.Build
 import android.util.Log
 import com.lover.app.BuildConfig
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 
 data class PushToken(val id: String, val vendor: String)
+
+internal inline fun <T> pushCall(operation: String, block: () -> T): T? = try {
+    block()
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (error: Exception) {
+    Log.i("LoverPush", "$operation 失败", error)
+    null
+} catch (error: LinkageError) {
+    Log.i("LoverPush", "$operation 不可用", error)
+    null
+}
 
 /**
  * 登录之后按手机品牌向对应厂商注册，并把 token 交给后端。
@@ -22,16 +38,18 @@ object LoverPush {
     private const val KEY_ID = "registration_id"
     private const val KEY_VENDOR = "vendor"
 
-    @Volatile
-    private var waiting: CompletableDeferred<String>? = null
+    private class PendingToken(val vendor: String, val result: CompletableDeferred<String> = CompletableDeferred())
+    private val waiting = AtomicReference<PendingToken?>()
 
     fun prepare(context: Context) {
         val app = context.applicationContext
-        disableBadges(app)
-        when (vendor()) {
-            "honor" -> if (BuildConfig.HONOR_APP_ID.isNotBlank()) HonorPush.init(app)
-            "oppo" -> if (BuildConfig.OPPO_APP_KEY.isNotBlank()) OppoPush.init(app)
-            "vivo" -> if (BuildConfig.VIVO_APP_ID.isNotBlank()) VivoPush.init(app)
+        pushCall("初始化推送") {
+            when (vendor()) {
+                "honor" -> if (BuildConfig.HONOR_APP_ID.isNotBlank()) HonorPush.init(app)
+                "oppo" -> if (BuildConfig.OPPO_APP_KEY.isNotBlank()) OppoPush.init(app)
+                "vivo" -> if (BuildConfig.VIVO_APP_ID.isNotBlank()) VivoPush.init(app)
+            }
+            Unit
         }
     }
 
@@ -40,11 +58,16 @@ object LoverPush {
      * 渠道创建后只有重建同 id 才能关掉角标，所以通知到达时还会再关一次。
      */
     fun disableBadges(context: Context) {
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        for (channel in manager.notificationChannels) {
-            val muted = NotificationChannel(channel.id, channel.name, channel.importance)
-            muted.setShowBadge(false)
-            manager.createNotificationChannel(muted)
+        pushCall("读取通知渠道") {
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            for (channel in manager.notificationChannels) {
+                if (!channel.canShowBadge()) continue
+                pushCall("关闭通知角标") {
+                    val muted = NotificationChannel(channel.id, channel.name, channel.importance)
+                    muted.setShowBadge(false)
+                    manager.createNotificationChannel(muted)
+                }
+            }
         }
     }
 
@@ -55,7 +78,8 @@ object LoverPush {
             Log.i(TAG, "这台手机没有对应的厂商推送")
             return null
         }
-        val token = fetch(app, vendor)
+        val token = pushCall("获取推送标识") { fetch(app, vendor) }.orEmpty()
+        currentCoroutineContext().ensureActive()
         if (token.isBlank()) {
             Log.i(TAG, "$vendor 没有拿到 token，未向服务器登记")
             return null
@@ -77,7 +101,7 @@ object LoverPush {
 
     fun accept(vendor: String, token: String) {
         if (token.isBlank()) return
-        waiting?.takeIf { !it.isCompleted }?.complete(token)
+        waiting.get()?.takeIf { it.vendor == vendor }?.result?.complete(token)
         Log.i(TAG, "$vendor 回调 token 长度 ${token.length}")
     }
 
@@ -94,23 +118,25 @@ object LoverPush {
     }
 
     private suspend fun fetch(context: Context, vendor: String): String {
-        val deferred = CompletableDeferred<String>()
-        waiting = deferred
+        val pending = PendingToken(vendor)
+        if (!waiting.compareAndSet(null, pending)) return ""
         try {
             val immediate = when (vendor) {
                 "huawei" -> HuaweiPush.token(context)
-                "honor" -> HonorPush.token(context)
+                // 服务回调和主动取号共用一次等待，不叠加第二个超时。
+                "honor" -> return HonorPush.token(context, pending.result)
                 "xiaomi" -> XiaomiPush.register(context)
                 "oppo" -> OppoPush.register(context)
                 "vivo" -> VivoPush.register(context)
                 else -> ""
             }
             if (immediate.isNotBlank()) return immediate
-            val fromCallback = withTimeoutOrNull(12_000) { deferred.await() }.orEmpty()
+            val fromCallback = withTimeoutOrNull(12_000) { pending.result.await() }.orEmpty()
             if (fromCallback.isNotBlank()) return fromCallback
-            return poll(vendor, context)
+            return if (vendor == "xiaomi" || vendor == "oppo") poll(vendor, context) else ""
         } finally {
-            if (waiting === deferred) waiting = null
+            waiting.compareAndSet(pending, null)
+            pending.result.cancel()
         }
     }
 

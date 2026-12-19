@@ -2011,6 +2011,8 @@ struct MediaComposeSheet: View {
     @State private var draftAttempt = 0
     @State private var autosave: Task<Void, Never>?
     @State private var importing = false
+    @State private var duplicateIDs: Set<String> = []
+    @State private var duplicateFlashToken = 0
     @State private var resumedDraft = false
     @State private var problemIndex: Int? = nil
     @State private var formError: String? = nil
@@ -2074,11 +2076,20 @@ struct MediaComposeSheet: View {
         ) {
             if existing == nil {
                 if cells.isEmpty {
-                    MediaPickEmptyCard(cells: $cells, importing: $importing)
+                    MediaPickEmptyCard(cells: $cells, importing: $importing) { ids in
+                        duplicateIDs = ids
+                        duplicateFlashToken += 1
+                    }
                         .disabled(importing)
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
-                        MediaDraftGrid(cells: $cells, keepAtLeastOne: false, problemIndex: problemIndex)
+                        MediaDraftGrid(
+                            cells: $cells,
+                            keepAtLeastOne: false,
+                            problemIndex: problemIndex,
+                            duplicateIDs: duplicateIDs,
+                            duplicateFlashToken: duplicateFlashToken
+                        )
                     if let formError {
                         Text(formError)
                             .font(.system(size: 13))
@@ -2088,7 +2099,10 @@ struct MediaComposeSheet: View {
                             .font(.system(size: 13))
                             .foregroundStyle(mood.stone)
                     }
-                    MediaAddButton(cells: $cells, importing: $importing)
+                    MediaAddButton(cells: $cells, importing: $importing) { ids in
+                        duplicateIDs = ids
+                        duplicateFlashToken += 1
+                    }
                         .disabled(importing)
                 }
                 SoftField(label: "这一刻想说…", text: $caption, placeholder: "写给这段时光的一句话", limit: 200, minLines: 3)
@@ -2108,7 +2122,12 @@ struct MediaComposeSheet: View {
                         .foregroundStyle(mood.error)
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
-                        MediaDraftGrid(cells: $cells, canEdit: canEditMedia)
+                        MediaDraftGrid(
+                            cells: $cells,
+                            canEdit: canEditMedia,
+                            duplicateIDs: duplicateIDs,
+                            duplicateFlashToken: duplicateFlashToken
+                        )
                         if canEditMedia && cells.count > 1 {
                             Text("长按拖动可调整顺序")
                                 .font(.system(size: 13))
@@ -2117,7 +2136,10 @@ struct MediaComposeSheet: View {
                     }
                 }
                 if canEditMedia {
-                    MediaAddButton(cells: $cells, importing: $importing)
+                    MediaAddButton(cells: $cells, importing: $importing) { ids in
+                        duplicateIDs = ids
+                        duplicateFlashToken += 1
+                    }
                         .disabled(importing)
                 }
                 SoftField(label: "这一刻想说…", text: $caption, placeholder: "写给这段时光的一句话", limit: 200, minLines: 3)
@@ -2419,6 +2441,8 @@ struct MemoryComposeSheet: View {
     @State private var date = Date()
     @State private var confirmDeleteDraft = false
     @State private var importing = false
+    @State private var duplicateIDs: Set<String> = []
+    @State private var duplicateFlashToken = 0
     @State private var seeded = false
     @State private var loadFailed = false
     @State private var attempt = 0
@@ -2449,18 +2473,28 @@ struct MemoryComposeSheet: View {
                 ) {
                     MemoryPlaceHeader(memory: memory)
                     if cells.isEmpty {
-                        MediaPickEmptyCard(cells: $cells, importing: $importing)
+                        MediaPickEmptyCard(cells: $cells, importing: $importing) { ids in
+                            duplicateIDs = ids
+                            duplicateFlashToken += 1
+                        }
                             .disabled(importing)
                     } else {
                         VStack(alignment: .leading, spacing: 8) {
-                            MediaDraftGrid(cells: $cells)
+                            MediaDraftGrid(
+                                cells: $cells,
+                                duplicateIDs: duplicateIDs,
+                                duplicateFlashToken: duplicateFlashToken
+                            )
                             if cells.count > 1 {
                                 Text("长按拖动可调整顺序")
                                     .font(.system(size: 13))
                                     .foregroundStyle(mood.stone)
                             }
                         }
-                        MediaAddButton(cells: $cells, importing: $importing)
+                        MediaAddButton(cells: $cells, importing: $importing) { ids in
+                            duplicateIDs = ids
+                            duplicateFlashToken += 1
+                        }
                             .disabled(importing)
                     }
                     SoftField(label: "这一次想说…", text: $caption, placeholder: "想补一句就写在这里", limit: 200, minLines: 3)

@@ -1,0 +1,63 @@
+import { common } from '@kit.AbilityKit'
+import { AppViewModel } from '../data/AppViewModel'
+import { finishAction } from '../nav/AppNav'
+
+/** Index 独占启动恢复（含重试）；Ability 只在启动完成后的回前台做静默刷新。 */
+export class SessionStartup {
+  private static context: common.UIAbilityContext | null = null
+  private static vm: AppViewModel | null = null
+  private static foreground: boolean = false
+  private static hasForegrounded: boolean = false
+  private static ready: boolean = false
+
+  static attach(context: common.UIAbilityContext): void {
+    SessionStartup.context = context
+    SessionStartup.vm = null
+    SessionStartup.foreground = false
+    SessionStartup.hasForegrounded = false
+    SessionStartup.ready = false
+  }
+
+  static initialize(): AppViewModel {
+    const context = SessionStartup.context
+    if (!context) throw new Error('应用尚未就绪')
+    SessionStartup.ready = false
+    const vm = SessionStartup.vm ?? AppViewModel.init(context)
+    SessionStartup.vm = vm
+    vm.setForeground(SessionStartup.foreground)
+    return vm
+  }
+
+  static setForeground(context: common.UIAbilityContext, visible: boolean): void {
+    if (SessionStartup.context !== context) return
+    const resumed = visible && !SessionStartup.foreground && SessionStartup.hasForegrounded
+    if (visible) SessionStartup.hasForegrounded = true
+    SessionStartup.foreground = visible
+    const vm = SessionStartup.vm
+    if (!vm) return
+    vm.setForeground(visible)
+    if (resumed && SessionStartup.ready && vm.restoreComplete && vm.data.sessionReady && vm.data.profileCompleted) {
+      finishAction(vm.refreshSessionQuietly())
+    }
+  }
+
+  static complete(): void {
+    SessionStartup.ready = true
+  }
+
+  static detach(context: common.UIAbilityContext): void {
+    if (SessionStartup.context !== context) return
+    SessionStartup.context = null
+    SessionStartup.vm?.detach(context)
+    SessionStartup.vm = null
+  }
+
+  /** 有令牌但 /me 尚未返回时，profileCompleted 的默认 false 不代表需要建档。 */
+  static destination(vm: AppViewModel): string {
+    const state = vm.data
+    if (!state.sessionLoaded) return ''
+    if (!state.accessToken) return 'pages/AuthPage'
+    if (!state.sessionReady || !state.user?.id) return ''
+    return state.profileCompleted ? 'pages/MainPage' : 'pages/OnboardingPage'
+  }
+}

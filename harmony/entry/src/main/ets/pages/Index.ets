@@ -2,7 +2,8 @@
  * Splash — two heart petals approach, tips meet, rotate ±15° → logo.
  * Timing mirrors Android SplashScreen.kt (~6.8s).
  */
-import { AppNav } from '../core/nav/AppNav'
+import { AppNav, finishAction, PageScope } from '../core/nav/AppNav'
+import { SessionStartup } from '../core/auth/SessionStartup'
 import { AppViewModel } from '../core/data/AppViewModel'
 import { Colors, CoupleMood } from '../core/design/Theme'
 import type { MoodPalette } from '../core/design/Theme'
@@ -42,48 +43,80 @@ struct Index {
   @State ripple3: number = 0
   @State glowT: number = 0
   @State washPulse: number = 0.94
+  @State splashDone: boolean = false
+  @State failure: string = ''
+  private page: PageScope = new PageScope()
+  private timers: number[] = []
   private vm: AppViewModel | null = null
-  private sessionReady: boolean = false
-  private splashDone: boolean = false
+  private restoring: boolean = false
+  private navigating: boolean = false
   private splashStarted: boolean = false
-  private washRunning: boolean = false
 
   aboutToAppear(): void {
     resetBrandFontsFlag()
     ensureBrandFonts()
     this.fontEpoch += 1
-    this.vm = AppViewModel.getInstance()
-    this.startSessionRestore()
-    // Backup start if onPageShow is delayed
-    setTimeout(() => {
-      this.startSplashIfNeeded()
-    }, 50)
+    finishAction(this.startSessionRestore())
   }
 
   onPageShow(): void {
-    this.startSplashIfNeeded()
+    this.page.show()
+    if (!this.splashStarted) {
+      this.splashStarted = true
+      this.loopWash(true)
+      this.runSplash()
+    } else if (!this.splashDone) {
+      // 切回前台时不重播开屏，也不让半途暂停的淡出动画留下白屏。
+      this.finishSplash()
+    } else {
+      this.tryNavigate()
+    }
   }
 
-  private startSplashIfNeeded(): void {
-    if (this.splashStarted) {
-      return
-    }
-    this.splashStarted = true
-    this.washRunning = true
-    this.loopWash(true)
-    this.runSplash()
+  onPageHide(): void {
+    this.page.hide()
+    this.clearTimers()
   }
 
   aboutToDisappear(): void {
-    this.washRunning = false
+    this.page.dispose()
+    this.clearTimers()
   }
 
-  async startSessionRestore(): Promise<void> {
-    if (!this.vm) {
-      return
+  private schedule(action: () => void, delay: number): void {
+    const epoch = this.page.epoch
+    this.timers.push(setTimeout(() => {
+      if (this.page.current(epoch)) action()
+    }, delay))
+  }
+
+  private clearTimers(): void {
+    this.timers.forEach((id: number) => clearTimeout(id))
+    this.timers = []
+  }
+
+  private finishSplash(): void {
+    this.clearTimers()
+    this.splashDone = true
+    this.tryNavigate()
+  }
+
+  private async startSessionRestore(): Promise<void> {
+    if (this.restoring || this.navigating || this.page.disposed) return
+    this.restoring = true
+    this.failure = ''
+    this.vm = null
+    try {
+      const vm = SessionStartup.initialize()
+      this.vm = vm
+      await vm.restoreSession()
+    } catch (_e) {
+      if (!this.page.disposed) {
+        this.failure = this.vm ? '无法恢复登录，请检查网络后重试' : '应用初始化失败，请重试'
+      }
+    } finally {
+      this.restoring = false
     }
-    await this.vm.restoreSession()
-    this.sessionReady = true
     this.tryNavigate()
   }
 
@@ -108,47 +141,40 @@ struct Index {
   }
 
   private loopWash(toHigh: boolean): void {
-    if (!this.washRunning) {
-      return
-    }
     const target = toHigh ? 1.1 : 0.94
     this.animBezier(2800, 0.4, 0, 0.2, 1, () => {
       this.washPulse = target
     })
-    setTimeout(() => {
-      if (this.washRunning) {
-        this.loopWash(!toHigh)
-      }
-    }, 2800)
+    this.schedule(() => this.loopWash(!toHigh), 2800)
   }
 
   runSplash(): void {
     // 1) Fade petals in
-    setTimeout(() => {
+    this.schedule(() => {
       this.animTo(400, Curve.EaseOut, () => {
         this.leftOpacity = 1
       })
     }, SPLASH_APPROACH_DELAY_MS - 100)
-    setTimeout(() => {
+    this.schedule(() => {
       this.animTo(400, Curve.EaseOut, () => {
         this.rightOpacity = 1
       })
     }, SPLASH_APPROACH_DELAY_MS - 60)
 
     // 2) Approach from sides → tips meet at center
-    setTimeout(() => {
+    this.schedule(() => {
       this.animBezier(SPLASH_APPROACH_DUR_MS, 0.33, 0, 0.2, 1, () => {
         this.leftX = 0
       })
     }, SPLASH_APPROACH_DELAY_MS)
-    setTimeout(() => {
+    this.schedule(() => {
       this.animBezier(SPLASH_APPROACH_DUR_MS, 0.33, 0, 0.2, 1, () => {
         this.rightX = 0
       })
     }, SPLASH_APPROACH_DELAY_MS + 40)
 
     // 3) Impact: rotate ±15° + bounce + glow/ripples
-    setTimeout(() => {
+    this.schedule(() => {
       this.animBezier(700, 0.34, 1.56, 0.64, 1, () => {
         this.leftRotate = 15
       })
@@ -166,25 +192,25 @@ struct Index {
       })
     }, SPLASH_IMPACT_MS)
 
-    setTimeout(() => {
+    this.schedule(() => {
       this.animTo(SPLASH_SCALE_DUR_MS, Curve.Linear, () => {
         this.rightScaleT = 1
       })
     }, SPLASH_IMPACT_MS + 40)
 
-    setTimeout(() => {
+    this.schedule(() => {
       this.animBezier(1500, 0.22, 1, 0.36, 1, () => {
         this.ripple2 = 1
       })
     }, SPLASH_IMPACT_MS + 140)
-    setTimeout(() => {
+    this.schedule(() => {
       this.animBezier(1500, 0.22, 1, 0.36, 1, () => {
         this.ripple3 = 1
       })
     }, SPLASH_IMPACT_MS + 300)
 
     // 4) Wordmark
-    setTimeout(() => {
+    this.schedule(() => {
       this.animBezier(1000, 0.22, 1, 0.36, 1, () => {
         this.wordOpacity = 1
         this.wordY = 0
@@ -192,35 +218,59 @@ struct Index {
     }, SPLASH_IMPACT_MS + 650)
 
     // 5) Fade out → navigate
-    setTimeout(() => {
+    this.schedule(() => {
       this.animTo(Math.floor(SPLASH_TOTAL_MS * 0.18), Curve.FastOutSlowIn, () => {
         this.rootOpacity = 0
       })
     }, Math.floor(SPLASH_TOTAL_MS * 0.82))
 
-    setTimeout(() => {
-      this.splashDone = true
-      this.tryNavigate()
-    }, SPLASH_TOTAL_MS)
+    this.schedule(() => this.finishSplash(), SPLASH_TOTAL_MS)
   }
 
   tryNavigate(): void {
-    if (!this.splashDone || !this.sessionReady || !this.vm) {
+    if (!this.page.visible || !this.splashDone || this.restoring || this.navigating || this.failure || !this.vm) {
       return
     }
-    const state = this.vm.data
-    if (!state.accessToken) {
-      AppNav.replace('pages/AuthPage')
+    const destination = SessionStartup.destination(this.vm)
+    if (!destination) {
+      this.failure = '无法加载个人资料，请检查网络后重试'
       return
     }
-    if (!state.profileCompleted) {
-      AppNav.replace('pages/OnboardingPage')
-      return
-    }
-    AppNav.replace('pages/MainPage')
+    this.navigating = true
+    finishAction(AppNav.replaceChecked(destination).then((ok: boolean) => {
+      if (ok) {
+        SessionStartup.complete()
+      } else if (!this.page.disposed) {
+        this.navigating = false
+        this.failure = '打开页面失败，请重试'
+      }
+    }))
   }
 
   build() {
+    Stack() {
+      if (!this.splashDone) {
+        this.Splash()
+      } else if (this.failure.length > 0) {
+        Column({ space: 16 }) {
+          Text(this.failure).fontSize(15).fontColor(Colors.stone)
+          Button('重试')
+            .backgroundColor(this.mood.soft)
+            .fontColor(Colors.white)
+            .onClick(() => finishAction(this.startSessionRestore()))
+        }
+        .padding(24)
+      } else {
+        LoadingProgress().width(48).height(48).color(this.mood.soft)
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(Colors.warmBackground)
+  }
+
+  @Builder
+  Splash() {
     Stack() {
       Column()
         .width('100%')

@@ -3,7 +3,6 @@ package com.lover.app.core.data
 import android.content.Context
 import android.util.Log
 import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.lover.app.core.model.AppState
@@ -17,11 +16,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -76,9 +75,8 @@ class TokenStore @Inject constructor(
     }
 
     private suspend fun loadPersistedSession(): Boolean {
-        val disk = context.sessionDataStore.data
-            .catch { emit(emptyPreferences()) }
-            .first()
+        // 读取失败交给初始化的有限重试，不能把暂时不可读当作没有登录记录。
+        val disk = context.sessionDataStore.data.first()
         val persisted = disk[stateKey]
         val tokenRecord = disk[tokenKey]?.let(::decodeTokenRecord)
         if (persisted == null && tokenRecord == null) {
@@ -128,11 +126,18 @@ class TokenStore @Inject constructor(
     override val sessionTokens: SessionTokens
         get() = SessionTokens(currentAccessToken, currentRefreshToken)
 
-    suspend fun update(transform: (AppState) -> AppState) {
+    suspend fun update(expectedEpoch: Long = _state.value.sessionEpoch, transform: (AppState) -> AppState) {
         loaded.await()
         mutex.withLock {
-            val next = transform(snapshot).copy(loading = false, sessionLoaded = true)
-            persistAndPublish(next)
+            if (_state.value.sessionEpoch != expectedEpoch) return
+            withContext(Dispatchers.IO) {
+                val before = snapshot
+                val next = transform(before).copy(loading = false, sessionLoaded = true)
+                if (next != before) {
+                    persist(next)
+                    _state.value = next
+                }
+            }
         }
     }
 
@@ -149,15 +154,24 @@ class TokenStore @Inject constructor(
     suspend fun saveTokens(accessToken: String, refreshToken: String) {
         loaded.await()
         mutex.withLock {
-            persistAndPublish(
-                snapshot.copy(
+            withContext(Dispatchers.IO) {
+                val next = AppState(
                     accessToken = accessToken,
                     refreshToken = refreshToken,
-                    sessionReady = false,
-                    loading = false,
                     sessionLoaded = true,
-                ),
-            )
+                    sessionEpoch = _state.value.sessionEpoch + 1,
+                )
+                // 新账号正文和令牌必须在同一笔磁盘事务中切换。
+                val tokens = cipher.encrypt(json.encodeToString(SessionTokens(accessToken, refreshToken)))
+                val body = cipher.encrypt(json.encodeToString(next))
+                context.sessionDataStore.edit {
+                    it[tokenKey] = tokens
+                    it[stateKey] = body
+                }
+                currentAccessToken = accessToken
+                currentRefreshToken = refreshToken
+                _state.value = next
+            }
         }
     }
 
@@ -198,9 +212,11 @@ class TokenStore @Inject constructor(
         }
     }
 
-    suspend fun clearSession() {
+    suspend fun clearSession(expectedEpoch: Long = _state.value.sessionEpoch) {
         loaded.await()
-        mutex.withLock { clearSessionLocked() }
+        mutex.withLock {
+            if (_state.value.sessionEpoch == expectedEpoch) clearSessionLocked()
+        }
     }
 
     private suspend fun clearSessionLocked() {
@@ -211,19 +227,9 @@ class TokenStore @Inject constructor(
         }
         currentAccessToken = null
         currentRefreshToken = null
-        val cleared = AppState(sessionLoaded = true)
+        val cleared = AppState(sessionLoaded = true, sessionEpoch = _state.value.sessionEpoch + 1)
         _state.value = cleared
         Log.w(LOG_TAG, "会话已清除", Throwable("clearSession"))
-    }
-
-    private suspend fun persistAndPublish(next: AppState) {
-        if (next.accessToken != null && next.refreshToken != null) {
-            persistTokenRecord(next.accessToken, next.refreshToken)
-        }
-        persist(next)
-        currentAccessToken = next.accessToken
-        currentRefreshToken = next.refreshToken
-        _state.value = next
     }
 
     private suspend fun persistTokenRecord(accessToken: String, refreshToken: String) {

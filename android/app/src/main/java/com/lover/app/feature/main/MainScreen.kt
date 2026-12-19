@@ -4,8 +4,10 @@ package com.lover.app.feature.main
 
 import android.content.Intent
 import android.net.Uri
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -89,6 +91,7 @@ import com.lover.app.R
 import com.lover.app.core.design.*
 import com.lover.app.core.media.LocalMediaThumb
 import com.lover.app.core.media.PickGalleryImage
+import com.lover.app.core.media.launchGallerySafely
 import com.lover.app.core.media.listMediaImageRequest
 import com.lover.app.core.media.signedMediaImageRequest
 import com.lover.app.core.model.*
@@ -96,6 +99,9 @@ import com.lover.app.feature.outing.OutingEntryBall
 import com.lover.app.feature.outing.OutingInviteCard
 import com.lover.app.feature.outing.OutingMemoryScreen
 import com.lover.app.feature.outing.OutingScreen
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
@@ -171,6 +177,18 @@ fun MainScreen(
     val scope = rememberCoroutineScope()
     var editor by remember { mutableStateOf<Editor?>(null) }
     var mediaDetail by remember { mutableStateOf<MediaItem?>(null) }
+    var detailJob by remember { mutableStateOf<Job?>(null) }
+    fun openDetail(id: String, cached: MediaItem? = null) {
+        detailJob?.cancel()
+        val epoch = state.sessionEpoch
+        val origin = tab
+        detailJob = scope.launch {
+            val detail = viewModel.loadMediaDetail(id, cached) ?: return@launch
+            if (isActive && viewModel.data.value.sessionEpoch == epoch && viewModel.selectedTab.value == origin) {
+                mediaDetail = detail
+            }
+        }
+    }
     var mediaEdit by remember { mutableStateOf<MediaItem?>(null) }
     var letterDetail by remember { mutableStateOf<Letter?>(null) }
     var letterOpenAnimated by remember { mutableStateOf(false) }
@@ -262,7 +280,7 @@ fun MainScreen(
                         MainTab.HOME -> HomePage(
                             state,
                             onMedia = { item ->
-                                viewModel.openMediaDetail(item) { mediaDetail = it }
+                                openDetail(item.id, item)
                             },
                             onViewAllTimeline = { viewModel.selectTab(MainTab.TIMELINE) },
                             onGoSetTogetherDate = { viewModel.selectTab(MainTab.PROFILE) },
@@ -283,7 +301,7 @@ fun MainScreen(
                             hasMore = mediaHasMore,
                             onYearSelected = viewModel::setMediaYearFilter,
                             onOpenUnread = { showUnreadMedia = true },
-                            onMedia = { item -> viewModel.openMediaDetail(item) { mediaDetail = it } },
+                            onMedia = { item -> openDetail(item.id, item) },
                             onRetryUpload = viewModel::retryTimelineUpload,
                             onAbandonUpload = viewModel::abandonTimelineUpload,
                             onLoadMore = { viewModel.loadMoreMedia() },
@@ -343,19 +361,23 @@ fun MainScreen(
         ) {
             val current = editor
             if (current != null) {
+                val editorEpoch = state.sessionEpoch
+                val draftOwner = state.user?.id?.takeIf { it.isNotBlank() } ?: "local"
                 ComposerHost(
                     editor = current,
                     initialMediaUris = emptyList(),
                     linked = state.linked,
-                    draftUserId = viewModel.timelineDraftUserId(),
+                    draftUserId = draftOwner,
                     draftStore = viewModel.timelineDraftStore(),
                     onDismiss = { editor = null },
                     onCheckMedia = viewModel::mediaRejection,
-                    onPublishMedia = viewModel::enqueueTimeline,
+                    onPublishMedia = { uris, caption, date ->
+                        viewModel.enqueueTimeline(uris, caption, date, draftOwner, editorEpoch)
+                    },
                     onLookupSameDay = viewModel::partnerMediaOnDate,
                     onBrowsePartner = { id ->
                         editor = null
-                        viewModel.openMediaDetailById(id) { mediaDetail = it }
+                        openDetail(id)
                     },
                     onIssue = viewModel::reportIssue,
                     onNotice = viewModel::reportInfo,
@@ -559,7 +581,7 @@ fun MainScreen(
                     onOpenMemory = { mediaId ->
                         // 记录卡跳时光详情：先收起去哪玩浮层，避免盖住详情页
                         showOuting = false
-                        viewModel.openMediaDetailById(mediaId) { mediaDetail = it }
+                        openDetail(mediaId)
                     },
                     onOpenMakeUp = { memory ->
                         showOuting = false
@@ -596,7 +618,7 @@ fun MainScreen(
                 onDismiss = { showUnreadMedia = false },
                 onOpenItem = { item ->
                     showUnreadMedia = false
-                    viewModel.openMediaDetail(item) { mediaDetail = it }
+                    openDetail(item.id, item)
                 },
                 onMarkAllRead = { viewModel.markAllUnreadMediaRead() },
             )
@@ -2151,9 +2173,15 @@ private fun ProfilePage(
                     .fillMaxWidth()
                     .padding(top = 4.dp, bottom = 8.dp)
                     .clickable {
-                        context.startActivity(
-                            Intent(Intent.ACTION_VIEW, Uri.parse("https://beian.miit.gov.cn/")),
-                        )
+                        try {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://beian.miit.gov.cn/")),
+                            )
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            Toast.makeText(context, "无法打开浏览器", Toast.LENGTH_SHORT).show()
+                        }
                     },
             )
         }
@@ -2610,21 +2638,63 @@ internal fun LegalDocumentPage(title: String, url: String, onBack: () -> Unit) {
                 color = LocalMood.current.accent,
             )
         }
-        AndroidView(
-            modifier = Modifier.fillMaxWidth().weight(1f),
-            factory = { context ->
-                WebView(context).apply {
-                    setBackgroundColor(android.graphics.Color.parseColor("#FFFCFB"))
-                    settings.javaScriptEnabled = false
-                    settings.allowFileAccess = false
-                    webViewClient = WebViewClient()
-                    loadUrl(url)
+        key(url) {
+            var failed by remember { mutableStateOf(false) }
+            if (failed) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    TextButton(onClick = { failed = false }) { Text("页面加载失败，点击重试") }
                 }
-            },
-            update = { webView ->
-                if (webView.url != url) webView.loadUrl(url)
-            },
-        )
+            } else {
+                // Compose 持有容器；渲染进程退出时可立即摘除子 WebView，重试只创建新实例。
+                AndroidView(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    factory = { context ->
+                        val host = FrameLayout(context)
+                        try {
+                            val webView = WebView(context)
+                            host.addView(webView)
+                            webView.setBackgroundColor(android.graphics.Color.parseColor("#FFFCFB"))
+                            webView.settings.javaScriptEnabled = false
+                            webView.settings.allowFileAccess = false
+                            webView.webViewClient = object : WebViewClient() {
+                                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                                    if (view.parent === host) {
+                                        host.releaseDocument()
+                                        failed = true
+                                    }
+                                    return true
+                                }
+                            }
+                            webView.loadUrl(url)
+                        } catch (cancelled: CancellationException) {
+                            host.releaseDocument()
+                            throw cancelled
+                        } catch (_: Exception) {
+                            host.releaseDocument()
+                            failed = true
+                        }
+                        host
+                    },
+                    onReset = null,
+                    onRelease = { it.releaseDocument() },
+                )
+            }
+        }
+    }
+}
+
+private fun FrameLayout.releaseDocument() {
+    val webView = getChildAt(0) as? WebView ?: return
+    removeView(webView)
+    try {
+        webView.destroy()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: RuntimeException) {
+        // 渲染进程已经退出，实例已从宿主移除，不能再次访问。
     }
 }
 
@@ -2669,7 +2739,13 @@ private fun FeedbackPage(
                 .padding(top = 6.dp)
                 .clickable {
                     val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:zhouzhuheyuan@zzhysmart.cn"))
-                    runCatching { context.startActivity(intent) }
+                    try {
+                        context.startActivity(intent)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        Toast.makeText(context, "无法打开邮件应用", Toast.LENGTH_SHORT).show()
+                    }
                 },
         )
         Spacer(Modifier.height(18.dp))
@@ -2724,6 +2800,8 @@ private fun FeedbackPage(
                         onSubmit(name.trim(), trimmedContact, trimmedMessage)
                         Toast.makeText(context, "已寄出", Toast.LENGTH_SHORT).show()
                         onBack()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
                     } catch (error: Exception) {
                         Toast.makeText(context, error.message ?: "没有寄出，请稍后再试", Toast.LENGTH_SHORT).show()
                     } finally {
@@ -3136,6 +3214,19 @@ private fun CoupleBondVisual(
 }
 
 @Composable
+private fun rememberImagePicker(onSelected: (Uri) -> Unit): () -> Unit {
+    val context = LocalContext.current
+    val picker = rememberLauncherForActivityResult(remember { PickGalleryImage() }) { uri ->
+        uri?.let(onSelected)
+    }
+    return {
+        launchGallerySafely(onError = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }) {
+            picker.launch(Unit)
+        }
+    }
+}
+
+@Composable
 private fun CoupleCoverAvatar(coverUrl: String) {
     val context = LocalContext.current
     Box(
@@ -3315,9 +3406,7 @@ private fun AvatarEditSheet(
 ) {
     var draftAvatarUri by remember { mutableStateOf<Uri?>(null) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val pickAvatar = rememberLauncherForActivityResult(PickGalleryImage()) { uri ->
-        if (uri != null) draftAvatarUri = uri
-    }
+    val pickAvatar = rememberImagePicker { draftAvatarUri = it }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -3350,7 +3439,7 @@ private fun AvatarEditSheet(
                     .size(120.dp)
                     .clip(CircleShape)
                     .background(LocalMood.current.blush)
-                    .clickable { pickAvatar.launch(Unit) },
+                    .clickable(onClick = pickAvatar),
                 contentAlignment = Alignment.Center,
             ) {
                 when {
@@ -3384,7 +3473,7 @@ private fun AvatarEditSheet(
                 "点击选择新头像",
                 color = LocalMood.current.stone,
                 style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.clickable { pickAvatar.launch(Unit) },
+                modifier = Modifier.clickable(onClick = pickAvatar),
             )
 
             Button(
@@ -3413,9 +3502,7 @@ private fun PersonalCardEditSheet(
     var name by rememberSaveable { mutableStateOf(initialName) }
     var draftAvatarUri by remember { mutableStateOf<Uri?>(null) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val pickAvatar = rememberLauncherForActivityResult(PickGalleryImage()) { uri ->
-        if (uri != null) draftAvatarUri = uri
-    }
+    val pickAvatar = rememberImagePicker { draftAvatarUri = it }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -3444,7 +3531,7 @@ private fun PersonalCardEditSheet(
                         .size(104.dp)
                         .clip(CircleShape)
                         .background(LocalMood.current.blush)
-                        .clickable { pickAvatar.launch(Unit) },
+                        .clickable(onClick = pickAvatar),
                     contentAlignment = Alignment.Center,
                 ) {
                     when {
@@ -3479,7 +3566,7 @@ private fun PersonalCardEditSheet(
                     "点击更换头像",
                     color = LocalMood.current.stone,
                     style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.clickable { pickAvatar.launch(Unit) },
+                    modifier = Modifier.clickable(onClick = pickAvatar),
                 )
             }
 
@@ -3523,11 +3610,9 @@ private fun CoupleCardEditSheet(
     var draftCoverUri by remember { mutableStateOf<Uri?>(null) }
     var clearCover by rememberSaveable { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val pickCover = rememberLauncherForActivityResult(PickGalleryImage()) { uri ->
-        if (uri != null) {
-            draftCoverUri = uri
-            clearCover = false
-        }
+    val pickCover = rememberImagePicker { uri ->
+        draftCoverUri = uri
+        clearCover = false
     }
     val previewUrl = when {
         clearCover -> null
@@ -3563,7 +3648,7 @@ private fun CoupleCardEditSheet(
                         .size(104.dp)
                         .clip(CircleShape)
                         .background(LocalMood.current.blush)
-                        .clickable { pickCover.launch(Unit) },
+                        .clickable(onClick = pickCover),
                     contentAlignment = Alignment.Center,
                 ) {
                     when {

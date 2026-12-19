@@ -1,13 +1,14 @@
 /**
  * 去哪玩 — 对齐安卓 OutingScreen / OutingMemoryScreen。
  */
-import { AppDialog, AppNav } from '../core/nav/AppNav'
+import { AppDialog, AppNav, PageScope } from '../core/nav/AppNav'
 import { AppViewModel } from '../core/data/AppViewModel'
 import { Colors, CoupleMood, FontSizes, Radii, MoodPalette } from '../core/design/Theme'
 import { LoverNoticeBar, NoticeKind } from '../core/design/LoverNotice'
 import { SoftTextField, LoverDateField, SoftPrimaryButton } from '../core/design/SoftInputs'
 import { MediaPicker } from '../core/media/MediaPicker'
 import { appendUniqueMedia, duplicateMediaNotice } from '../core/media/MediaDigest'
+import { MediaFileAccess } from '../core/media/MediaFileAccess'
 import {
   CoupleMember,
   HereAddress,
@@ -135,16 +136,30 @@ struct OutingPage {
   @State date: string = ''
   @State caption: string = ''
   @State cells: MemoryCell[] = []
+  @State duplicateIds: string[] = []
+  @State duplicateFlashOn: boolean = false
+  private duplicateFlashTimer: number = -1
   @State picking: boolean = false
   @State imageUrl: string = ''
   @State memoryPhotoLoaded: boolean = false
+  @State memoryReady: boolean = false
+  @State memoryLoading: boolean = false
+  private active: boolean = false
+  private owner: string = ''
+  private uploadingMemory: boolean = false
   private inviteId: string = ''
   private mediaId: string = ''
   private vm: AppViewModel = AppViewModel.getInstance()
   private picker: MediaPicker | null = null
   private mood = CoupleMood
+  private page: PageScope = new PageScope()
+
+  onPageShow(): void { this.page.show() }
+  onPageHide(): void { this.page.hide() }
 
   aboutToAppear(): void {
+    this.active = true
+    this.owner = this.vm.data.user?.id ?? ''
     this.picker = new MediaPicker(getContext(this) as common.UIAbilityContext)
     const params = AppNav.params<OutingPageParams>()
     if (params && params.mode === 'memory') {
@@ -165,14 +180,82 @@ struct OutingPage {
   }
 
   aboutToDisappear(): void {
+    this.active = false
+    this.page.dispose()
+    if (this.mode === 'memory' && !this.uploadingMemory) {
+      this.cleanupMemory()
+    }
     if (this.messageTimer >= 0) {
       clearTimeout(this.messageTimer)
       this.messageTimer = -1
+    }
+    this.clearDuplicateFlash()
+  }
+
+  private isDuplicateFlashing(id: string): boolean {
+    return this.duplicateFlashOn && this.duplicateIds.includes(id)
+  }
+
+  private clearDuplicateFlash(): void {
+    if (this.duplicateFlashTimer >= 0) {
+      clearTimeout(this.duplicateFlashTimer)
+      this.duplicateFlashTimer = -1
+    }
+    this.duplicateFlashOn = false
+    this.duplicateIds = []
+  }
+
+  private triggerDuplicateFlash(ids: string[]): void {
+    this.clearDuplicateFlash()
+    if (ids.length === 0) {
+      return
+    }
+    this.duplicateIds = ids
+    let step = 0
+    const tick = (): void => {
+      if (!this.current() || step >= 4) {
+        this.clearDuplicateFlash()
+        return
+      }
+      this.duplicateFlashOn = step % 2 === 0
+      step += 1
+      this.duplicateFlashTimer = setTimeout(tick, step % 2 === 1 ? 180 : 200)
+    }
+    tick()
+  }
+
+  private current(): boolean {
+    return this.active && this.owner === (this.vm.data.user?.id ?? '')
+  }
+
+  private memoryBlocked(): boolean {
+    return !this.current() || !this.memoryReady || this.busy || this.picking
+  }
+
+  private cleanupMemory(): void {
+    for (const cell of this.cells) {
+      if (cell.file) {
+        void MediaFileAccess.removePicked(cell.file)
+      }
+    }
+  }
+
+  onBackPress(): boolean {
+    return this.mode === 'memory' && (this.busy || !this.active)
+  }
+
+  private goBack(epoch: number = this.page.epoch): void {
+    if (this.active && this.page.current(epoch)) {
+      this.active = false
+      this.page.back(epoch)
     }
   }
 
   /** 对齐安卓顶部提示：滑下来，约 3.6 秒后自己收起。 */
   private showBanner(text: string, kind: NoticeKind): void {
+    if (!this.current()) {
+      return
+    }
     const trimmed = text.trim()
     if (trimmed.length === 0) {
       this.clearBanner()
@@ -374,8 +457,15 @@ struct OutingPage {
   }
 
   private async loadMemory(): Promise<void> {
+    if (this.memoryLoading || this.memoryReady || !this.current()) {
+      return
+    }
+    this.memoryLoading = true
     try {
       const item = await this.vm.repository.loadMedia(this.mediaId)
+      if (!this.current()) {
+        return
+      }
       this.cells = this.buildCells(item)
       if (this.caption.length === 0) {
         this.caption = item.caption
@@ -383,8 +473,13 @@ struct OutingPage {
       if (item.mediaDate.length > 0) {
         this.date = item.mediaDate
       }
+      this.memoryReady = true
     } catch (e) {
       this.showBanner(e instanceof Error ? e.message : '时光加载失败', 'error')
+    } finally {
+      if (this.current()) {
+        this.memoryLoading = false
+      }
     }
   }
 
@@ -856,15 +951,18 @@ struct OutingPage {
   }
 
   private async run(action: () => Promise<void>, success: string, onDone?: () => void): Promise<void> {
-    if (this.busy) {
+    if (this.busy || !this.current()) {
       return
     }
     this.busy = true
     this.clearBanner()
     try {
       await action()
-      this.syncOutingCards()
       this.vm.bumpUi()
+      if (!this.current()) {
+        return
+      }
+      this.syncOutingCards()
       this.showBanner(success, 'success')
       if (onDone) {
         onDone()
@@ -872,7 +970,9 @@ struct OutingPage {
     } catch (e) {
       this.showBanner(e instanceof Error ? e.message : '操作失败', 'error')
     }
-    this.busy = false
+    if (this.current()) {
+      this.busy = false
+    }
   }
 
   build() {
@@ -886,6 +986,7 @@ struct OutingPage {
           .layoutWeight(1)
           .align(Alignment.Top)
           .scrollBar(BarState.Off)
+          .enabled(!this.busy && !this.picking)
         } else {
           this.playBody()
         }
@@ -937,7 +1038,11 @@ struct OutingPage {
       .height(40)
       .justifyContent(FlexAlign.Center)
       .alignItems(VerticalAlign.Center)
-      .onClick(() => AppNav.back())
+      .onClick(() => {
+        if (this.mode !== 'memory' || !this.busy) {
+          this.goBack()
+        }
+      })
       Column() {
         Text(this.mode === 'memory' ? '待完成 · 邀约' : '去哪玩')
           .fontSize(FontSizes.headlineMedium)
@@ -1441,7 +1546,11 @@ struct OutingPage {
 
   @Builder
   memoryBody() {
-    if (this.favoriteOffer) {
+    if (this.memoryLoading) {
+      LoadingProgress().width(36).height(36).color(this.mood.soft)
+    } else if (!this.memoryReady) {
+      Button('重新加载时光').onClick(() => { void this.loadMemory() })
+    } else if (this.favoriteOffer) {
       this.favoriteOfferBody()
     } else {
       Column({ space: 18 }) {
@@ -1495,10 +1604,25 @@ struct OutingPage {
                       .borderRadius(6)
                       .backgroundColor(this.mood.soft)
                       .position({ x: 6, y: '78%' })
+                    if (this.duplicateIds.includes(cell.id)) {
+                      Column()
+                        .width('100%')
+                        .height('100%')
+                        .borderRadius(16)
+                        .backgroundColor(this.mood.accent)
+                        .opacity(this.duplicateFlashOn ? 0.32 : 0)
+                        .animation({ duration: 160, curve: Curve.EaseInOut })
+                        .hitTestBehavior(HitTestMode.None)
+                    }
                   }
                   .width('100%')
                   .aspectRatio(1)
                   .clip(true)
+                  .scale(this.isDuplicateFlashing(cell.id) ? { x: 1.03, y: 1.03 } : { x: 1, y: 1 })
+                  .animation({ duration: 160, curve: Curve.EaseInOut })
+                  .border(this.isDuplicateFlashing(cell.id)
+                    ? { width: 2.5, color: this.mood.accent, radius: 16 }
+                    : { width: 0, color: '#00000000', radius: 16 })
                 }
               }, (cell: MemoryCell) => cell.id)
             }
@@ -1556,7 +1680,7 @@ struct OutingPage {
         SoftPrimaryButton({
           mood: this.mood,
           label: this.busy ? '完成中…' : '完成这次时光',
-          isEnabled: !this.busy && this.cells.length > 0,
+          isEnabled: !this.memoryBlocked() && this.cells.length > 0,
           onTap: () => { void this.finish() },
         })
         Button('删除这次时光记录')
@@ -1566,7 +1690,7 @@ struct OutingPage {
           .backgroundColor(Colors.white)
           .fontColor(Colors.error)
           .border({ width: 1, color: 'rgba(196,92,92,0.5)' })
-          .enabled(!this.busy)
+          .enabled(!this.memoryBlocked())
           .onClick(() => { void this.deleteDraft() })
       }
       .width('100%')
@@ -2063,16 +2187,19 @@ struct OutingPage {
         .textAlign(TextAlign.Center)
         .margin({ top: 8, bottom: 12 })
       this.roseButton('收藏我们喜欢的地址', () => {
+        const epoch = this.page.epoch
         void this.run(async () => {
           await this.vm.repository.favoriteOutingPlace(this.favoritePlaceId)
-          AppNav.back()
+          if (this.current()) {
+            this.goBack(epoch)
+          }
         }, '已收进我们喜欢的地址')
       })
       Text('先不收藏')
         .fontColor(this.mood.stone)
         .width('100%')
         .textAlign(TextAlign.Center)
-        .onClick(() => { AppNav.back() })
+        .onClick(() => { this.goBack() })
     }
     .width('100%')
   }
@@ -2389,6 +2516,9 @@ struct OutingPage {
   }
 
   private removeCell(cellId: string): void {
+    if (this.memoryBlocked()) {
+      return
+    }
     let target: MemoryCell | null = null
     for (let i = 0; i < this.cells.length; i++) {
       if (this.cells[i].id === cellId) {
@@ -2406,6 +2536,9 @@ struct OutingPage {
       }
     }
     this.cells = next
+    if (target.file) {
+      void MediaFileAccess.removePicked(target.file)
+    }
   }
 
   private editSteps(): MediaEditStep[] {
@@ -2441,7 +2574,7 @@ struct OutingPage {
   }
 
   private onMemoryDrop(from: number, insertIndex: number, isSuccess: boolean): void {
-    if (!isSuccess || insertIndex < 0 || from === insertIndex) {
+    if (this.memoryBlocked() || !isSuccess || insertIndex < 0 || from === insertIndex) {
       return
     }
     this.cells = relocateItem(this.cells, from, insertIndex)
@@ -2460,13 +2593,20 @@ struct OutingPage {
       this.showBanner('媒体选择器未初始化', 'error')
       return
     }
-    if (this.picking || this.remaining() <= 0) {
+    if (this.memoryBlocked() || this.remaining() <= 0) {
       return
     }
     this.picking = true
     try {
-      const picked = await this.picker.pickMedia(this.remaining(), true)
+      const picker = this.picker
+      const picked = await picker.pickMedia(this.remaining(), true)
       const inputs = MediaPicker.toMediaInputs(picked)
+      if (!this.current()) {
+        for (const input of inputs) {
+          await MediaFileAccess.removePicked(input)
+        }
+        return
+      }
       if (inputs.length > 0) {
         const existing: MediaFileInput[] = []
         for (let i = 0; i < this.cells.length; i++) {
@@ -2475,7 +2615,7 @@ struct OutingPage {
             existing.push(file)
           }
         }
-        const merged = appendUniqueMedia(existing, inputs, this.cells.length + inputs.length)
+        const merged = appendUniqueMedia(existing, inputs, existing.length + this.remaining())
         const next: MemoryCell[] = []
         for (let i = 0; i < this.cells.length; i++) {
           next.push(this.cells[i])
@@ -2490,7 +2630,10 @@ struct OutingPage {
           next.push(cell)
         }
         this.cells = next
-        const notice = duplicateMediaNotice(merged.skipped)
+        if (merged.duplicateIds.length > 0) {
+          this.triggerDuplicateFlash(merged.duplicateIds)
+        }
+        const notice = picker.warning || duplicateMediaNotice(merged.skipped)
         if (notice.length > 0) {
           this.showBanner(notice, 'info')
         }
@@ -2498,7 +2641,9 @@ struct OutingPage {
     } catch (e) {
       this.showBanner(e instanceof Error ? e.message : '选择媒体失败', 'error')
     }
-    this.picking = false
+    if (this.current()) {
+      this.picking = false
+    }
   }
 
   private async loadFavorites(): Promise<void> {
@@ -2512,16 +2657,34 @@ struct OutingPage {
   }
 
   private async finish(): Promise<void> {
+    if (this.memoryBlocked()) {
+      return
+    }
     if (this.cells.length === 0) {
       this.showBanner('先补上一张照片或一段视频', 'info')
       return
     }
+    const epoch = this.page.epoch
     await this.run(async () => {
-      await this.vm.repository.updateMediaOrdered(this.mediaId, this.caption.trim(), this.date, this.editSteps())
+      this.uploadingMemory = true
+      try {
+        await this.vm.repository.updateMediaOrdered(this.mediaId, this.caption.trim(), this.date, this.editSteps())
+      } finally {
+        this.uploadingMemory = false
+        if (!this.active) {
+          this.cleanupMemory()
+        }
+      }
+      if (!this.current()) {
+        return
+      }
       const done = await this.vm.repository.completeOuting(this.inviteId)
+      if (!this.current()) {
+        return
+      }
       const placeId = done.placeId ?? ''
       if (done.favorited === true || placeId.length === 0) {
-        AppNav.back()
+        this.goBack(epoch)
         return
       }
       this.favoritePlaceId = placeId
@@ -2537,19 +2700,28 @@ struct OutingPage {
 
   /** 只删时光草稿（media_item），邀约保留；外键 on delete set null 自动清 media_item_id。 */
   private async deleteDraft(): Promise<void> {
+    if (this.memoryBlocked()) {
+      return
+    }
+    const epoch = this.page.epoch
     const ok = await AppDialog.confirm(
       '删除这次时光记录？',
       '只会删除这条时光草稿，邀约本身会保留，之后可以重新补记。',
       '删除',
       '再想想',
     )
-    if (!ok) {
+    if (!ok || this.memoryBlocked() || !this.page.current(epoch)) {
       return
     }
     await this.run(async () => {
       await this.vm.deleteMedia(this.mediaId)
+      if (!this.current()) {
+        return
+      }
       await this.vm.repository.refreshOutingState(true)
-      AppNav.back()
+      if (this.current()) {
+        this.goBack(epoch)
+      }
     }, '已删除这次时光记录')
   }
 
@@ -2566,13 +2738,17 @@ struct OutingPage {
   }
 
   private async makeupThenOpen(item: OutingHistoryItem): Promise<void> {
-    if (this.busy) {
+    if (this.busy || !this.current()) {
       return
     }
+    const epoch = this.page.epoch
     this.busy = true
     this.clearBanner()
     try {
       const memory = await this.vm.repository.makeupOutingMemory(item.id)
+      if (!this.current() || !this.page.current(epoch)) {
+        return
+      }
       const params = new OutingPageParams()
       params.mode = 'memory'
       params.inviteId = item.id
@@ -2587,8 +2763,11 @@ struct OutingPage {
       AppNav.push('pages/OutingPage', params)
     } catch (e) {
       this.showBanner(e instanceof Error ? e.message : '补记打开失败', 'error')
+    } finally {
+      if (this.current()) {
+        this.busy = false
+      }
     }
-    this.busy = false
   }
 
   private confirmCancelHistory(item: OutingHistoryItem): void {

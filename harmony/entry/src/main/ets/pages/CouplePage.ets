@@ -1,13 +1,13 @@
 /**
  * Phone bind page — mirrors Android PhoneBindSheet.
  */
-import { AppNav } from '../core/nav/AppNav'
+import { finishAction, PageScope } from '../core/nav/AppNav'
 import { AppViewModel } from '../core/data/AppViewModel'
 import { CoupleMood, SoleilMood, Colors, FontSizes, Radii } from '../core/design/Theme'
 import type { MoodPalette } from '../core/design/Theme'
 import { Fonts } from '../core/design/Fonts'
 import { SoftTextField, SoftPrimaryButton } from '../core/design/SoftInputs'
-import type { UserLookupResponse } from '../core/model/Models'
+import { UserLookupResponse, OutgoingBindRequest } from '../core/model/Models'
 import { PersonAvatar } from './ProfileSections'
 
 @Entry
@@ -24,16 +24,43 @@ struct CouplePage {
   @State lookupFailed: boolean = false
   @State loading: boolean = false
   @State errorMsg: string = ''
-  @State uiEpoch: number = 0
+  @State outgoing: OutgoingBindRequest = new OutgoingBindRequest()
   private vm: AppViewModel = AppViewModel.getInstance()
+  private page: PageScope = new PageScope()
   private lookupToken: number = 0
+  private lookupTimer: number = -1
   private normalizingPhone: boolean = false
 
-  aboutToAppear(): void {
+  onPageShow(): void {
+    this.page.show()
     this.mood = this.vm.data.linked ? CoupleMood : SoleilMood
-    this.uiEpoch = this.vm.uiEpoch
-    if (this.vm.data.linked) {
-      AppNav.back()
+    if (this.vm.data.linked || !this.vm.data.accessToken) {
+      this.page.back()
+      return
+    }
+    this.outgoing = this.latestOutgoing()
+    if (this.phone.length === 11 && !this.lookupReady) this.scheduleLookup(this.phone)
+  }
+
+  onPageHide(): void {
+    this.page.hide()
+    this.cancelLookup()
+  }
+
+  aboutToDisappear(): void {
+    this.page.dispose()
+    this.cancelLookup()
+  }
+
+  private latestOutgoing(): OutgoingBindRequest {
+    return this.vm.data.pendingOutgoingBind ?? this.vm.data.couple?.pendingOutgoingBind ?? new OutgoingBindRequest()
+  }
+
+  private cancelLookup(): void {
+    this.lookupToken++
+    if (this.lookupTimer >= 0) {
+      clearTimeout(this.lookupTimer)
+      this.lookupTimer = -1
     }
   }
 
@@ -58,6 +85,7 @@ struct CouplePage {
     }
     this.errorMsg = ''
     if (digits.length !== 11) {
+      this.cancelLookup()
       this.resetLookup()
       return
     }
@@ -75,23 +103,25 @@ struct CouplePage {
   }
 
   private scheduleLookup(digits: string): void {
-    this.lookupToken += 1
+    this.cancelLookup()
+    if (!this.page.visible) return
     const token = this.lookupToken
     this.lookingUp = true
     this.lookupReady = false
     this.lookupFailed = false
-    setTimeout(() => {
-      this.runLookup(digits, token)
+    this.lookupTimer = setTimeout(() => {
+      this.lookupTimer = -1
+      finishAction(this.runLookup(digits, token))
     }, 350)
   }
 
   private async runLookup(digits: string, token: number): Promise<void> {
-    if (token !== this.lookupToken || this.phone !== digits) {
+    if (token !== this.lookupToken || this.phone !== digits || !this.page.visible) {
       return
     }
     try {
       const r: UserLookupResponse = await this.vm.lookupUser(digits)
-      if (token !== this.lookupToken || this.phone !== digits) {
+      if (token !== this.lookupToken || this.phone !== digits || !this.page.visible) {
         return
       }
       this.found = r.found
@@ -101,7 +131,7 @@ struct CouplePage {
       this.lookupFailed = false
       this.lookupReady = true
     } catch (_e) {
-      if (token !== this.lookupToken) {
+      if (token !== this.lookupToken || this.phone !== digits || !this.page.visible) {
         return
       }
       this.lookupFailed = true
@@ -125,7 +155,7 @@ struct CouplePage {
           .fontSize(28)
           .fontColor(this.mood.onSurface)
           .width(40)
-          .onClick(() => AppNav.back())
+          .onClick(() => this.page.back())
         Text('绑定另一半')
           .fontSize(FontSizes.titleLarge)
           .fontFamily(Fonts.GARAMOND)
@@ -215,12 +245,12 @@ struct CouplePage {
             mood: this.mood,
             label: this.loading ? '发送中…' : '发送绑定请求',
             isEnabled: this.canSend(),
-            onTap: () => this.sendInvite(),
+            onTap: () => finishAction(this.sendInvite()),
           })
 
-          if (this.vm.data.pendingOutgoingBind) {
+          if (this.outgoing.id.length > 0) {
             Column({ space: 8 }) {
-              Text(`已向 ${this.vm.data.pendingOutgoingBind.targetNickname || '对方'} 发送绑定邀请`)
+              Text(`已向 ${this.outgoing.targetNickname || '对方'} 发送绑定邀请`)
                 .fontSize(FontSizes.bodyMedium)
                 .fontFamily(Fonts.LATO)
                 .fontColor(this.mood.stone)
@@ -234,14 +264,8 @@ struct CouplePage {
                 .fontSize(FontSizes.bodyMedium)
                 .fontFamily(Fonts.LATO)
                 .fontColor(this.mood.accent)
-                .onClick(async () => {
-                  const id = this.vm.data.pendingOutgoingBind?.id
-                  if (id) {
-                    await this.vm.cancelBind(id)
-                    this.uiEpoch = this.vm.uiEpoch
-                    AppNav.back()
-                  }
-                })
+                .enabled(!this.loading)
+                .onClick(() => finishAction(this.cancelInvite(this.outgoing.id)))
             }
             .width('100%')
             .padding(14)
@@ -269,20 +293,40 @@ struct CouplePage {
     .backgroundColor(this.mood.background)
   }
 
-  async sendInvite(): Promise<void> {
-    if (!this.canSend()) {
+  private async cancelInvite(id: string): Promise<void> {
+    if (!this.page.visible || !id || this.loading) return
+    const latest = this.latestOutgoing()
+    if (id !== latest.id || this.vm.data.linked) {
+      this.outgoing = latest
       return
     }
+    const epoch = this.page.epoch
+    this.loading = true
+    this.errorMsg = ''
+    try {
+      await this.vm.cancelBind(id)
+      this.page.back(epoch)
+    } catch (e) {
+      if (this.page.disposed) return
+      this.errorMsg = e instanceof Error ? e.message : '取消失败'
+    } finally {
+      if (!this.page.disposed) this.loading = false
+    }
+  }
+
+  async sendInvite(): Promise<void> {
+    if (!this.canSend() || !this.page.visible) return
+    const epoch = this.page.epoch
     this.loading = true
     this.errorMsg = ''
     try {
       await this.vm.requestBind(this.phone)
-      this.uiEpoch = this.vm.uiEpoch
-      AppNav.back()
+      this.page.back(epoch)
     } catch (e) {
+      if (this.page.disposed) return
       this.errorMsg = e instanceof Error ? e.message : '发送失败'
     } finally {
-      this.loading = false
+      if (!this.page.disposed) this.loading = false
     }
   }
 }

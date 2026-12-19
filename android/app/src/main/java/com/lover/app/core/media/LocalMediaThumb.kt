@@ -2,9 +2,10 @@ package com.lover.app.core.media
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.os.Looper
+import android.util.LruCache
 import android.util.Size
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -15,6 +16,7 @@ import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,42 +27,47 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.lover.app.core.design.Peach
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
+private val knownMediaTypes = LruCache<Uri, Boolean>(128)
+
+/** 工作线程读取真实 MIME；旧的同步 UI 调用只用缓存或 URI 提示，不阻塞主线程。 */
 fun isLocalVideoUri(context: Context, uri: Uri): Boolean {
-    val mime = context.contentResolver.getType(uri)
-    if (mime?.startsWith("video/") == true) return true
-    if (mime?.startsWith("image/") == true) return false
+    if (Looper.myLooper() == Looper.getMainLooper()) {
+        knownMediaTypes.get(uri)?.let { return it }
+    } else {
+        val mime = mediaResult { context.contentResolver.getType(uri) }.getOrNull()
+        if (mime != null && (mime.startsWith("video/", true) || mime.startsWith("image/", true))) {
+            return mime.startsWith("video/", true).also { knownMediaTypes.put(uri, it) }
+        }
+    }
     val name = uri.lastPathSegment?.lowercase().orEmpty()
+    if (name.startsWith("video:") || uri.path?.contains("/video/media/", ignoreCase = true) == true) return true
     return listOf(".mp4", ".mov", ".m4v", ".mkv", ".3gp", ".webm", ".avi").any { name.endsWith(it) }
 }
 
-/** 本地视频封面：优先系统缩略图，失败再抽帧。 */
-fun loadLocalVideoThumbnail(context: Context, uri: Uri, maxSize: Int = 512): Bitmap? {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        runCatching {
-            context.contentResolver.loadThumbnail(uri, Size(maxSize, maxSize), null)
-        }.getOrNull()?.let { return it }
+/** null 表示尚在解析，避免把只有数字 ID 的视频先交给图片解码器。 */
+@Composable
+fun rememberLocalVideoUri(context: Context, uri: Uri): Boolean? = key(uri) {
+    val isVideo by produceState<Boolean?>(initialValue = null, context, uri) {
+        value = withContext(Dispatchers.IO) { isLocalVideoUri(context, uri) }
     }
-    val retriever = MediaMetadataRetriever()
-    return try {
-        retriever.setDataSource(context, uri)
-        val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-            ?.toLongOrNull()
-            ?: 0L
-        val atUs = when {
-            durationMs <= 0L -> 0L
-            durationMs < 2_000L -> 0L
-            else -> 1_000_000L
-        }
-        retriever.getFrameAtTime(atUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-            ?: retriever.frameAtTime
-    } catch (_: Exception) {
-        null
-    } finally {
-        runCatching { retriever.release() }
-    }
+    isVideo
 }
+
+/** 本地视频封面：优先系统缩略图，失败再抽帧。 */
+suspend fun loadLocalVideoThumbnail(context: Context, uri: Uri, maxSize: Int = 512): Bitmap? =
+    withContext(videoFrameDispatcher) {
+        val limit = maxSize.coerceIn(1, 512)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            mediaResult {
+                context.contentResolver.loadThumbnail(uri, Size(limit, limit), null).fitThumbnail(limit)
+            }.getOrNull()?.let { return@withContext it }
+        }
+        ensureActive()
+        mediaResult { decodeVideoFrame(context, uri, limit) }.getOrNull()
+    }
 
 @Composable
 fun LocalMediaThumb(
@@ -70,8 +77,13 @@ fun LocalMediaThumb(
     showVideoBadge: Boolean = true,
 ) {
     val context = LocalContext.current
-    val isVideo = isLocalVideoUri(context, uri)
-    if (!isVideo) {
+    // 换 URI 时连同旧图和类型一起丢弃，避免拖动排序或换图时短暂显示上一张。
+    val isVideo = rememberLocalVideoUri(context, uri)
+    if (isVideo == null) {
+        Box(modifier = modifier.background(Peach.copy(alpha = 0.45f)))
+        return
+    }
+    if (isVideo == false) {
         AsyncImage(
             model = uri,
             contentDescription = contentDescription,
@@ -81,10 +93,21 @@ fun LocalMediaThumb(
         return
     }
 
-    val thumb by produceState<Bitmap?>(initialValue = null, uri) {
-        value = withContext(Dispatchers.IO) {
-            runCatching { loadLocalVideoThumbnail(context, uri) }.getOrNull()
-        }
+    key(uri) {
+        VideoThumb(uri, modifier, contentDescription, showVideoBadge)
+    }
+}
+
+@Composable
+private fun VideoThumb(
+    uri: Uri,
+    modifier: Modifier,
+    contentDescription: String?,
+    showVideoBadge: Boolean,
+) {
+    val context = LocalContext.current
+    val thumb by produceState<Bitmap?>(initialValue = null, context, uri) {
+        value = loadLocalVideoThumbnail(context, uri)
     }
 
     Box(modifier = modifier, contentAlignment = Alignment.Center) {

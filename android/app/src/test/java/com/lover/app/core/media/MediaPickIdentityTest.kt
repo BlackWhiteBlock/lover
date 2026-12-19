@@ -20,7 +20,7 @@ class MediaPickIdentityTest {
     @Test
     fun `duplicate notice follows the added count`() {
         assertNull(duplicateMediaNotice(0))
-        assertEquals("这张照片或视频已经添加过了", duplicateMediaNotice(1))
-        assertEquals("有 2 项已经添加过，没有重复加入", duplicateMediaNotice(2))
+        assertEquals("已过滤本次添加中重复的照片或视频（共1项）", duplicateMediaNotice(1))
+        assertEquals("已过滤本次添加中重复的照片或视频（共2项）", duplicateMediaNotice(2))
     }
 }

@@ -193,5 +193,6 @@ test('migration executor orders all real migrations', async () => {
     '039_qiniu_censor_records.sql',
     '040_push_vendors.sql',
     '041_media_updated_activity.sql',
+    '042_media_create_idempotency.sql',
   ]);
 });

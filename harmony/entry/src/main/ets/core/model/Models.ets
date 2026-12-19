@@ -1165,8 +1165,8 @@ export interface AcceptBindResponse {
 }
 
 export interface UpdateCoupleLinkRequest {
-  togetherDate: string | null
-  name: string | null
+  togetherDate?: string | null
+  name?: string
 }
 
 export interface CoupleLinkResponse {
@@ -1211,8 +1211,8 @@ export interface MediaUnreadPage {
 }
 
 export interface MarkMediaReadRequest {
-  ids: string[] | null
-  all: boolean | null
+  ids?: string[]
+  all?: boolean
 }
 
 export interface TokenAssetRequest {
@@ -1282,11 +1282,11 @@ export interface MediaAssetOrderItem {
 }
 
 export interface UpdateMediaRequest {
-  caption: string | null
-  mediaDate: string | null
-  addAssets: CreateMediaAssetRequest[] | null
-  removeAssetPartIds: string[] | null
-  assetOrder: MediaAssetOrderItem[] | null
+  caption?: string
+  mediaDate?: string
+  addAssets?: CreateMediaAssetRequest[]
+  removeAssetPartIds?: string[]
+  assetOrder?: MediaAssetOrderItem[]
 }
 
 export interface CreateAnniversaryRequest {
@@ -1312,7 +1312,7 @@ export interface CreateLetterRequest {
 }
 
 export interface CreateUnbindingRequest {
-  reason: string | null
+  reason?: string
 }
 
 export interface ApiErrorEnvelope {
@@ -1330,8 +1330,8 @@ export interface PartnerActivityPage {
 }
 
 export interface MarkActivityReadRequest {
-  ids: string[] | null
-  all: boolean | null
+  ids?: string[]
+  all?: boolean
 }
 
 export interface MarkActivityReadResponse {
@@ -1347,6 +1347,7 @@ export interface PendingBindsResponse {
 /** A file selected for upload (media picker result). */
 export class MediaFileInput {
   data: ArrayBuffer = new ArrayBuffer(0)
+  sizeBytes: number = 0
   fileName: string = ''
   mimeType: string = ''
   isVideo: boolean = false

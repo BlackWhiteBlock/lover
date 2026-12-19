@@ -7,6 +7,7 @@ import com.lover.app.core.data.AppRepository
 import com.lover.app.core.notice.NoticeStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -19,6 +20,10 @@ class OnboardingViewModel @Inject constructor(
     private val _submitting = MutableStateFlow(false)
     val submitting = _submitting.asStateFlow()
 
+    fun reportIssue(message: String) {
+        noticeStore.error(message)
+    }
+
     fun submit(
         nickname: String,
         gender: String,
@@ -26,8 +31,8 @@ class OnboardingViewModel @Inject constructor(
         spaceName: String,
         avatarUri: Uri? = null,
     ) = viewModelScope.launch {
-        _submitting.value = true
-        runCatching {
+        if (!_submitting.compareAndSet(false, true)) return@launch
+        try {
             repository.completeOnboarding(
                 nickname = nickname,
                 gender = gender,
@@ -35,7 +40,12 @@ class OnboardingViewModel @Inject constructor(
                 spaceName = spaceName,
                 avatarUri = avatarUri,
             )
-        }.onFailure { noticeStore.error(it.message ?: "创建失败") }
-        _submitting.value = false
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            reportIssue(error.message ?: "创建失败")
+        } finally {
+            _submitting.value = false
+        }
     }
 }

@@ -1,7 +1,7 @@
 /**
  * Letter compose — Soft form aligned with Android LetterComposeScreen.
  */
-import { AppNav } from '../core/nav/AppNav'
+import { finishAction, PageScope } from '../core/nav/AppNav'
 import { AppViewModel } from '../core/data/AppViewModel'
 import { CoupleMood, SoleilMood, Colors, FontSizes, Radii } from '../core/design/Theme'
 import type { MoodPalette } from '../core/design/Theme'
@@ -22,6 +22,11 @@ struct LetterComposePage {
   @State saving: boolean = false
   @State errorMsg: string = ''
   private vm: AppViewModel = AppViewModel.getInstance()
+  private page: PageScope = new PageScope()
+
+  onPageShow(): void { this.page.show() }
+  onPageHide(): void { this.page.hide() }
+  aboutToDisappear(): void { this.page.dispose() }
 
   aboutToAppear(): void {
     const linked = this.vm.data.linked
@@ -39,7 +44,7 @@ struct LetterComposePage {
           .fontSize(28)
           .fontColor(this.mood.onSurface)
           .width(40)
-          .onClick(() => AppNav.back())
+          .onClick(() => this.page.back())
         Column({ space: 2 }) {
           Text('写给 TA')
             .fontSize(FontSizes.titleLarge)
@@ -148,7 +153,7 @@ struct LetterComposePage {
           mood: this.mood,
           label: this.actionLabel(),
           isEnabled: !this.saving,
-          onTap: () => this.save(),
+          onTap: () => finishAction(this.save()),
         })
       }
       .width('100%')
@@ -167,6 +172,8 @@ struct LetterComposePage {
   }
 
   async save(): Promise<void> {
+    if (this.saving || !this.page.visible) return
+    const epoch = this.page.epoch
     this.saving = true
     this.errorMsg = ''
     try {
@@ -175,11 +182,12 @@ struct LetterComposePage {
         this.unlockOnPartnerBind ? null : this.unlockDate,
         this.unlockOnPartnerBind,
       )
-      AppNav.back()
+      this.page.back(epoch)
     } catch (e) {
+      if (this.page.disposed) return
       this.errorMsg = e instanceof Error ? e.message : '保存失败'
     } finally {
-      this.saving = false
+      if (!this.page.disposed) this.saving = false
     }
   }
 }

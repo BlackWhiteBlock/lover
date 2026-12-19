@@ -19,7 +19,16 @@ const TOKEN_ALIAS = 'lover_session_tokens_v1'
 
 export class TokenStore {
   private _state: AppState = new AppState()
-  private context: common.UIAbilityContext | null = null
+  private context: common.ApplicationContext | null = null
+  private sessionEpoch: number = 0
+  onSessionChanged: (() => void) | null = null
+
+  get epoch(): number { return this.sessionEpoch }
+
+  invalidatePending(): void {
+    this.sessionEpoch++
+    this.onSessionChanged?.()
+  }
 
   get state(): AppState {
     return this._state
@@ -30,9 +39,9 @@ export class TokenStore {
   }
 
   init(context: common.UIAbilityContext): void {
-    this.context = context
-    const migrated = this.removeLegacyPlaintextState(context)
+    this.context = context.getApplicationContext()
     if (this.isSessionRevoked()) {
+      this.removeLegacyPlaintextState(context)
       try {
         this.removeSecureTokens()
         this.markSessionRevoked(false)
@@ -43,6 +52,7 @@ export class TokenStore {
       return
     }
     const secure = this.readSecureTokens()
+    const migrated = this.removeLegacyPlaintextState(context)
     this._state.accessToken = secure?.accessToken ?? migrated?.accessToken ?? null
     this._state.refreshToken = secure?.refreshToken ?? migrated?.refreshToken ?? null
     // Best-effort migration. The legacy plaintext has already been removed.
@@ -66,12 +76,20 @@ export class TokenStore {
   async saveTokens(accessToken: string, refreshToken: string): Promise<void> {
     this.writeSecureTokens(accessToken, refreshToken)
     this.markSessionRevoked(false)
+    this._state = new AppState()
+    this.invalidatePending()
     this.update((s) => {
       s.accessToken = accessToken
       s.refreshToken = refreshToken
       s.sessionReady = false
       return s
     })
+  }
+
+  async rotateTokens(accessToken: string, refreshToken: string): Promise<void> {
+    this.writeSecureTokens(accessToken, refreshToken)
+    this._state.accessToken = accessToken
+    this._state.refreshToken = refreshToken
   }
 
   async clearSession(): Promise<void> {
@@ -84,6 +102,7 @@ export class TokenStore {
     } finally {
       this._state = new AppState()
       this._state.sessionLoaded = true
+      this.invalidatePending()
     }
   }
 
@@ -105,11 +124,21 @@ export class TokenStore {
   private readSecureTokens(): JsonMap | null {
     const query = this.tokenQuery()
     query.set(asset.Tag.RETURN_TYPE, asset.ReturnType.ALL)
+    let result: asset.AssetMap[]
     try {
-      const result = asset.querySync(query)
-      if (result.length === 0) return null
+      result = asset.querySync(query)
+    } catch (error) {
+      if ((error as BusinessError).code === 24000002) return null
+      // 系统服务暂不可用时交给启动页重试，不能误判成退出登录。
+      throw new Error('无法读取登录状态，请稍后重试')
+    }
+    if (result.length === 0) return null
+    try {
       const secret = result[0].get(asset.Tag.SECRET) as Uint8Array
-      return JSON.parse(this.text(secret)) as JsonMap
+      const record = JSON.parse(this.text(secret)) as JsonMap
+      if (typeof record.accessToken !== 'string' || !record.accessToken ||
+        typeof record.refreshToken !== 'string' || !record.refreshToken) return null
+      return record
     } catch (_e) {
       return null
     }
@@ -180,9 +209,9 @@ export class TokenStore {
   private removeLegacyPlaintextState(context: common.UIAbilityContext): JsonMap | null {
     const prefs = preferences.getPreferencesSync(context, { name: PREF_NAME })
     const raw = prefs.getSync(STATE_KEY, '') as string
+    if (!raw) return null
     prefs.deleteSync(STATE_KEY)
     prefs.flushSync()
-    if (!raw) return null
     try {
       const parsed = JSON.parse(raw) as JsonMap
       const result: JsonMap = {}

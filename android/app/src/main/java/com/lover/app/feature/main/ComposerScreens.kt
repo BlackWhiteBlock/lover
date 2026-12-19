@@ -4,9 +4,6 @@ package com.lover.app.feature.main
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import com.lover.app.core.media.PickGalleryImageAndVideoMultiple
-import com.lover.app.core.media.PickGalleryImageOrVideo
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,7 +14,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,10 +29,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
-import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -54,21 +48,20 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import com.lover.app.core.design.LocalMood
 import com.lover.app.core.design.LoverDateField
 import com.lover.app.core.design.SoftTextField
@@ -77,18 +70,19 @@ import com.lover.app.core.media.MediaDraftStore
 import com.lover.app.core.media.MediaPickIdentity
 import com.lover.app.core.media.MediaTakenDateReader
 import com.lover.app.core.media.duplicateMediaNotice
-import com.lover.app.core.media.isLocalVideoUri
-import com.lover.app.core.media.mediaPickIdentity
+import com.lover.app.core.media.mediaResult
 import com.lover.app.core.media.mergeMediaPicks
 import com.lover.app.core.model.AnniversaryType
 import com.lover.app.core.model.LetterType
-import com.lover.app.core.model.MediaAssetPart
 import com.lover.app.core.model.MediaItem
-import com.lover.app.core.model.MediaType
 import com.lover.app.core.model.SameDayMediaHint
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -108,7 +102,7 @@ fun ComposerHost(
     onSaveAnniversary: (String, String, AnniversaryType) -> Unit,
     onSaveLetter: (String, String, LetterType, String?, Boolean) -> Unit,
 ) {
-    BackHandler(onBack = onDismiss)
+    BackHandler(enabled = editor != Editor.MEDIA, onBack = onDismiss)
     Box(
         Modifier
             .fillMaxSize()
@@ -318,169 +312,231 @@ fun MediaComposeScreen(
     onBrowsePartner: (String) -> Unit,
     onIssue: (String) -> Unit,
     onNotice: (String) -> Unit = onIssue,
-) {
+): Unit = key(userId, draftStore) {
     var caption by remember { mutableStateOf("") }
     var date by remember { mutableStateOf(LocalDate.now().toString()) }
-    var uris by remember { mutableStateOf(initialUris) }
-    var identities by remember { mutableStateOf(List(initialUris.size) { MediaPickIdentity() }) }
+    var uris by remember { mutableStateOf(initialUris.distinct().take(ComposerMaxMediaPick)) }
+    var identities by remember { mutableStateOf(List(uris.size) { MediaPickIdentity() }) }
     var previewIndex by remember { mutableStateOf<Int?>(null) }
     var resumed by remember { mutableStateOf(false) }
     var ready by remember { mutableStateOf(false) }
+    var loadAttempt by remember { mutableStateOf(0) }
+    var loadFailed by remember { mutableStateOf(false) }
+    var merging by remember { mutableStateOf(false) }
+    var dateEdited by remember { mutableStateOf(false) }
     var publishing by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
     var confirmAbandon by remember { mutableStateOf(false) }
     var sameDay by remember { mutableStateOf<SameDayPrompt?>(null) }
-    var skipSameDay by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
     var flagged by remember { mutableStateOf(setOf<Int>()) }
+    var duplicateKeys by remember { mutableStateOf(setOf<String>()) }
+    var duplicateFlashToken by remember { mutableStateOf(0) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val remaining = (ComposerMaxMediaPick - uris.size).coerceAtLeast(0)
     val hasContent = caption.isNotBlank() || uris.isNotEmpty()
+    val writes = remember { Mutex() }
+    var persisted by remember { mutableStateOf<MediaDraftStore.Draft?>(null) }
+    var localCopy by remember { mutableStateOf<MediaDraftStore.Draft?>(null) }
+    fun editable() = ready && !closing && !publishing && !merging
+    fun snapshot() = MediaDraftStore.Draft(caption, date, uris, identities)
+    // 等待自动保存结束期间，外部相册地址可能已被成功复制。提交、退出复用这份文件。
+    fun localMedia(input: MediaDraftStore.Draft): MediaDraftStore.Draft {
+        val copy = localCopy ?: return input
+        val source = persisted ?: return input
+        return if (source.uris == input.uris && source.identities == input.identities) copy else input
+    }
+    fun report(message: String) {
+        errorText = message
+        onIssue(message)
+    }
 
-    LaunchedEffect(userId) {
-        val draft = withContext(Dispatchers.IO) { draftStore.load(userId) }
+    LaunchedEffect(loadAttempt) {
+        loadFailed = false
+        val draft = mediaResult {
+            withContext(Dispatchers.IO) { draftStore.load(userId) }
+        }.getOrElse {
+            loadFailed = true
+            return@LaunchedEffect
+        }
+        if (closing) return@LaunchedEffect
         if (draft != null) {
             caption = draft.caption
             if (draft.date.isNotBlank()) date = draft.date
             uris = draft.uris
             identities = draft.identities
             resumed = true
-        } else if (initialUris.isNotEmpty()) {
-            uris = initialUris
-            identities = initialUris.map { MediaPickIdentity() }
+            dateEdited = draft.date.isNotBlank()
         }
+        if (draft != null || initialUris.isEmpty()) persisted = snapshot()
         ready = true
     }
-    LaunchedEffect(caption, date, uris, identities, ready, closing) {
-        if (!ready || closing || publishing) return@LaunchedEffect
-        val saved = withContext(Dispatchers.IO) { draftStore.save(userId, caption, date, uris, identities) }
-        if (saved != null) {
-            val next = saved.uris.map { it.toString() }
-            if (next != uris.map { it.toString() }) uris = saved.uris
-            if (saved.identities != identities) identities = saved.identities
+
+    suspend fun save(input: MediaDraftStore.Draft): MediaDraftStore.Draft? {
+        val media = localMedia(input)
+        return withContext(Dispatchers.IO) {
+            draftStore.save(userId, input.caption, input.date, media.uris, media.identities)
         }
     }
 
-    fun leave() {
-        if (publishing || closing) return
+    // 只让一个写入者工作；复制期间的新输入合并为最新快照，不取消正在执行的阻塞 IO。
+    LaunchedEffect(Unit) {
+        snapshotFlow { if (editable()) snapshot() else null }.conflate().collect { input ->
+            if (input == null || input == persisted) return@collect
+            delay(250)
+            writes.withLock {
+                if (!editable() || snapshot() != input) return@withLock
+                mediaResult { save(input) }.onSuccess { saved ->
+                    persisted = input
+                    localCopy = saved
+                    if (saved != null && editable() && uris == input.uris && identities == input.identities) {
+                        uris = saved.uris
+                        identities = saved.identities
+                        persisted = input.copy(uris = saved.uris, identities = saved.identities)
+                    }
+                }.onFailure {
+                    if (editable() && snapshot() == input) report("草稿未能保存，请检查存储空间或重新选择媒体")
+                }
+            }
+        }
+    }
+
+    fun leave(discard: Boolean = false, partnerId: String? = null) {
+        if (publishing || closing || merging) return
         closing = true
-        scope.launch {
-            withContext(Dispatchers.IO) { draftStore.save(userId, caption, date, uris, identities) }
+        if (!ready && !discard) {
             onClose()
+            return
         }
-    }
-
-    fun prefillDateFromFirst(selected: List<Uri>) {
-        val first = selected.firstOrNull() ?: return
+        val input = snapshot()
         scope.launch {
-            val taken = withContext(Dispatchers.IO) {
-                MediaTakenDateReader.readLocalDate(context, first)
-            } ?: return@launch
-            date = taken.toString()
+            mediaResult {
+                writes.withLock {
+                    if (discard) {
+                        withContext(Dispatchers.IO) { draftStore.discard(userId) }
+                    } else if (input != persisted) {
+                        save(input)
+                    }
+                }
+            }.onSuccess {
+                if (partnerId != null) onBrowsePartner(partnerId)
+                onClose()
+            }.onFailure {
+                closing = false
+                report(if (discard) "未能放弃草稿，请重试" else "未能保存草稿，请检查存储空间或重新选择媒体后再试")
+            }
         }
     }
 
     fun mergePicked(more: List<Uri>) {
-        if (more.isEmpty() || publishing) return
+        if (more.isEmpty() || !editable()) return
+        merging = true
         val wasEmpty = uris.isEmpty()
         val snapshotUris = uris
         val snapshotIdentities = identities
         scope.launch {
-            val merged = withContext(Dispatchers.IO) {
-                mergeMediaPicks(context, snapshotUris, snapshotIdentities, more, ComposerMaxMediaPick)
+            try {
+                val result = mediaResult {
+                    withContext(Dispatchers.IO) {
+                        val merged = mergeMediaPicks(context, snapshotUris, snapshotIdentities, more, ComposerMaxMediaPick)
+                        val taken = if (wasEmpty) merged.uris.firstOrNull()?.let { first ->
+                            mediaResult { MediaTakenDateReader.readLocalDate(context, first) }.getOrNull()
+                        } else null
+                        merged to taken
+                    }
+                }
+                if (closing || publishing || uris != snapshotUris || identities != snapshotIdentities) return@launch
+                result.onSuccess { (merged, taken) ->
+                    uris = merged.uris
+                    identities = merged.identities
+                    errorText = null
+                    flagged = emptySet()
+                    if (merged.duplicateUris.isNotEmpty()) {
+                        duplicateKeys = merged.duplicateUris.map { MediaDraftCell.Local(it).key }.toSet()
+                        duplicateFlashToken += 1
+                    }
+                    duplicateMediaNotice(merged.skipped)?.let(onNotice)
+                    if (taken != null && !dateEdited) date = taken.toString()
+                }.onFailure { report("无法读取所选照片或视频，请重新选择") }
+            } finally {
+                merging = false
             }
-            uris = merged.uris
-            identities = merged.identities
-            errorText = null
-            flagged = emptySet()
-            duplicateMediaNotice(merged.skipped)?.let(onNotice)
-            if (wasEmpty) prefillDateFromFirst(merged.uris)
         }
     }
 
-    fun publish() {
-        if (publishing || uris.isEmpty()) return
+    fun publish(forceNew: Boolean = false) {
+        if (!editable() || uris.isEmpty()) return
         publishing = true
         errorText = null
         flagged = emptySet()
-        val snapshotUris = uris
-        val snapshotCaption = caption
-        val snapshotDate = date
+        val input = snapshot()
         scope.launch {
-            val problems = withContext(Dispatchers.IO) {
-                snapshotUris.mapIndexedNotNull { index, uri -> onCheck(uri)?.let { index to it } }
-            }
-            if (problems.isNotEmpty()) {
-                flagged = problems
-                    .filter { (_, message) -> message.contains("不能超过") }
-                    .map { it.first }
-                    .toSet()
-                val summary = mediaProblemSummary(problems.map { it.second })
-                errorText = summary
-                onIssue(summary)
-                publishing = false
-                return@launch
-            }
-            val forceNew = skipSameDay
-            skipSameDay = false
-            if (linked && !forceNew) {
-                val hits = withContext(Dispatchers.IO) {
-                    runCatching { onLookupSameDay(snapshotDate) }.getOrDefault(emptyList())
+            try {
+                mediaResult {
+                    writes.withLock {
+                        if (snapshot() != input) return@withLock
+                        val selected = localMedia(input).uris
+                        val problems = withContext(Dispatchers.IO) {
+                            selected.mapIndexedNotNull { index, uri -> onCheck(uri)?.let { index to it } }
+                        }
+                        if (problems.isNotEmpty()) {
+                            flagged = problems.filter { it.second.contains("不能超过") }.map { it.first }.toSet()
+                            report(mediaProblemSummary(problems.map { it.second }))
+                            return@withLock
+                        }
+                        if (linked && !forceNew) {
+                            val hits = withContext(Dispatchers.IO) {
+                                mediaResult { onLookupSameDay(input.date) }.getOrDefault(emptyList())
+                            }
+                            val first = hits.firstOrNull { it.id.isNotBlank() }
+                            if (first != null) {
+                                sameDay = SameDayPrompt(first.id, first.caption, hits.size)
+                                return@withLock
+                            }
+                        }
+                        if (snapshot() != input) return@withLock
+                        withContext(Dispatchers.IO) { onPublish(selected, input.caption, input.date) }
+                        closing = true
+                        onClose()
+                    }
+                }.onFailure {
+                    report(it.message?.takeIf(String::isNotBlank) ?: "上传失败，请重试")
                 }
-                val first = hits.firstOrNull { it.id.isNotBlank() }
-                if (first != null) {
-                    sameDay = SameDayPrompt(first.id, first.caption, hits.size)
-                    publishing = false
-                    return@launch
-                }
-            }
-            val failure = withContext(Dispatchers.IO) {
-                runCatching { onPublish(snapshotUris, snapshotCaption, snapshotDate) }.exceptionOrNull()
-            }
-            if (failure != null) {
-                val message = failure.message ?: "上传失败"
-                errorText = message
-                onIssue(message)
+            } finally {
                 publishing = false
-                return@launch
             }
-            closing = true
-            onClose()
         }
     }
 
-    val pickMultiple = rememberLauncherForActivityResult(
-        PickGalleryImageAndVideoMultiple(ComposerMaxMediaPick),
-    ) { more -> mergePicked(more) }
-    val pickSingle = rememberLauncherForActivityResult(PickGalleryImageOrVideo()) { uri ->
-        if (uri != null) mergePicked(listOf(uri))
-    }
+    val pick = if (ready) rememberMediaPicker(remaining, ::report, ::mergePicked) else null
     fun launchPick() {
-        if (remaining <= 0 || publishing) return
-        if (remaining == 1) pickSingle.launch(Unit) else pickMultiple.launch(Unit)
+        if (editable()) pick?.invoke()
     }
 
     BackHandler(enabled = sameDay != null) { sameDay = null }
     BackHandler(enabled = confirmAbandon) { confirmAbandon = false }
-    BackHandler(enabled = sameDay == null && !confirmAbandon, onBack = ::leave)
+    BackHandler(enabled = sameDay == null && !confirmAbandon) { leave() }
 
     val mood = LocalMood.current
     ComposerScaffold(
         title = if (mood.solo) "存下这一刻的时光" else "存下这些属于我们的时光",
         subtitle = when {
+            loadFailed -> "草稿恢复失败"
+            !ready -> "正在读取草稿…"
+            merging -> "正在读取所选照片或视频…"
             resumed && hasContent -> "继续上次未完成的时光"
             uris.isEmpty() -> "添加照片或视频"
             else -> "已选 ${uris.size} 项 · 点击预览 · 长按排序"
         },
-        onClose = ::leave,
-        actionEnabled = uris.isNotEmpty() && !publishing,
-        actionLabel = if (publishing) "上传中…" else "存下这段时光",
-        onAction = ::publish,
+        onClose = { leave() },
+        actionEnabled = uris.isNotEmpty() && editable(),
+        actionLabel = if (publishing) "上传中…" else if (closing) "处理中…" else "存下这段时光",
+        onAction = { publish() },
         showTopAction = false,
         secondaryLabel = "放弃",
-        onSecondary = { confirmAbandon = true },
-        secondaryEnabled = !publishing,
+        onSecondary = { if (editable() || loadFailed) confirmAbandon = true },
+        secondaryEnabled = editable() || (loadFailed && !closing),
     ) { padding ->
         Column(
             Modifier
@@ -491,9 +547,17 @@ fun MediaComposeScreen(
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
+            if (!ready) {
+                if (loadFailed) {
+                    Text("暂时无法读取草稿，原文件已保留。", color = mood.stone)
+                    TextButton(onClick = { loadAttempt++ }) { Text("重试") }
+                }
+                return@Column
+            }
             if (uris.isEmpty()) {
                 Surface(
                     onClick = ::launchPick,
+                    enabled = editable(),
                     shape = RoundedCornerShape(28.dp),
                     color = LocalMood.current.softSurface,
                     border = BorderStroke(1.dp, LocalMood.current.softOutline),
@@ -519,23 +583,27 @@ fun MediaComposeScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ReorderableMediaDraftGrid(
                         cells = uris.map { MediaDraftCell.Local(it) },
-                        canReorder = uris.size > 1 && !publishing,
+                        canReorder = uris.size > 1 && editable(),
                         onReorder = { from, to ->
+                            if (!editable() || from !in uris.indices || to !in uris.indices) return@ReorderableMediaDraftGrid
                             uris = uris.toMutableList().apply { add(to, removeAt(from)) }
                             if (from in identities.indices && to in identities.indices) {
                                 identities = identities.toMutableList().apply { add(to, removeAt(from)) }
                             }
                             flagged = emptySet()
                         },
-                        onPreview = { previewIndex = it },
-                        canRemoveAt = { !publishing },
+                        onPreview = { if (editable() && it in uris.indices) previewIndex = it },
+                        canRemoveAt = { editable() && it in uris.indices },
                         onRemoveAt = { index ->
+                            if (!editable() || index !in uris.indices) return@ReorderableMediaDraftGrid
                             uris = uris.toMutableList().also { it.removeAt(index) }
                             identities = identities.toMutableList().also { if (index in it.indices) it.removeAt(index) }
                             flagged = emptySet()
                             errorText = null
                         },
                         flagged = flagged,
+                        duplicateKeys = duplicateKeys,
+                        duplicateFlashToken = duplicateFlashToken,
                     )
                     Text(
                         "长按拖动可调整顺序",
@@ -546,6 +614,7 @@ fun MediaComposeScreen(
                 if (remaining > 0) {
                     TextButton(
                         onClick = ::launchPick,
+                        enabled = editable(),
                         colors = ButtonDefaults.textButtonColors(contentColor = LocalMood.current.soft),
                     ) {
                         Icon(Icons.Rounded.AddPhotoAlternate, null, modifier = Modifier.size(18.dp))
@@ -557,7 +626,9 @@ fun MediaComposeScreen(
 
             SoftTextField(
                 value = caption,
+                enabled = !closing && !publishing,
                 onValueChange = {
+                    if (closing || publishing) return@SoftTextField
                     caption = it.take(200)
                     errorText = null
                 },
@@ -569,7 +640,12 @@ fun MediaComposeScreen(
             )
             LoverDateField(
                 value = date,
-                onValueChange = { date = it },
+                onValueChange = {
+                    if (!publishing && !closing) {
+                        dateEdited = true
+                        date = it
+                    }
+                },
                 label = "记录日期",
                 maxDate = LocalDate.now(),
                 modifier = Modifier.fillMaxWidth(),
@@ -589,11 +665,7 @@ fun MediaComposeScreen(
             confirmButton = {
                 TextButton(onClick = {
                     confirmAbandon = false
-                    closing = true
-                    scope.launch {
-                        withContext(Dispatchers.IO) { draftStore.discard(userId) }
-                        onClose()
-                    }
+                    leave(discard = true)
                 }) { Text("放弃", color = Color(0xFFE25C5C)) }
             },
             dismissButton = {
@@ -636,14 +708,8 @@ fun MediaComposeScreen(
                     )
                     Surface(
                         onClick = {
-                            val id = prompt.id
                             sameDay = null
-                            closing = true
-                            scope.launch {
-                                withContext(Dispatchers.IO) { draftStore.save(userId, caption, date, uris, identities) }
-                                onBrowsePartner(id)
-                                onClose()
-                            }
+                            leave(partnerId = prompt.id)
                         },
                         shape = RoundedCornerShape(22.dp),
                         color = mood.accent,
@@ -656,8 +722,7 @@ fun MediaComposeScreen(
                     Surface(
                         onClick = {
                             sameDay = null
-                            skipSameDay = true
-                            publish()
+                            publish(forceNew = true)
                         },
                         shape = RoundedCornerShape(22.dp),
                         color = mood.blush,
@@ -678,20 +743,10 @@ fun MediaComposeScreen(
         }
     }
 
-    previewIndex?.let { index ->
-        val assets = uris.mapIndexed { i, uri ->
-            val isVideo = isLocalVideoUri(context, uri)
-            MediaAssetPart(
-                id = "local-$i",
-                type = if (isVideo) MediaType.VIDEO else MediaType.IMAGE,
-                assetId = "local-$i",
-                url = uri.toString(),
-                sortOrder = i,
-            )
-        }
+    previewIndex?.takeIf { it in uris.indices }?.let { index ->
         MediaPreviewDialog(
-            assets = assets,
-            initialIndex = index.coerceIn(0, assets.lastIndex),
+            assets = mediaPreviewAssets(context, uris.map { MediaDraftCell.Local(it) }),
+            initialIndex = index,
             caption = caption,
             mediaDate = date,
             onDismiss = { previewIndex = null },
@@ -711,7 +766,7 @@ fun MediaEditScreen(
     ) -> Unit,
     onDelete: () -> Unit,
     onNotice: (String) -> Unit = {},
-) {
+): Unit = key(item.id, currentUserId) {
     val isOwner = !currentUserId.isNullOrBlank() && item.uploaderId == currentUserId
     // 照片、日期双方都能改。删除整条只有创建者可以；未完成的去哪玩草稿双方都能删。
     val canEditMedia = true
@@ -724,8 +779,8 @@ fun MediaEditScreen(
     var cells by remember(item.id) { mutableStateOf(initialCells) }
     var previewIndex by remember { mutableStateOf<Int?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var submitted by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val totalCount = cells.size
     val remaining = (ComposerMaxMediaPick - totalCount).coerceAtLeast(0)
     val mediaDirty = cells.map { it.key } != initialCells.map { it.key }
@@ -733,41 +788,27 @@ fun MediaEditScreen(
         || (canEditMedia && date != item.mediaDate)
         || mediaDirty
 
-    val pickMultiple = rememberLauncherForActivityResult(
-        PickGalleryImageAndVideoMultiple(ComposerMaxMediaPick),
-    ) { more ->
-        if (more.isEmpty() || !canEditMedia) return@rememberLauncherForActivityResult
-        val snapshot = cells
-        scope.launch {
-            val merged = withContext(Dispatchers.IO) {
-                mergeLocalMediaCells(context, snapshot, more, ComposerMaxMediaPick)
-            }
-            cells = merged.first
-            duplicateMediaNotice(merged.second)?.let(onNotice)
+    val picker = rememberMediaCellPicker(
+        cells = cells,
+        enabled = { canEditMedia && !submitted && !confirmDelete },
+        onChange = { cells = it },
+        onNotice = onNotice,
+    )
+    val editable = !submitted && !picker.merging
+    fun submit(action: () -> Unit) {
+        if (submitted || picker.merging) return
+        submitted = true
+        mediaResult(action).onFailure {
+            submitted = false
+            onNotice(it.message ?: "操作失败，请重试")
         }
-    }
-    val pickSingle = rememberLauncherForActivityResult(PickGalleryImageOrVideo()) { uri ->
-        if (uri != null && remaining > 0 && canEditMedia) {
-            val snapshot = cells
-            scope.launch {
-                val merged = withContext(Dispatchers.IO) {
-                    mergeLocalMediaCells(context, snapshot, listOf(uri), ComposerMaxMediaPick)
-                }
-                cells = merged.first
-                duplicateMediaNotice(merged.second)?.let(onNotice)
-            }
-        }
-    }
-    fun openPicker() {
-        if (!canEditMedia || remaining <= 0) return
-        if (remaining == 1) pickSingle.launch(Unit) else pickMultiple.launch(Unit)
     }
 
     ComposerScaffold(
         title = "编辑时光",
-        subtitle = if (canEditMedia) "可修改描述与媒体 · 长按拖动排序" else "仅可修改文字描述",
+        subtitle = if (picker.merging) "正在读取所选照片或视频…" else "可修改描述与媒体 · 长按拖动排序",
         onClose = onClose,
-        actionEnabled = dirty && totalCount > 0,
+        actionEnabled = editable && dirty && totalCount > 0,
         actionLabel = "保存",
         onAction = {
             val order = if (canEditMedia && mediaDirty) {
@@ -782,11 +823,9 @@ fun MediaEditScreen(
             } else {
                 null
             }
-            onSave(
-                caption,
-                if (canEditMedia && date != item.mediaDate) date else null,
-                order,
-            )
+            if (cells.isNotEmpty()) submit {
+                onSave(caption, if (canEditMedia && date != item.mediaDate) date else null, order)
+            }
         },
         showTopAction = false,
     ) { padding ->
@@ -805,21 +844,25 @@ fun MediaEditScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ReorderableMediaDraftGrid(
                         cells = cells,
-                        canReorder = canEditMedia && cells.size > 1,
+                        canReorder = editable && canEditMedia && cells.size > 1,
                         onReorder = { from, to ->
+                            if (!editable || from !in cells.indices || to !in cells.indices) return@ReorderableMediaDraftGrid
                             cells = cells.toMutableList().apply { add(to, removeAt(from)) }
                         },
-                        onPreview = { previewIndex = it },
+                        onPreview = { if (editable && it in cells.indices) previewIndex = it },
                         canRemoveAt = { index ->
-                            when (val cell = cells.getOrNull(index)) {
-                                is MediaDraftCell.Remote -> canEditMedia && totalCount > 1
+                            editable && when (cells.getOrNull(index)) {
+                                is MediaDraftCell.Remote -> canEditMedia && cells.size > 1
                                 is MediaDraftCell.Local -> true
                                 null -> false
                             }
                         },
                         onRemoveAt = { index ->
+                            if (!editable || index !in cells.indices) return@ReorderableMediaDraftGrid
                             cells = cells.toMutableList().also { it.removeAt(index) }
                         },
+                        duplicateKeys = picker.duplicateKeys,
+                        duplicateFlashToken = picker.duplicateFlashToken,
                     )
                     if (canEditMedia && cells.size > 1) {
                         Text(
@@ -832,7 +875,8 @@ fun MediaEditScreen(
             }
             if (canEditMedia && remaining > 0) {
                 TextButton(
-                    onClick = ::openPicker,
+                    onClick = picker.launch,
+                    enabled = editable,
                     colors = ButtonDefaults.textButtonColors(contentColor = LocalMood.current.soft),
                 ) {
                     Icon(Icons.Rounded.AddPhotoAlternate, null, modifier = Modifier.size(18.dp))
@@ -878,6 +922,7 @@ fun MediaEditScreen(
             if (canDelete) {
                 OutlinedButton(
                     onClick = { confirmDelete = true },
+                    enabled = editable,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(22.dp),
                     colors = ButtonDefaults.outlinedButtonColors(
@@ -890,28 +935,10 @@ fun MediaEditScreen(
         }
     }
 
-    previewIndex?.let { index ->
-        val previewAssets = cells.mapIndexed { i, cell ->
-            when (cell) {
-                is MediaDraftCell.Remote -> cell.part.copy(
-                    url = cell.part.url.ifBlank { cell.part.previewUrl },
-                    sortOrder = i,
-                )
-                is MediaDraftCell.Local -> {
-                    val isVideo = isLocalVideoUri(context, cell.uri)
-                    MediaAssetPart(
-                        id = "new-$i",
-                        type = if (isVideo) MediaType.VIDEO else MediaType.IMAGE,
-                        assetId = "new-$i",
-                        url = cell.uri.toString(),
-                        sortOrder = i,
-                    )
-                }
-            }
-        }
+    previewIndex?.takeIf { it in cells.indices }?.let { index ->
         MediaPreviewDialog(
-            assets = previewAssets,
-            initialIndex = index.coerceIn(0, previewAssets.lastIndex.coerceAtLeast(0)),
+            assets = mediaPreviewAssets(context, cells),
+            initialIndex = index,
             caption = caption,
             mediaDate = date,
             onDismiss = { previewIndex = null },
@@ -929,7 +956,7 @@ fun MediaEditScreen(
                 TextButton(
                     onClick = {
                         confirmDelete = false
-                        onDelete()
+                        submit(onDelete)
                     },
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                 ) { Text("删除") }
@@ -1180,7 +1207,7 @@ fun LetterComposeScreen(
             )
             SoftTextField(
                 value = content,
-                onValueChange = { content = it },
+                onValueChange = { content = it.take(20_000) },
                 label = "想对 TA 说的话",
                 placeholder = "写下此刻的心意…",
                 singleLine = false,

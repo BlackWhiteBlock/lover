@@ -72,20 +72,66 @@ class ToastOption {
   }
 }
 
+/** 仅用于错误已由 VM 通知条或页面处理的事件入口。void 本身不会消费 rejection。 */
+export function finishAction(action: Promise<void>): void {
+  action.catch(() => {})
+}
+
+/** 页面被覆盖后，即使再回到栈顶也不能执行上一次显示期间的返回操作。 */
+export class PageScope {
+  visible: boolean = false
+  disposed: boolean = false
+  epoch: number = 0
+
+  show(): void {
+    this.visible = true
+  }
+
+  hide(): void {
+    this.visible = false
+    this.epoch++
+  }
+
+  dispose(): void {
+    this.hide()
+    this.disposed = true
+  }
+
+  current(epoch: number): boolean {
+    return this.visible && !this.disposed && this.epoch === epoch
+  }
+
+  back(epoch?: number): void {
+    if (this.current(epoch ?? this.epoch)) {
+      this.hide()
+      if (!AppNav.tryBack()) this.show()
+    }
+  }
+}
+
 export class AppNav {
-  static replace(url: string, params?: Object): void {
-    if (params) {
-      router.replaceUrl(new RouterJumpOptions(url, params))
-    } else {
-      router.replaceUrl(new RouterJumpOptions(url))
+  static async replaceChecked(url: string, params?: Object): Promise<boolean> {
+    try {
+      await router.replaceUrl(new RouterJumpOptions(url, params))
+      return true
+    } catch (_e) {
+      return false
     }
   }
 
+  static replace(url: string, params?: Object): void {
+    finishAction(AppNav.replaceChecked(url, params).then((ok: boolean) => {
+      if (!ok) AppDialog.toast('打开页面失败，请重试')
+    }))
+  }
+
   static push(url: string, params?: Object): void {
-    if (params) {
-      router.pushUrl(new RouterJumpOptions(url, params))
-    } else {
-      router.pushUrl(new RouterJumpOptions(url))
+    try {
+      router.pushUrl(new RouterJumpOptions(url, params)).catch(() => {
+        AppDialog.toast('打开页面失败，请重试')
+      })
+    } catch (_e) {
+      AppDialog.toast('打开页面失败，请重试')
     }
   }
 
@@ -114,7 +160,17 @@ export class AppNav {
   }
 
   static back(): void {
-    router.back()
+    AppNav.tryBack()
+  }
+
+  static tryBack(): boolean {
+    try {
+      router.back()
+      return true
+    } catch (_e) {
+      AppDialog.toast('返回失败，请重试')
+      return false
+    }
   }
 
   static params<T extends Object>(): T | undefined {
@@ -150,7 +206,7 @@ export class AppDialog {
   }
 
   static notice(title: string, message: string, buttonText: string = '知道了'): void {
-    AppDialog.showNotice(title, message, buttonText)
+    finishAction(AppDialog.showNotice(title, message, buttonText))
   }
 
   private static async showNotice(title: string, message: string, buttonText: string): Promise<void> {

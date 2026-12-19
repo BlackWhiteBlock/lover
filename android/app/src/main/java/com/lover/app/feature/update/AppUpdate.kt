@@ -41,7 +41,9 @@ import com.lover.app.core.design.LocalMood
 import com.lover.app.core.network.OkHttpClients
 import java.io.File
 import java.security.MessageDigest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -76,7 +78,7 @@ fun AppUpdateHost() {
     var busy by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        val found = runCatching { fetchOffer() }.getOrNull() ?: return@LaunchedEffect
+        val found = fetchOfferOrNull() ?: return@LaunchedEffect
         if (!found.force && found.versionCode == UpdatePrompt.dismissedCode) return@LaunchedEffect
         offer = found
         visible = true
@@ -147,7 +149,7 @@ fun AppUpdateHost() {
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (!current.force && progress < 0) {
+                if (!current.force && !busy) {
                     TextButton(onClick = {
                         UpdatePrompt.dismissedCode = current.versionCode
                         visible = false
@@ -159,34 +161,41 @@ fun AppUpdateHost() {
                 TextButton(
                     enabled = !busy,
                     onClick = {
+                        if (busy) return@TextButton
+                        busy = true
                         scope.launch {
-                            busy = true
                             error = ""
-                            val ready = downloaded
-                            if (ready != null) {
-                                error = installOrAsk(context, ready).orEmpty()
+                            var launchError = "无法打开安装程序或安装权限设置，请检查后重试"
+                            try {
+                                val ready = downloaded
+                                if (ready != null && ready.isFile) {
+                                    error = installOrAsk(context, ready).orEmpty()
+                                    return@launch
+                                }
+                                downloaded = null
+                                val latest = fetchOfferOrNull() ?: current
+                                if (latest.downloadUrl.isBlank()) {
+                                    launchError = "无法打开应用商店，请稍后重试"
+                                    openStore(context, latest.storeUrl)
+                                    if (!current.force && !latest.force) visible = false
+                                    return@launch
+                                }
+                                progress = 0
+                                val file = downloadPackage(context, latest) { progress = it }
+                                downloaded = file
+                                error = installOrAsk(context, file).orEmpty()
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                error = if (progress >= 0 && downloaded == null) {
+                                    failure.message ?: "下载失败，请稍后再试"
+                                } else {
+                                    launchError
+                                }
+                            } finally {
+                                progress = -1
                                 busy = false
-                                return@launch
                             }
-                            val latest = runCatching { fetchOffer() }.getOrNull() ?: current
-                            if (latest.downloadUrl.isBlank()) {
-                                openStore(context, latest.storeUrl)
-                                busy = false
-                                if (!latest.force) visible = false
-                                return@launch
-                            }
-                            progress = 0
-                            val file = runCatching {
-                                downloadPackage(context, latest) { progress = it }
-                            }
-                            progress = -1
-                            file.onSuccess {
-                                downloaded = it
-                                error = installOrAsk(context, it).orEmpty()
-                            }.onFailure {
-                                error = it.message ?: "下载失败，请稍后再试"
-                            }
-                            busy = false
                         }
                     },
                 ) {
@@ -195,6 +204,14 @@ fun AppUpdateHost() {
             }
         }
     }
+}
+
+private suspend fun fetchOfferOrNull(): AppOffer? = try {
+    fetchOffer()
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (_: Exception) {
+    null
 }
 
 private suspend fun fetchOffer(): AppOffer? = withContext(Dispatchers.IO) {
@@ -224,35 +241,28 @@ private suspend fun downloadPackage(context: Context, offer: AppOffer, onProgres
         val client = OkHttpClients.mediaBuilder()
             .readTimeout(5, java.util.concurrent.TimeUnit.MINUTES)
             .build()
-        val response = client.newCall(Request.Builder().url(offer.downloadUrl).build()).execute()
-        if (!response.isSuccessful) {
-            response.close()
-            error("下载失败")
-        }
-        val body = response.body ?: error("下载失败")
         val dir = File(context.cacheDir, "update").apply { mkdirs() }
         val file = File(dir, "lover-update.apk")
         val digest = MessageDigest.getInstance("SHA-256")
         var read = 0L
-        body.byteStream().use { input ->
+        client.newCall(Request.Builder().url(offer.downloadUrl).build()).execute().use { response ->
+            if (!response.isSuccessful) error("下载失败")
+            val body = response.body ?: error("下载失败")
+            val input = body.byteStream()
+            val total = offer.fileSize.takeIf { it > 0 } ?: body.contentLength()
             file.outputStream().use { output ->
                 val buffer = ByteArray(16 * 1024)
                 while (true) {
+                    ensureActive()
                     val count = input.read(buffer)
                     if (count < 0) break
                     output.write(buffer, 0, count)
                     digest.update(buffer, 0, count)
                     read += count
-                    val total = when {
-                        offer.fileSize > 0 -> offer.fileSize
-                        body.contentLength() > 0 -> body.contentLength()
-                        else -> 0L
-                    }
                     if (total > 0) onProgress((read * 100 / total).toInt().coerceIn(0, 99))
                 }
             }
         }
-        response.close()
         val actual = digest.digest().joinToString("") { "%02x".format(it) }
         if (!actual.equals(offer.sha256, ignoreCase = true)) {
             file.delete()
@@ -282,6 +292,7 @@ private fun installOrAsk(context: Context, file: File): String? {
 }
 
 private fun openStore(context: Context, url: String) {
-    if (!url.startsWith("https://")) return
-    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    val uri = Uri.parse(url)
+    require(uri.scheme == "https" && !uri.host.isNullOrBlank())
+    context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }

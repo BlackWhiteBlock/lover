@@ -3,6 +3,7 @@
  */
 import { image } from '@kit.ImageKit'
 import { fileIo as fs } from '@kit.CoreFileKit'
+import { writeNewFile } from './MediaFileAccess'
 
 export class ImageNormalizer {
   private static readonly QINIU_SYNC: number = 20 * 1024 * 1024
@@ -10,14 +11,11 @@ export class ImageNormalizer {
   private static readonly SIDE_MAX: number = 30_000
 
   static async fit(path: string): Promise<string> {
-    if (path.length === 0 || !fs.accessSync(path)) {
-      return path
-    }
-    const size = fs.statSync(path).size
+    const size = (await fs.stat(path)).size
     let file: fs.File | null = null
     let source: image.ImageSource | null = null
     try {
-      file = fs.openSync(path, fs.OpenMode.READ_ONLY)
+      file = await fs.open(path, fs.OpenMode.READ_ONLY)
       source = image.createImageSource(file.fd)
       const info = await source.getImageInfo()
       const width = info.size.width
@@ -30,21 +28,21 @@ export class ImageNormalizer {
         return path
       }
       const dest = `${path}.fitted.jpg`
-      ImageNormalizer.write(dest, jpeg)
+      await writeNewFile(dest, jpeg)
       return dest
     } catch (_e) {
       return path
     } finally {
       if (source !== null) {
         try {
-          source.release()
+          await source.release()
         } catch (_e) {
           // ignore
         }
       }
       if (file !== null) {
         try {
-          fs.closeSync(file)
+          await fs.close(file)
         } catch (_e) {
           // ignore
         }
@@ -85,7 +83,7 @@ export class ImageNormalizer {
       } catch (_e) {
         return new ArrayBuffer(0)
       } finally {
-        packer.release()
+        try { await packer.release() } catch (_e) {}
         try {
           await pixel.release()
         } catch (_e) {
@@ -125,15 +123,4 @@ export class ImageNormalizer {
     }
   }
 
-  private static write(path: string, bytes: ArrayBuffer): void {
-    let out: fs.File | null = null
-    try {
-      out = fs.openSync(path, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC)
-      fs.writeSync(out.fd, bytes)
-    } finally {
-      if (out !== null) {
-        fs.closeSync(out)
-      }
-    }
-  }
 }

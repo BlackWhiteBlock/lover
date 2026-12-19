@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lover.app.core.data.AppRepository
+import com.lover.app.core.media.mediaResult
 import com.lover.app.core.model.MediaItem
 import com.lover.app.core.model.OutingCompleteResult
 import com.lover.app.core.model.OutingPlace
@@ -11,6 +12,9 @@ import com.lover.app.core.model.PendingOutingMemory
 import com.lover.app.core.notice.NoticeStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -40,22 +44,29 @@ class OutingViewModel @Inject constructor(
     private val _busy = MutableStateFlow(false)
     val busy = _busy.asStateFlow()
 
-    fun loadMedia(id: String, onLoaded: (MediaItem) -> Unit) {
-        viewModelScope.launch {
-            runCatching { repository.loadMedia(id) }
-                .onSuccess(onLoaded)
-                .onFailure { noticeStore.error(it.message ?: "时光加载失败") }
-        }
+    /** 由页面的 LaunchedEffect 持有请求，离开或切换补记时取消。 */
+    suspend fun loadMedia(id: String): MediaItem {
+        require(id.isNotBlank()) { "缺少时光编号" }
+        val epoch = data.value.sessionEpoch
+        val item = repository.loadMedia(id)
+        checkSession(epoch)
+        check(item.id == id) { "时光详情与当前记录不匹配" }
+        return item
+    }
+
+    private suspend fun checkSession(epoch: Long) {
+        currentCoroutineContext().ensureActive()
+        if (data.value.sessionEpoch != epoch) throw CancellationException("会话已切换")
     }
 
     fun load() {
         viewModelScope.launch {
-            runCatching { repository.refreshOutingState() }
-            runCatching { _categories.value = repository.outingPlaceCategories() }
-            runCatching { _cities.value = repository.outingCities() }
-            runCatching { _visited.value = repository.visitedOutingPlaces().toSet() }
-            runCatching { _favorites.value = repository.favoriteOutingPlaces().map { it.id }.toSet() }
-            runCatching { _places.value = repository.outingPlaces() }
+            mediaResult { repository.refreshOutingState() }
+            mediaResult { _categories.value = repository.outingPlaceCategories() }
+            mediaResult { _cities.value = repository.outingCities() }
+            mediaResult { _visited.value = repository.visitedOutingPlaces().toSet() }
+            mediaResult { _favorites.value = repository.favoriteOutingPlaces().map { it.id }.toSet() }
+            mediaResult { _places.value = repository.outingPlaces() }
                 .onFailure { noticeStore.error(it.message ?: "地点加载失败") }
         }
     }
@@ -89,8 +100,11 @@ class OutingViewModel @Inject constructor(
 
     /** 只删除待完成的时光草稿（media_item），邀约保留；外键 on delete set null 会自动清空 media_item_id */
     fun deleteDraft(mediaId: String, onDone: () -> Unit = {}) = act("已删除这次时光记录") {
+        val epoch = data.value.sessionEpoch
         repository.deleteMedia(mediaId)
+        checkSession(epoch)
         repository.refreshOutingState()
+        checkSession(epoch)
         onDone()
     }
 
@@ -106,8 +120,14 @@ class OutingViewModel @Inject constructor(
             _busy.value = true
             noticeStore.clear()
             try {
-                onReady(repository.makeupOutingMemory(id))
-            } catch (error: Throwable) {
+                val epoch = data.value.sessionEpoch
+                val memory = repository.makeupOutingMemory(id)
+                checkSession(epoch)
+                check(memory.id == id && memory.mediaItemId.isNotBlank()) { "补记记录不匹配" }
+                onReady(memory)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
                 noticeStore.error(error.message ?: "补记打开失败")
             } finally {
                 _busy.value = false
@@ -124,8 +144,14 @@ class OutingViewModel @Inject constructor(
         onDone: (OutingCompleteResult) -> Unit,
     ) {
         act("这次时光已完成") {
+            val epoch = data.value.sessionEpoch
+            require(inviteId.isNotBlank() && mediaId.isNotBlank() && order.isNotEmpty()) { "补记内容不完整" }
             repository.saveOutingMemory(mediaId, caption, date, order)
-            onDone(repository.completeOuting(inviteId))
+            checkSession(epoch)
+            val result = repository.completeOuting(inviteId)
+            checkSession(epoch)
+            check(result.ok && (result.mediaItemId.isBlank() || result.mediaItemId == mediaId)) { "补记未完成，请重试" }
+            onDone(result)
         }
     }
 
@@ -167,7 +193,9 @@ class OutingViewModel @Inject constructor(
             try {
                 block()
                 noticeStore.success(success)
-            } catch (error: Throwable) {
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
                 noticeStore.error(error.message ?: "操作失败")
             } finally {
                 _busy.value = false

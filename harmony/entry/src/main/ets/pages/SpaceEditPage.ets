@@ -1,7 +1,7 @@
 /**
  * Space / couple card edit — mirrors Android PersonalCardEditSheet / CoupleCardEditSheet.
  */
-import { AppNav } from '../core/nav/AppNav'
+import { finishAction, PageScope } from '../core/nav/AppNav'
 import { AppViewModel } from '../core/data/AppViewModel'
 import { CoupleMood, SoleilMood, Colors, FontSizes } from '../core/design/Theme'
 import type { MoodPalette } from '../core/design/Theme'
@@ -25,6 +25,12 @@ struct SpaceEditPage {
   private vm: AppViewModel = AppViewModel.getInstance()
   private pickedFile: MediaFileInput | null = null
   private initialTogetherDate: string = ''
+  private page: PageScope = new PageScope()
+  private picking: boolean = false
+
+  onPageShow(): void { this.page.show() }
+  onPageHide(): void { this.page.hide() }
+  aboutToDisappear(): void { this.page.dispose() }
 
   aboutToAppear(): void {
     this.linked = this.vm.data.linked
@@ -67,7 +73,7 @@ struct SpaceEditPage {
           .fontSize(28)
           .fontColor(this.mood.onSurface)
           .width(40)
-          .onClick(() => AppNav.back())
+          .onClick(() => this.page.back())
         Text(this.linked ? '编辑我们' : '编辑我的空间')
           .fontSize(FontSizes.titleLarge)
           .fontFamily(Fonts.GARAMOND)
@@ -106,7 +112,7 @@ struct SpaceEditPage {
             .borderRadius(52)
             .backgroundColor(this.mood.blush)
             .clip(true)
-            .onClick(() => this.pickImage())
+            .onClick(() => finishAction(this.pickImage()))
 
             Text(this.linked
               ? (this.hasCover() ? '点击更换情侣头像' : '设置一张我们一起的照片')
@@ -114,7 +120,7 @@ struct SpaceEditPage {
               .fontSize(FontSizes.bodySmall)
               .fontFamily(Fonts.LATO)
               .fontColor(this.mood.stone)
-              .onClick(() => this.pickImage())
+              .onClick(() => finishAction(this.pickImage()))
 
             if (this.linked && this.hasCover()) {
               Text('取消情侣头像')
@@ -122,6 +128,7 @@ struct SpaceEditPage {
                 .fontFamily(Fonts.LATO)
                 .fontColor(this.mood.stone)
                 .onClick(() => {
+                  if (this.saving || this.picking) return
                   this.pickedFile = null
                   this.clearCover = true
                   this.previewUri = ''
@@ -167,7 +174,7 @@ struct SpaceEditPage {
             mood: this.mood,
             label: this.saving ? '保存中…' : '保存',
             isEnabled: !this.saving && this.name.trim().length > 0,
-            onTap: () => this.save(),
+            onTap: () => finishAction(this.save()),
           })
         }
         .width('100%')
@@ -182,22 +189,28 @@ struct SpaceEditPage {
   }
 
   async pickImage(): Promise<void> {
+    if (this.picking || this.saving || !this.page.visible) return
+    this.picking = true
     try {
-      const picked = await this.vm.pickAvatarPicked()
-      if (!picked) {
-        return
-      }
-      this.pickedFile = MediaPickerInputFrom(picked.data, picked.fileName, picked.mimeType, picked.isVideo)
+      const picked = await this.vm.pickAvatarFile()
+      if (!picked || this.page.disposed) return
+      this.pickedFile = picked
       this.clearCover = false
+      this.errorMsg = ''
       this.previewUri = picked.cachePath.startsWith('file://')
         ? picked.cachePath
         : `file://${picked.cachePath}`
     } catch (e) {
+      if (this.page.disposed) return
       this.errorMsg = e instanceof Error ? e.message : '选图失败'
+    } finally {
+      this.picking = false
     }
   }
 
   async save(): Promise<void> {
+    if (this.saving || this.picking || !this.page.visible) return
+    const epoch = this.page.epoch
     this.saving = true
     this.errorMsg = ''
     try {
@@ -221,25 +234,12 @@ struct SpaceEditPage {
         const nameToSave = this.name.trim().length > 0 ? this.name.trim() : fallback
         await this.vm.updatePersonalCard(nameToSave, this.pickedFile)
       }
-      AppNav.back()
+      this.page.back(epoch)
     } catch (e) {
+      if (this.page.disposed) return
       this.errorMsg = e instanceof Error ? e.message : '保存失败'
     } finally {
-      this.saving = false
+      if (!this.page.disposed) this.saving = false
     }
   }
-}
-
-function MediaPickerInputFrom(
-  data: ArrayBuffer,
-  fileName: string,
-  mimeType: string,
-  isVideo: boolean,
-): MediaFileInput {
-  const input = new MediaFileInput()
-  input.data = data
-  input.fileName = fileName
-  input.mimeType = mimeType
-  input.isVideo = isVideo
-  return input
 }

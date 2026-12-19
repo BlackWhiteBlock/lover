@@ -34,3 +34,10 @@ test('orphan cleanup selects the schema ready status', async () => {
   assert.match(cleanup, /ma\.status = 'ready'/);
   assert.doesNotMatch(cleanup, /ma\.status = 'completed'/);
 });
+
+test('media creation keys are unique per uploader and survive media deletion', async () => {
+  const sql = await fs.readFile(path.join(root, 'db/migrations/042_media_create_idempotency.sql'), 'utf8');
+  assert.match(sql, /primary key \(uploader_id, idempotency_key\)/i);
+  assert.match(sql, /references media_items\(id\) on delete set null/i);
+  assert.match(sql, /references users\(id\) on delete cascade/i);
+});

@@ -227,18 +227,16 @@ export class ApiService {
   }
 
   async markMediaRead(id: string): Promise<MediaUnreadSummary> {
-    // 显式空对象：避免 `{}` 字面量触发 arkts-no-untyped-obj-literals，
-    // 同时保证 POST 带合法 JSON body（避免 Fastify empty JSON body 报错）
-    const emptyBody: MarkMediaReadRequest = { ids: null, all: null }
-    return this.http.post<MediaUnreadSummary>(`api/media/${id}/read`, emptyBody)
+    return this.http.post<MediaUnreadSummary>(`api/media/${id}/read`)
   }
 
   async markMediaReadBatch(request: MarkMediaReadRequest): Promise<MediaUnreadSummary> {
     return this.http.post<MediaUnreadSummary>('api/media/read', request as Object)
   }
 
-  async createMedia(request: CreateMediaRequest): Promise<MediaItem> {
-    return this.http.post<MediaItem>('api/media', request as Object)
+  async createMedia(request: CreateMediaRequest, requestId: string): Promise<MediaItem> {
+    const headers: Record<string, string> = { 'Idempotency-Key': requestId }
+    return this.http.post<MediaItem>('api/media', request as Object, headers)
   }
 
   async mediaDetail(id: string): Promise<MediaItem> {
@@ -296,8 +294,7 @@ export class ApiService {
   }
 
   async openLetter(id: string): Promise<Letter> {
-    const emptyBody: MarkMediaReadRequest = { ids: null, all: null }
-    return this.http.post<Letter>(`api/letters/${id}/open`, emptyBody)
+    return this.http.post<Letter>(`api/letters/${id}/open`)
   }
 
   async updateLetter(id: string, request: CreateLetterRequest): Promise<Letter> {

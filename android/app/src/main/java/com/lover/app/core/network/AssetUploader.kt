@@ -6,15 +6,19 @@ import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Named
 import javax.inject.Singleton
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
+import okhttp3.Response
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 @Singleton
 class AssetUploader @Inject constructor(
@@ -26,28 +30,38 @@ class AssetUploader @Inject constructor(
         fileName: String,
         fileBody: RequestBody,
         onBytes: ((bytesWritten: Long, contentLength: Long) -> Unit)? = null,
-    ) = withContext(Dispatchers.IO) {
+    ): Unit = suspendCancellableCoroutine { continuation ->
         val body = if (onBytes != null) {
             ProgressRequestBody(fileBody, onBytes)
         } else {
             fileBody
         }
         val request = buildRequest(grant, fileName, body)
-        try {
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    val responseBody = response.body?.string().orEmpty()
-                    throw BackendException(
-                        "UPLOAD_FAILED",
-                        uploadError(response.code, responseBody, fileBody.contentType()?.type == "video"),
-                    )
-                }
+        val call = client.newCall(request)
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                continuation.resumeWithException(BackendException("UPLOAD_NETWORK_ERROR", "无法连接媒体存储服务", e))
             }
-        } catch (error: BackendException) {
-            throw error
-        } catch (error: IOException) {
-            throw BackendException("UPLOAD_NETWORK_ERROR", "无法连接媒体存储服务", error)
-        }
+
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    response.use {
+                        if (!it.isSuccessful) {
+                            val detail = it.peekBody(64 * 1024L).string()
+                            throw BackendException(
+                                "UPLOAD_FAILED",
+                                uploadError(it.code, detail, fileBody.contentType()?.type == "video"),
+                            )
+                        }
+                    }
+                } catch (error: Exception) {
+                    continuation.resumeWithException(error)
+                    return
+                }
+                continuation.resume(Unit)
+            }
+        })
     }
 
     fun buildRequest(
