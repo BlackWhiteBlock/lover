@@ -426,12 +426,8 @@ private final class MediaCellTouchView: UIView, UIGestureRecognizerDelegate {
 /// 对齐安卓空态选图卡片：180h 圆角 28 softSurface + softOutline 描边，点按打开系统相册。
 struct MediaPickEmptyCard: View {
     @Environment(\.mood) private var mood
-    @Environment(NoticeCenter.self) private var notices
     @Binding var cells: [MediaDraftCell]
-    @Binding var importing: Bool
-    var deduplicate = true
-    var onDuplicates: (Set<String>) -> Void = { _ in }
-    @State private var pickerItems: [PhotosPickerItem] = []
+    @Binding var pickerItems: [PhotosPickerItem]
 
     var body: some View {
         PhotosPicker(
@@ -465,31 +461,14 @@ struct MediaPickEmptyCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .task(id: pickerItems) {
-            guard !pickerItems.isEmpty else { return }
-            importing = true
-            defer { importing = false }
-            await appendPickedMedia(
-                pickerItems,
-                into: $cells,
-                reset: $pickerItems,
-                deduplicate: deduplicate,
-                notices: notices,
-                onDuplicates: onDuplicates
-            )
-        }
     }
 }
 
 /// 对齐安卓「继续添加（还可 N 项）」TextButton：图标 18 + 文案，soft 色。
 struct MediaAddButton: View {
     @Environment(\.mood) private var mood
-    @Environment(NoticeCenter.self) private var notices
     @Binding var cells: [MediaDraftCell]
-    @Binding var importing: Bool
-    var deduplicate = true
-    var onDuplicates: (Set<String>) -> Void = { _ in }
-    @State private var pickerItems: [PhotosPickerItem] = []
+    @Binding var pickerItems: [PhotosPickerItem]
 
     private var remaining: Int { max(0, mediaDraftMaxCount - cells.count) }
 
@@ -508,20 +487,33 @@ struct MediaAddButton: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .task(id: pickerItems) {
-                guard !pickerItems.isEmpty else { return }
-                importing = true
-                defer { importing = false }
-                await appendPickedMedia(
-                    pickerItems,
-                    into: $cells,
-                    reset: $pickerItems,
-                    deduplicate: deduplicate,
-                    notices: notices,
-                    onDuplicates: onDuplicates
-                )
-            }
         }
+    }
+}
+
+/// 选图导入放在创建页上，避免空态卡片或“继续添加”在占位预览出现后被卸掉，把导入一起取消。
+@MainActor
+func startPickedMediaImport(
+    _ items: [PhotosPickerItem],
+    cells: Binding<[MediaDraftCell]>,
+    reset: Binding<[PhotosPickerItem]>,
+    importing: Binding<Bool>,
+    deduplicate: Bool,
+    notices: NoticeCenter,
+    onDuplicates: @escaping (Set<String>) -> Void
+) {
+    guard !items.isEmpty, !importing.wrappedValue else { return }
+    importing.wrappedValue = true
+    Task { @MainActor in
+        defer { importing.wrappedValue = false }
+        await appendPickedMedia(
+            items,
+            into: cells,
+            reset: reset,
+            deduplicate: deduplicate,
+            notices: notices,
+            onDuplicates: onDuplicates
+        )
     }
 }
 

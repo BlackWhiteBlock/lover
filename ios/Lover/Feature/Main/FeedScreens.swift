@@ -2011,6 +2011,7 @@ struct MediaComposeSheet: View {
     @State private var draftAttempt = 0
     @State private var autosave: Task<Void, Never>?
     @State private var importing = false
+    @State private var pickerItems: [PhotosPickerItem] = []
     @State private var duplicateIDs: Set<String> = []
     @State private var duplicateFlashToken = 0
     @State private var resumedDraft = false
@@ -2076,10 +2077,7 @@ struct MediaComposeSheet: View {
         ) {
             if existing == nil {
                 if cells.isEmpty {
-                    MediaPickEmptyCard(cells: $cells, importing: $importing) { ids in
-                        duplicateIDs = ids
-                        duplicateFlashToken += 1
-                    }
+                    MediaPickEmptyCard(cells: $cells, pickerItems: $pickerItems)
                         .disabled(importing)
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
@@ -2099,10 +2097,7 @@ struct MediaComposeSheet: View {
                             .font(.system(size: 13))
                             .foregroundStyle(mood.stone)
                     }
-                    MediaAddButton(cells: $cells, importing: $importing) { ids in
-                        duplicateIDs = ids
-                        duplicateFlashToken += 1
-                    }
+                    MediaAddButton(cells: $cells, pickerItems: $pickerItems)
                         .disabled(importing)
                 }
                 SoftField(label: "这一刻想说…", text: $caption, placeholder: "写给这段时光的一句话", limit: 200, minLines: 3)
@@ -2136,10 +2131,7 @@ struct MediaComposeSheet: View {
                     }
                 }
                 if canEditMedia {
-                    MediaAddButton(cells: $cells, importing: $importing) { ids in
-                        duplicateIDs = ids
-                        duplicateFlashToken += 1
-                    }
+                    MediaAddButton(cells: $cells, pickerItems: $pickerItems)
                         .disabled(importing)
                 }
                 SoftField(label: "这一刻想说…", text: $caption, placeholder: "写给这段时光的一句话", limit: 200, minLines: 3)
@@ -2234,6 +2226,20 @@ struct MediaComposeSheet: View {
         }
         .onChange(of: caption) { _, _ in scheduleDraft(debounce: true) }
         .onChange(of: date) { _, _ in scheduleDraft() }
+        .onChange(of: pickerItems) { _, items in
+            startPickedMediaImport(
+                items,
+                cells: $cells,
+                reset: $pickerItems,
+                importing: $importing,
+                deduplicate: true,
+                notices: notices,
+                onDuplicates: { ids in
+                    duplicateIDs = ids
+                    duplicateFlashToken += 1
+                }
+            )
+        }
         .onDisappear { scheduleDraft() }
         .alert("放弃这次创建？", isPresented: $confirmAbandon) {
             Button("继续编辑", role: .cancel) {}
@@ -2441,6 +2447,7 @@ struct MemoryComposeSheet: View {
     @State private var date = Date()
     @State private var confirmDeleteDraft = false
     @State private var importing = false
+    @State private var pickerItems: [PhotosPickerItem] = []
     @State private var duplicateIDs: Set<String> = []
     @State private var duplicateFlashToken = 0
     @State private var seeded = false
@@ -2473,10 +2480,7 @@ struct MemoryComposeSheet: View {
                 ) {
                     MemoryPlaceHeader(memory: memory)
                     if cells.isEmpty {
-                        MediaPickEmptyCard(cells: $cells, importing: $importing) { ids in
-                            duplicateIDs = ids
-                            duplicateFlashToken += 1
-                        }
+                        MediaPickEmptyCard(cells: $cells, pickerItems: $pickerItems)
                             .disabled(importing)
                     } else {
                         VStack(alignment: .leading, spacing: 8) {
@@ -2491,10 +2495,7 @@ struct MemoryComposeSheet: View {
                                     .foregroundStyle(mood.stone)
                             }
                         }
-                        MediaAddButton(cells: $cells, importing: $importing) { ids in
-                            duplicateIDs = ids
-                            duplicateFlashToken += 1
-                        }
+                        MediaAddButton(cells: $cells, pickerItems: $pickerItems)
                             .disabled(importing)
                     }
                     SoftField(label: "这一次想说…", text: $caption, placeholder: "想补一句就写在这里", limit: 200, minLines: 3)
@@ -2511,6 +2512,20 @@ struct MemoryComposeSheet: View {
             }
         }
         .interactiveDismissDisabled(busy)
+        .onChange(of: pickerItems) { _, items in
+            startPickedMediaImport(
+                items,
+                cells: $cells,
+                reset: $pickerItems,
+                importing: $importing,
+                deduplicate: true,
+                notices: notices,
+                onDuplicates: { ids in
+                    duplicateIDs = ids
+                    duplicateFlashToken += 1
+                }
+            )
+        }
         .task(id: attempt) {
             guard !seeded else { return }
             loadFailed = false
