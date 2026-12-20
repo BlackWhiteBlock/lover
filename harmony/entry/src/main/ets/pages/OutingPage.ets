@@ -24,8 +24,9 @@ import {
 import { relocateItem } from '../core/util/ListReorder'
 import { DateUtils } from '../core/util/DateUtils'
 import { geoLocationManager } from '@kit.LocationKit'
-import { abilityAccessCtrl, common } from '@kit.AbilityKit'
+import { common } from '@kit.AbilityKit'
 import { i18n } from '@kit.LocalizationKit'
+import { LocationAccess } from '../core/auth/LocationAccess'
 
 class MeetDateValue {
   year: number = 2026
@@ -657,11 +658,12 @@ struct OutingPage {
     }
     try {
       const context = getContext(this) as common.UIAbilityContext
-      const atManager = abilityAccessCtrl.createAtManager()
-      await atManager.requestPermissionsFromUser(context, [
-        'ohos.permission.APPROXIMATELY_LOCATION',
-        'ohos.permission.LOCATION',
-      ])
+      const granted = await LocationAccess.requestPrecise(context)
+      if (!granted) {
+        this.hasHere = false
+        this.ensureDrawnStillValid()
+        return
+      }
       const location = await this.readAnyLocation()
       if (location === null) {
         this.hasHere = false
@@ -910,11 +912,12 @@ struct OutingPage {
   private async useLocation(): Promise<void> {
     try {
       const context = getContext(this) as common.UIAbilityContext
-      const atManager = abilityAccessCtrl.createAtManager()
-      await atManager.requestPermissionsFromUser(context, [
-        'ohos.permission.APPROXIMATELY_LOCATION',
-        'ohos.permission.LOCATION',
-      ])
+      const granted = await LocationAccess.requestPrecise(context)
+      if (!granted) {
+        this.hereDetail = ''
+        this.showBanner('需要允许定位，才能使用当前位置', 'info')
+        return
+      }
       const reading = await this.readStreetLocation()
       const location = reading.location
       if (location === null) {

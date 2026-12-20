@@ -1,6 +1,7 @@
 import { common } from '@kit.AbilityKit'
 import { AppViewModel, MainTab } from '../data/AppViewModel'
 import { finishAction } from '../nav/AppNav'
+import { NotificationAccess } from '../push/NotificationAccess'
 import { PushBridge } from '../push/PushBridge'
 
 /** Index 独占启动恢复（含重试）；Ability 只在启动完成后的回前台做静默刷新。 */
@@ -10,6 +11,7 @@ export class SessionStartup {
   private static foreground: boolean = false
   private static hasForegrounded: boolean = false
   private static ready: boolean = false
+  private static notificationTimer: number = -1
 
   static attach(context: common.UIAbilityContext): void {
     SessionStartup.context = context
@@ -63,10 +65,29 @@ export class SessionStartup {
 
   static complete(): void {
     SessionStartup.ready = true
+    SessionStartup.scheduleNotificationRequest()
+  }
+
+  /** 开屏结束后目标页已经稳定，再申请通知，避免弹窗被页面跳转关掉。 */
+  private static scheduleNotificationRequest(): void {
+    const context = SessionStartup.context
+    if (!context) return
+    if (SessionStartup.notificationTimer !== -1) {
+      clearTimeout(SessionStartup.notificationTimer)
+    }
+    SessionStartup.notificationTimer = setTimeout(() => {
+      SessionStartup.notificationTimer = -1
+      if (SessionStartup.context !== context) return
+      finishAction(NotificationAccess.requestIfNeeded(context))
+    }, 500)
   }
 
   static detach(context: common.UIAbilityContext): void {
     if (SessionStartup.context !== context) return
+    if (SessionStartup.notificationTimer !== -1) {
+      clearTimeout(SessionStartup.notificationTimer)
+      SessionStartup.notificationTimer = -1
+    }
     PushBridge.onNotification = null
     SessionStartup.context = null
     SessionStartup.vm?.detach(context)
