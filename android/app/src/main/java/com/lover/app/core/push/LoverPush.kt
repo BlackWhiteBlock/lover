@@ -43,11 +43,18 @@ object LoverPush {
 
     private class PendingToken(val vendor: String, val result: CompletableDeferred<String> = CompletableDeferred())
     private val waiting = AtomicReference<PendingToken?>()
-    private val _notifications = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    val notifications: SharedFlow<Unit> = _notifications
+    private val _notifications = MutableSharedFlow<String?>(extraBufferCapacity = 1)
+    val notifications: SharedFlow<String?> = _notifications
 
-    fun notifyArrived() {
-        _notifications.tryEmit(Unit)
+    fun notifyArrived(target: String? = null) {
+        _notifications.tryEmit(target?.takeIf { it.isNotBlank() })
+    }
+
+    fun extractTarget(intent: android.content.Intent?): String? {
+        val extras = intent?.extras ?: return null
+        extras.getString("target")?.takeIf { it.isNotBlank() }?.let { return it }
+        val raw = extras.getString("data")?.takeIf { it.isNotBlank() } ?: return null
+        return runCatching { org.json.JSONObject(raw).optString("target").takeIf { it.isNotBlank() } }.getOrNull()
     }
 
     fun prepare(context: Context) {

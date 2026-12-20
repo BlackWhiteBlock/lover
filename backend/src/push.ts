@@ -7,6 +7,8 @@ import type { AppContext } from './types.js';
 
 const LAUNCHER = 'com.lover.app.MainActivity';
 
+export type PushTarget = 'timeline' | 'letters' | 'anniversaries' | 'outings';
+
 type DeviceRow = {
   registrationId: string;
   vendor: string;
@@ -18,7 +20,13 @@ type AccessToken = { value: string; until: number };
 const accessTokens = new Map<string, AccessToken>();
 
 /** 发给这一位用户名下已登记的设备。没配某一家的密钥、或没有设备时跳过。 */
-export async function notifyUser(context: AppContext, userId: string, title: string, alert: string) {
+export async function notifyUser(
+  context: AppContext,
+  userId: string,
+  title: string,
+  alert: string,
+  target?: PushTarget,
+) {
   if (!alert.trim()) return;
   try {
     const devices = await context.db.query<DeviceRow>(
@@ -27,37 +35,43 @@ export async function notifyUser(context: AppContext, userId: string, title: str
        where user_id = $1`,
       [userId],
     );
-    await Promise.all(devices.rows.map((device) => sendOne(context, device, title, alert)));
+    await Promise.all(devices.rows.map((device) => sendOne(context, device, title, alert, target)));
   } catch (error) {
     console.error(`push ${error instanceof Error ? error.message : 'failed'}`);
   }
 }
 
-async function sendOne(context: AppContext, device: DeviceRow, title: string, alert: string) {
+async function sendOne(
+  context: AppContext,
+  device: DeviceRow,
+  title: string,
+  alert: string,
+  target?: PushTarget,
+) {
   const token = device.registrationId.trim();
   if (!token) return;
   try {
     switch (device.vendor) {
       case 'apns':
-        await sendApns(context, token, device.sandbox, title, alert);
+        await sendApns(context, token, device.sandbox, title, alert, target);
         break;
       case 'huawei':
-        await sendHuawei(context.config, token, title, alert);
+        await sendHuawei(context.config, token, title, alert, target);
         break;
       case 'honor':
-        await sendHonor(context.config, token, title, alert);
+        await sendHonor(context.config, token, title, alert, target);
         break;
       case 'xiaomi':
-        await sendXiaomi(context.config, token, title, alert);
+        await sendXiaomi(context.config, token, title, alert, target);
         break;
       case 'oppo':
-        await sendOppo(context.config, token, title, alert);
+        await sendOppo(context.config, token, title, alert, target);
         break;
       case 'vivo':
-        await sendVivo(context.config, token, title, alert);
+        await sendVivo(context.config, token, title, alert, target);
         break;
       case 'harmony':
-        await sendHarmony(context.config, token, title, alert);
+        await sendHarmony(context.config, token, title, alert, target);
         break;
       default:
         break;
@@ -67,7 +81,14 @@ async function sendOne(context: AppContext, device: DeviceRow, title: string, al
   }
 }
 
-async function sendApns(context: AppContext, token: string, sandbox: boolean, title: string, alert: string) {
+async function sendApns(
+  context: AppContext,
+  token: string,
+  sandbox: boolean,
+  title: string,
+  alert: string,
+  target?: PushTarget,
+) {
   const { teamId, keyId, bundleId, privateKey } = context.config.push.apns;
   if (!teamId || !keyId || !privateKey) {
     console.error('push apns missing credentials');
@@ -81,6 +102,7 @@ async function sendApns(context: AppContext, token: string, sandbox: boolean, ti
       sound: 'default',
       badge: 0,
     },
+    ...(target ? { target } : {}),
   });
   const response = await postApns(host, token, authorization, bundleId, body);
   if (response.status === 410 || (response.status === 400 && response.text.includes('BadDeviceToken'))) {
@@ -148,7 +170,7 @@ function postApns(host: string, deviceToken: string, authorization: string, topi
   });
 }
 
-async function sendHuawei(config: Config, token: string, title: string, alert: string) {
+async function sendHuawei(config: Config, token: string, title: string, alert: string, target?: PushTarget) {
   const { appId, clientId, clientSecret } = config.push.huawei;
   if (!appId || !clientId || !clientSecret) return;
   const access = await clientCredentials(
@@ -164,6 +186,7 @@ async function sendHuawei(config: Config, token: string, title: string, alert: s
       validate_only: false,
       message: {
         token: [token],
+        ...(target ? { data: JSON.stringify({ target }) } : {}),
         android: {
           notification: {
             title,
@@ -180,7 +203,7 @@ async function sendHuawei(config: Config, token: string, title: string, alert: s
   );
 }
 
-async function sendHonor(config: Config, token: string, title: string, alert: string) {
+async function sendHonor(config: Config, token: string, title: string, alert: string, target?: PushTarget) {
   const { appId, clientId, clientSecret } = config.push.honor;
   if (!appId || !clientId || !clientSecret) return;
   const access = await clientCredentials(
@@ -194,6 +217,7 @@ async function sendHonor(config: Config, token: string, title: string, alert: st
     access,
     {
       token: [token],
+      ...(target ? { data: JSON.stringify({ target }) } : {}),
       android: {
         notification: {
           title,
@@ -210,10 +234,10 @@ async function sendHonor(config: Config, token: string, title: string, alert: st
   );
 }
 
-async function sendXiaomi(config: Config, token: string, title: string, alert: string) {
+async function sendXiaomi(config: Config, token: string, title: string, alert: string, target?: PushTarget) {
   const { appSecret, packageName } = config.push.xiaomi;
   if (!appSecret) return;
-  const body = new URLSearchParams({
+  const params: Record<string, string> = {
     registration_id: token,
     restricted_package_name: packageName,
     title,
@@ -222,7 +246,9 @@ async function sendXiaomi(config: Config, token: string, title: string, alert: s
     pass_through: '0',
     notify_type: '-1',
     'extra.notify_effect': '1',
-  });
+  };
+  if (target) params['extra.target'] = target;
+  const body = new URLSearchParams(params);
   const response = await fetch('https://api.xmpush.xiaomi.com/v3/message/regid', {
     method: 'POST',
     headers: {
@@ -235,7 +261,7 @@ async function sendXiaomi(config: Config, token: string, title: string, alert: s
   await logIfFailed(response, 'xiaomi');
 }
 
-async function sendOppo(config: Config, token: string, title: string, alert: string) {
+async function sendOppo(config: Config, token: string, title: string, alert: string, target?: PushTarget) {
   const { appKey, masterSecret } = config.push.oppo;
   if (!appKey || !masterSecret) return;
   const timestamp = String(Date.now());
@@ -263,6 +289,7 @@ async function sendOppo(config: Config, token: string, title: string, alert: str
       title,
       content: alert,
       click_action_type: 0,
+      ...(target ? { action_parameters: JSON.stringify({ target }) } : {}),
     },
   });
   const response = await fetch('https://api.push.oppomobile.com/server/v1/message/notification/unicast', {
@@ -274,7 +301,7 @@ async function sendOppo(config: Config, token: string, title: string, alert: str
   await logIfFailed(response, 'oppo');
 }
 
-async function sendVivo(config: Config, token: string, title: string, alert: string) {
+async function sendVivo(config: Config, token: string, title: string, alert: string, target?: PushTarget) {
   const { appId, appKey, appSecret } = config.push.vivo;
   if (!appId || !appKey || !appSecret) return;
   const timestamp = Date.now();
@@ -307,6 +334,7 @@ async function sendVivo(config: Config, token: string, title: string, alert: str
       title,
       content: alert,
       skipType: 1,
+      ...(target ? { extra: { target } } : {}),
       requestId: randomUUID().replace(/-/g, ''),
       classification: 1,
       category: 'IM',
@@ -349,7 +377,7 @@ function harmonyAuthorization(keyId: string, subAccount: string, privateKey: str
   return value;
 }
 
-async function sendHarmony(config: Config, token: string, title: string, alert: string) {
+async function sendHarmony(config: Config, token: string, title: string, alert: string, target?: PushTarget) {
   const { projectId, keyId, subAccount, privateKey } = config.push.harmony;
   if (!projectId || !keyId || !subAccount || !privateKey) {
     console.error('push harmony missing service account');
@@ -365,7 +393,7 @@ async function sendHarmony(config: Config, token: string, title: string, alert: 
           category: 'IM',
           title,
           body: alert,
-          clickAction: { actionType: 0 },
+          clickAction: { actionType: 0, ...(target ? { data: { target } } : {}) },
           badge: { setNum: 0 },
         },
       },

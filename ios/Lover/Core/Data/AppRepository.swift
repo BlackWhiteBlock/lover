@@ -70,6 +70,7 @@ final class NoticeCenter {
 @MainActor
 @Observable
 final class AppRepository {
+    var pendingPushTarget: String? = nil
     let session = SessionStore()
     let notices = NoticeCenter()
     let api: APIClient

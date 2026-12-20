@@ -46,6 +46,6 @@ class XiaomiPushReceiver : PushMessageReceiver() {
     }
 
     override fun onNotificationMessageClicked(context: Context, message: MiPushMessage) {
-        LoverPush.notifyArrived()
+        LoverPush.notifyArrived(message.extra?.get("target"))
     }
 }

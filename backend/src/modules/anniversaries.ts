@@ -3,8 +3,9 @@ import { z } from 'zod';
 import type { AppContext, AuthHandler } from '../types.js';
 import { anniversaryCountdown, parseCalendarDate, userCalendarDate } from '../domain.js';
 import { badRequest, notFound } from '../errors.js';
+import { notifyUser } from '../push.js';
 import { emitPartnerActivity } from './activity.js';
-import { getActiveCoupleLink, readableSpaceIds, writeSpaceId } from './spaces.js';
+import { getActiveCoupleLink, partnerIdFromLink, readableSpaceIds, writeSpaceId } from './spaces.js';
 
 const calendarDate = z.string().refine((value) => {
   try { parseCalendarDate(value); return true; } catch { return false; }
@@ -73,6 +74,13 @@ export function registerAnniversaries(app: FastifyInstance, context: AppContext,
         payload: { title: input.title, date: input.date, anniversaryType: input.type },
         link,
       });
+      await notifyUser(
+        context,
+        partnerIdFromLink(link, request.user.id),
+        '新的纪念日',
+        `TA 记下了一个属于你们的新纪念日「${input.title}」`,
+        'anniversaries',
+      );
     }
     return reply.code(201).send(withCountdown(row));
   });

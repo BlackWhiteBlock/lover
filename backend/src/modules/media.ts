@@ -374,7 +374,13 @@ export function registerMedia(app: FastifyInstance, context: AppContext, auth: A
         payload: { caption: input.caption, mediaDate: input.mediaDate },
         link,
       });
-      await notifyUser(context, partnerIdFromLink(link, request.user.id), '新消息', '对方存下了一段时光');
+      await notifyUser(
+        context,
+        partnerIdFromLink(link, request.user.id),
+        '新的时光',
+        'TA 存下了一段新的时光，快来一起看看吧',
+        'timeline',
+      );
     }
     return reply.code(201).send(hydrated[0]);
   });
@@ -499,7 +505,13 @@ export function registerMedia(app: FastifyInstance, context: AppContext, auth: A
           link,
           reopen: true,
         });
-        await notifyUser(context, partnerIdFromLink(link, request.user.id), '新消息', '对方改好了一段时光');
+        await notifyUser(
+          context,
+          partnerIdFromLink(link, request.user.id),
+          '时光更新',
+          'TA 悄悄整理了你们的一段时光',
+          'timeline',
+        );
       }
     }
     return hydrated[0];

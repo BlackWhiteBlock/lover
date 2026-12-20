@@ -3,9 +3,9 @@ import { z } from 'zod';
 import type { AppContext, AuthHandler } from '../types.js';
 import { isLetterUnlocked } from '../domain.js';
 import { badRequest, forbidden, notFound } from '../errors.js';
+import { notifyUser } from '../push.js';
 import { emitPartnerActivity } from './activity.js';
-import { getActiveCoupleLink } from './spaces.js';
-import { readableSpaceIds, writeSpaceId } from './spaces.js';
+import { getActiveCoupleLink, partnerIdFromLink, readableSpaceIds, writeSpaceId } from './spaces.js';
 
 const base = z.object({
   title: z.string().trim().min(1).max(80),
@@ -200,6 +200,15 @@ export function registerLetters(app: FastifyInstance, context: AppContext, auth:
         payload: { letterType: input.type, letterTitle: input.title },
         link: linked,
       });
+      await notifyUser(
+        context,
+        partnerIdFromLink(linked, request.user.id),
+        input.type === 'instant' ? '一封新信' : '时间胶囊',
+        input.type === 'instant'
+          ? 'TA 给你写了一封信，快去拆开看看吧'
+          : 'TA 为你们封存了一颗时间胶囊',
+        'letters',
+      );
     }
     return reply.code(201).send(serializeLetter({
       ...row,

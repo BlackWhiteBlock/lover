@@ -1,5 +1,5 @@
 import { common } from '@kit.AbilityKit'
-import { AppViewModel } from '../data/AppViewModel'
+import { AppViewModel, MainTab } from '../data/AppViewModel'
 import { finishAction } from '../nav/AppNav'
 import { PushBridge } from '../push/PushBridge'
 
@@ -26,15 +26,23 @@ export class SessionStartup {
     const vm = SessionStartup.vm ?? AppViewModel.init(context)
     SessionStartup.vm = vm
     vm.setForeground(SessionStartup.foreground)
-    PushBridge.onNotification = () => {
-      SessionStartup.refreshOnNotification()
+    PushBridge.onNotification = (target?: string) => {
+      SessionStartup.refreshOnNotification(target)
     }
     return vm
   }
 
-  static refreshOnNotification(): void {
+  static refreshOnNotification(target?: string): void {
     const vm = SessionStartup.vm
     if (!vm) return
+    const next = target || PushBridge.pendingTarget
+    if (next) {
+      PushBridge.pendingTarget = ''
+      if (next === 'timeline') vm.selectTab(MainTab.TIMELINE)
+      else if (next === 'letters') vm.selectTab(MainTab.LETTERS)
+      else if (next === 'anniversaries') vm.selectTab(MainTab.ANNIVERSARY)
+      else if (next === 'outings') vm.selectTab(MainTab.HOME)
+    }
     if (SessionStartup.ready && vm.restoreComplete && vm.data.sessionReady && vm.data.profileCompleted) {
       finishAction(vm.refreshSessionQuietly())
     }

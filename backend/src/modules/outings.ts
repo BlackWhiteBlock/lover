@@ -168,7 +168,7 @@ async function tellPartner(
     const message = error instanceof Error ? error.message : 'activity failed';
     console.error(`partner activity ${message}`);
   }
-  await notifyUser(context, partnerIdFromLink(link, actorId), '新消息', title);
+  await notifyUser(context, partnerIdFromLink(link, actorId), '去哪玩', title, 'outings');
 }
 
 async function invitePlaceName(context: AppContext, inviteId: string) {

@@ -59,7 +59,9 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        com.lover.app.core.push.LoverPush.notifyArrived()
+        com.lover.app.core.push.LoverPush.notifyArrived(
+            com.lover.app.core.push.LoverPush.extractTarget(intent),
+        )
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -142,7 +144,13 @@ private fun LoverSessionRoot(
     }
 
     LaunchedEffect(mainViewModel) {
-        com.lover.app.core.push.LoverPush.notifications.collect {
+        com.lover.app.core.push.LoverPush.notifications.collect { target ->
+            when (target) {
+                "timeline" -> mainViewModel.selectTab(com.lover.app.feature.main.MainTab.TIMELINE)
+                "letters" -> mainViewModel.selectTab(com.lover.app.feature.main.MainTab.LETTERS)
+                "anniversaries" -> mainViewModel.selectTab(com.lover.app.feature.main.MainTab.ANNIVERSARY)
+                "outings" -> mainViewModel.selectTab(com.lover.app.feature.main.MainTab.HOME)
+            }
             mainViewModel.refreshSessionQuietly()
         }
     }

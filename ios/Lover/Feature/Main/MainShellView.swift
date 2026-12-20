@@ -173,6 +173,32 @@ struct MainShellView: View {
             MediaComposeSheet(existing: nil, onOpenPartner: { pendingPartnerMediaId = $0 })
         }
         .fullScreenCover(isPresented: $showLetterCompose) { LetterComposeSheet() }
+        .onAppear { applyPushTarget(repository.pendingPushTarget) }
+        .onChange(of: repository.pendingPushTarget) { _, target in
+            applyPushTarget(target)
+        }
+        }
+    }
+
+    private func applyPushTarget(_ target: String?) {
+        guard let target, !target.isEmpty else { return }
+        repository.pendingPushTarget = nil
+        LoverPush.pendingTarget = nil
+        switch target {
+        case "timeline":
+            showOuting = false
+            tab = .timeline
+        case "letters":
+            showOuting = false
+            tab = .letters
+        case "anniversaries":
+            showOuting = false
+            tab = .anniversary
+        case "outings":
+            tab = .home
+            showOuting = true
+        default:
+            break
         }
     }
 

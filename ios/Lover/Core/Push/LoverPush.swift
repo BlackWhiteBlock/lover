@@ -6,6 +6,8 @@ import UserNotifications
 enum LoverPush {
     static var onToken: ((String) -> Void)?
     static var onNotification: (() -> Void)?
+    static var onNotificationTap: ((String?) -> Void)?
+    static var pendingTarget: String?
     private static let defaultsKey = "lover.push.registrationId"
     private static let sandboxKey = "lover.push.sandbox"
 
@@ -76,6 +78,10 @@ final class LoverAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        LoverPush.onNotification?()
+        let target = response.notification.request.content.userInfo["target"] as? String
+        if let target, !target.isEmpty {
+            LoverPush.pendingTarget = target
+        }
+        LoverPush.onNotificationTap?(target)
     }
 }

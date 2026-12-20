@@ -10,12 +10,14 @@ const TAG = 'EntryAbility'
 const DOMAIN = 0x0001
 
 export default class EntryAbility extends UIAbility {
-  onCreate(_want: Want, _launchParam: AbilityConstant.LaunchParam): void {
+  onCreate(want: Want, _launchParam: AbilityConstant.LaunchParam): void {
     hilog.info(DOMAIN, TAG, 'onCreate')
     resetBrandFontsFlag()
     ensureBrandFonts()
     // 偏好存储可能暂时不可用，等 Index 已能显示重试入口后再初始化 VM。
     SessionStartup.attach(this.context)
+    const target = typeof want.parameters?.['target'] === 'string' ? want.parameters['target'] as string : undefined
+    if (target) PushBridge.notifyArrived(target)
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
@@ -44,9 +46,10 @@ export default class EntryAbility extends UIAbility {
     SessionStartup.setForeground(this.context, false)
   }
 
-  onNewWant(_want: Want, _launchParam: AbilityConstant.LaunchParam): void {
+  onNewWant(want: Want, _launchParam: AbilityConstant.LaunchParam): void {
     hilog.info(DOMAIN, TAG, 'onNewWant')
-    PushBridge.notifyArrived()
+    const target = typeof want.parameters?.['target'] === 'string' ? want.parameters['target'] as string : undefined
+    PushBridge.notifyArrived(target)
   }
 
   onForeground(): void {

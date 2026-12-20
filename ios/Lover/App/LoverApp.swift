@@ -22,6 +22,16 @@ struct LoverApp: App {
                     LoverPush.onNotification = {
                         Task { await repository.refreshSessionQuietly() }
                     }
+                    LoverPush.onNotificationTap = { target in
+                        if let target, !target.isEmpty {
+                            repository.pendingPushTarget = target
+                        }
+                        Task { await repository.refreshSessionQuietly() }
+                    }
+                    if let target = LoverPush.pendingTarget, !target.isEmpty {
+                        repository.pendingPushTarget = target
+                        LoverPush.pendingTarget = nil
+                    }
                     await repository.bootstrap()
                 }
         }
