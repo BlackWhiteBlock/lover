@@ -6,6 +6,7 @@ import android.content.Context
 import android.os.Build
 import android.util.Log
 import com.lover.app.BuildConfig
+import com.lover.app.core.privacy.PrivacyConsentStore
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -43,6 +44,10 @@ object LoverPush {
 
     fun prepare(context: Context) {
         val app = context.applicationContext
+        if (!PrivacyConsentStore.accepted(app)) {
+            Log.i(TAG, "尚未同意隐私政策，跳过推送初始化")
+            return
+        }
         pushCall("初始化推送") {
             when (vendor()) {
                 "honor" -> if (BuildConfig.HONOR_APP_ID.isNotBlank()) HonorPush.init(app)
@@ -73,6 +78,10 @@ object LoverPush {
 
     suspend fun registration(context: Context): PushToken? {
         val app = context.applicationContext
+        if (!PrivacyConsentStore.accepted(app)) {
+            Log.i(TAG, "尚未同意隐私政策，跳过推送登记")
+            return null
+        }
         val vendor = vendor()
         if (vendor == null) {
             Log.i(TAG, "这台手机没有对应的厂商推送")

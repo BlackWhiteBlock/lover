@@ -1,12 +1,15 @@
 package com.lover.app.feature.auth
 
 import android.app.Activity
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lover.app.core.auth.PnvsLoginHelper
 import com.lover.app.core.data.AppRepository
 import com.lover.app.core.notice.NoticeStore
+import com.lover.app.core.privacy.PrivacyConsentStore
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -22,6 +25,7 @@ enum class AuthAction { PNVS, SMS_LOGIN, SEND_CODE }
 
 @HiltViewModel
 class AuthViewModel @Inject constructor(
+    @ApplicationContext private val appContext: Context,
     private val repository: AppRepository,
     private val noticeStore: NoticeStore,
     private val pnvsLoginHelper: PnvsLoginHelper,
@@ -53,6 +57,10 @@ class AuthViewModel @Inject constructor(
 
     private fun preparePnvs() {
         viewModelScope.launch {
+            if (!PrivacyConsentStore.accepted(appContext)) {
+                markPnvsUnavailable("请先同意隐私政策")
+                return@launch
+            }
             if (!pnvsLoginHelper.isSdkAvailable()) {
                 markPnvsUnavailable("本机号登录需先放入阿里云号码认证 SDK（见 app/libs/README）")
                 return@launch
