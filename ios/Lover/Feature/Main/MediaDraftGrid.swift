@@ -72,20 +72,6 @@ enum MediaDraftOrdering {
     }
 }
 
-private struct MediaCellFrames: PreferenceKey {
-    static var defaultValue: [String: CGRect] = [:]
-    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
-    }
-}
-
-private struct MediaGridFrame: PreferenceKey {
-    static var defaultValue: CGRect = .zero
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
-        value = nextValue()
-    }
-}
-
 /// 对齐 `ReorderableMediaDraftGrid`：3 列间距 8，blush 底 / 居中视频角标 / 右上移除 / 左下序号，长按拖动换顺序。
 struct MediaDraftGrid: View {
     @Environment(\.mood) private var mood
@@ -98,21 +84,19 @@ struct MediaDraftGrid: View {
     var duplicateFlashToken: Int = 0
     @State private var previewItem: DraftPreviewItem?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var dragActiveArmed = false
-    private var dragActive: Bool { dragActiveArmed && draggedID != nil }
     @State private var draggedID: String?
-    @State private var dragLocation: CGPoint?
+    @State private var dragCenter: CGPoint?
+    @State private var dragOriginInWindow: CGPoint = .zero
     @State private var touchOffset = CGSize.zero
-    @State private var cellFrames: [String: CGRect] = [:]
-    @State private var gridFrame: CGRect = .zero
-    @State private var dragSize = CGSize.zero
-    @State private var insideGrid = false
+    @State private var dragCellSize: CGFloat = 0
+    @State private var selectionFeedback = UISelectionFeedbackGenerator()
 
     var body: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
             ForEach(Array(cells.enumerated()), id: \.element.id) { index, cell in
                 if canEdit {
                     tile(cell, index: index)
+                        .opacity(draggedID == cell.id ? 0 : 1)
                         .overlay {
                             MediaCellTouchSurface(
                                 reorderEnabled: cells.count > 1,
@@ -120,18 +104,12 @@ struct MediaDraftGrid: View {
                                     if case .local(let pick) = cell, !pick.ready { return }
                                     previewItem = DraftPreviewItem(cell: cell)
                                 },
-                                onBegan: { beginReorder(cell.id, at: $0) },
+                                onBegan: { point, frame in beginReorder(cell.id, at: point, frame: frame) },
                                 onChanged: { updateReorder(cell.id, at: $0) },
                                 onEnded: { clearDrag() }
                             )
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
-                        .background {
-                            GeometryReader { geometry in
-                                Color.clear.preference(key: MediaCellFrames.self, value: [cell.id: geometry.frame(in: .global)])
-                            }
-                        }
-                        .opacity(dragActive && draggedID == cell.id ? 0.28 : (dragActive && draggedID != cell.id ? 0.72 : 1))
                 } else {
                     tile(cell, index: index)
                         .onTapGesture {
@@ -141,37 +119,29 @@ struct MediaDraftGrid: View {
                 }
             }
         }
-        .background {
-            GeometryReader { geometry in
-                Color.clear.preference(key: MediaGridFrame.self, value: geometry.frame(in: .global))
-            }
-        }
         .overlay {
-            GeometryReader { _ in
-                if dragActive, let draggedID, let cell = cells.first(where: { $0.id == draggedID }), let dragLocation {
-                    tile(cell, index: cells.firstIndex(where: { $0.id == draggedID }) ?? 0, showDuplicate: false)
-                        .frame(width: dragSize.width, height: dragSize.height)
-                        .scaleEffect(reduceMotion ? 1 : 1.08)
-                        .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
-                        .position(
-                            x: dragLocation.x - gridFrame.minX - touchOffset.width,
-                            y: dragLocation.y - gridFrame.minY - touchOffset.height
-                        )
+            ZStack {
+                if let draggedID,
+                   let dragCenter,
+                   dragCellSize > 1,
+                   let index = cells.firstIndex(where: { $0.id == draggedID }) {
+                    tile(cells[index], index: index, showDuplicate: false, showRemove: false)
+                        .frame(width: dragCellSize, height: dragCellSize)
+                        .scaleEffect(reduceMotion ? 1 : 1.06)
+                        .shadow(color: .black.opacity(0.22), radius: 14, y: 6)
+                        .position(dragCenter)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .allowsHitTesting(false)
         }
-        .onPreferenceChange(MediaCellFrames.self) { frames in
-            if !dragActive { cellFrames = frames }
-        }
-        .onPreferenceChange(MediaGridFrame.self) { gridFrame = $0 }
         .onDisappear { clearDrag() }
         .fullScreenCover(item: $previewItem) { item in
             DraftPreviewView(item: item)
         }
     }
 
-    private func tile(_ cell: MediaDraftCell, index: Int, showDuplicate: Bool = true) -> some View {
+    private func tile(_ cell: MediaDraftCell, index: Int, showDuplicate: Bool = true, showRemove: Bool = true) -> some View {
         Color.clear
             .aspectRatio(1, contentMode: .fit)
             .overlay {
@@ -189,7 +159,7 @@ struct MediaDraftGrid: View {
                 }
             }
             .overlay(alignment: .topTrailing) {
-                if canRemove(cell) {
+                if showRemove && canRemove(cell) {
                     Button {
                         cells.removeAll { $0.id == cell.id }
                     } label: {
@@ -258,61 +228,71 @@ struct MediaDraftGrid: View {
         }
     }
 
-    private func beginReorder(_ id: String, at point: CGPoint) {
-        guard cells.count > 1 else { return }
-        draggedID = id
-        dragActiveArmed = true
-        if let frame = cellFrames[id] {
-            touchOffset = CGSize(width: point.x - frame.midX, height: point.y - frame.midY)
-            dragSize = frame.size
-        } else {
-            touchOffset = .zero
-            dragSize = CGSize(width: 96, height: 96)
-        }
-        dragLocation = point
-        insideGrid = true
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-    }
-
-    private func updateReorder(_ id: String, at point: CGPoint) {
-        guard draggedID == id else { return }
+    private func beginReorder(_ id: String, at point: CGPoint, frame: CGRect) {
+        guard cells.count > 1,
+              frame.width > 1,
+              let index = cells.firstIndex(where: { $0.id == id }) else { return }
+        let spacing: CGFloat = 8
+        let step = frame.width + spacing
+        let col = index % 3
+        let row = index / 3
+        dragCellSize = frame.width
+        dragOriginInWindow = CGPoint(
+            x: frame.minX - CGFloat(col) * step,
+            y: frame.minY - CGFloat(row) * step
+        )
+        touchOffset = CGSize(width: point.x - frame.midX, height: point.y - frame.midY)
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
-            dragLocation = point
+            dragCenter = CGPoint(
+                x: CGFloat(col) * step + frame.width / 2,
+                y: CGFloat(row) * step + frame.height / 2
+            )
+            draggedID = id
         }
-        let bounds = (gridFrame == .zero ? cellFrames.values.reduce(CGRect.null) { $0.union($1) } : gridFrame)
-            .insetBy(dx: -16, dy: -16)
-        insideGrid = bounds.contains(point)
-        guard insideGrid, let target = reorderTarget(at: point), target != id else { return }
-        withAnimation(reduceMotion ? nil : .interactiveSpring(response: 0.32, dampingFraction: 0.9)) {
-            _ = MediaDraftOrdering.move(&cells, source: id, target: target)
-        }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        selectionFeedback.prepare()
     }
 
-    private func reorderTarget(at point: CGPoint) -> String? {
-        if let hit = cellFrames.first(where: { $0.key != draggedID && $0.value.insetBy(dx: -4, dy: -4).contains(point) })?.key {
-            return hit
+    private func updateReorder(_ id: String, at point: CGPoint) {
+        guard draggedID == id, dragCellSize > 1 else { return }
+        let center = CGPoint(
+            x: point.x - dragOriginInWindow.x - touchOffset.width,
+            y: point.y - dragOriginInWindow.y - touchOffset.height
+        )
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            dragCenter = center
         }
         let spacing: CGFloat = 8
-        let columns = 3
-        let local = CGPoint(x: point.x - gridFrame.minX, y: point.y - gridFrame.minY)
-        let cell = (gridFrame.width - spacing * CGFloat(columns - 1)) / CGFloat(columns)
-        guard cell > 1, gridFrame.width > 1 else { return nil }
-        let col = min(columns - 1, max(0, Int(local.x / (cell + spacing))))
-        let row = max(0, Int(local.y / (cell + spacing)))
-        let index = row * columns + col
-        guard cells.indices.contains(index) else { return nil }
-        return cells[index].id
+        let step = dragCellSize + spacing
+        let rows = max(1, (cells.count + 2) / 3)
+        let gridWidth = dragCellSize * 3 + spacing * 2
+        let gridHeight = dragCellSize * CGFloat(rows) + spacing * CGFloat(rows - 1)
+        let bounds = CGRect(x: -24, y: -24, width: gridWidth + 48, height: gridHeight + 48)
+        guard bounds.contains(center) else { return }
+        let col = min(2, max(0, Int(floor(center.x / step))))
+        let row = min(rows - 1, max(0, Int(floor(center.y / step))))
+        let targetIndex = min(cells.count - 1, row * 3 + col)
+        guard cells.indices.contains(targetIndex) else { return }
+        let targetID = cells[targetIndex].id
+        guard targetID != id else { return }
+        withAnimation(reduceMotion ? nil : .interactiveSpring(response: 0.28, dampingFraction: 0.86)) {
+            if MediaDraftOrdering.move(&cells, source: id, target: targetID) {
+                selectionFeedback.selectionChanged()
+                selectionFeedback.prepare()
+            }
+        }
     }
 
     private func clearDrag() {
         draggedID = nil
-        dragActiveArmed = false
-        dragLocation = nil
-        insideGrid = false
+        dragCenter = nil
+        dragOriginInWindow = .zero
         touchOffset = .zero
-        dragSize = .zero
+        dragCellSize = 0
     }
 }
 
@@ -378,7 +358,7 @@ private struct LocalThumbView: View {
 private struct MediaCellTouchSurface: UIViewRepresentable {
     var reorderEnabled: Bool
     var onTap: () -> Void
-    var onBegan: (CGPoint) -> Void
+    var onBegan: (CGPoint, CGRect) -> Void
     var onChanged: (CGPoint) -> Void
     var onEnded: () -> Void
 
@@ -455,7 +435,7 @@ private final class MediaCellTouchView: UIView, UIGestureRecognizerDelegate {
         case .began:
             reordering = true
             lockScroll()
-            coordinator?.parent.onBegan(point)
+            coordinator?.parent.onBegan(point, convert(bounds, to: nil))
         case .changed:
             guard reordering else { return }
             coordinator?.parent.onChanged(point)
