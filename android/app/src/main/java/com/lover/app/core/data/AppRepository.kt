@@ -789,13 +789,21 @@ class AppRepository @Inject constructor(
         caption: String,
         date: String? = null,
         assetOrder: List<MediaEditOrderItem>? = null,
+        onProgress: (MediaUploadProgress) -> Unit = {},
     ) {
         val epoch = state.value.sessionEpoch
+        val newCount = assetOrder?.count { it is MediaEditOrderItem.New } ?: 0
+        var uploadedCount = 0
+        if (newCount > 0) onProgress(MediaUploadProgress(0, newCount, 0f, "正在保存"))
         val orderPayload = assetOrder?.map { item ->
             when (item) {
                 is MediaEditOrderItem.Existing -> MediaAssetOrderItem(partId = item.partId)
                 is MediaEditOrderItem.New -> {
-                    val uploaded = uploadMediaPart(item.uri, SessionFence(epoch))
+                    val uploaded = uploadMediaPart(item.uri, SessionFence(epoch)) { fraction, phase ->
+                        onProgress(MediaUploadProgress(uploadedCount, newCount, fraction, phase))
+                    }
+                    uploadedCount += 1
+                    onProgress(MediaUploadProgress(uploadedCount, newCount, 1f, "正在保存"))
                     MediaAssetOrderItem(
                         type = uploaded.type,
                         assetId = uploaded.assetId,
@@ -804,6 +812,7 @@ class AppRepository @Inject constructor(
                 }
             }
         }
+        onProgress(MediaUploadProgress(newCount, newCount.coerceAtLeast(1), 1f, "正在保存"))
         requireSession(epoch)
         call {
             api.updateMedia(

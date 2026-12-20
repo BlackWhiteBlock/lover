@@ -4,10 +4,11 @@
  */
 import { display } from '@kit.ArkUI'
 import { AppNav, MediaDetailParams } from '../core/nav/AppNav'
-import { AppViewModel } from '../core/data/AppViewModel'
+import { AppViewModel, PendingMediaEdit } from '../core/data/AppViewModel'
 import { CoupleMood, SoleilMood, Colors, FontSizes } from '../core/design/Theme'
 import type { MoodPalette } from '../core/design/Theme'
 import { Fonts } from '../core/design/Fonts'
+import { LoverNoticeBar, NoticeKind } from '../core/design/LoverNotice'
 import { MediaItem, MediaAssetPart, MediaType, CoupleMember } from '../core/model/Models'
 import { DateUtils } from '../core/util/DateUtils'
 
@@ -24,6 +25,12 @@ struct MediaDetailPage {
   @State loading: boolean = true
   @State lightboxIndex: number = -1
   @State heroHeight: number = 480
+  @State savePending: boolean = false
+  @State saveFailed: boolean = false
+  @State saveProgress: number = 0
+  @State saveError: string = ''
+  @State notice: string = ''
+  @State noticeKind: NoticeKind = 'info'
   private vm: AppViewModel = AppViewModel.getInstance()
   private mediaId: string = ''
   private requestVersion: number = 0
@@ -31,6 +38,9 @@ struct MediaDetailPage {
   private ownerEpoch: number = -1
   private videoController: VideoController = new VideoController()
   private openingEdit: boolean = false
+  private syncTimer: number = -1
+  private seenUiEpoch: number = -1
+  private noticeTimer: number = -1
 
   aboutToAppear(): void {
     this.mood = this.vm.data.linked ? CoupleMood : SoleilMood
@@ -48,8 +58,11 @@ struct MediaDetailPage {
 
   onPageShow(): void {
     this.openingEdit = false
+    this.startSyncTimer()
     if (this.mediaId.length > 0 && this.current(this.requestVersion)) {
-      void this.loadMedia()
+      if (!this.applyPendingEdit()) {
+        void this.loadMedia()
+      }
     } else {
       this.mediaItem = null
       this.assets = []
@@ -60,6 +73,7 @@ struct MediaDetailPage {
 
   onPageHide(): void {
     this.requestVersion++
+    this.stopSyncTimer()
     if (this.assets[this.lightboxIndex]?.type === MediaType.VIDEO) {
       try { this.videoController.pause() } catch (_e) { this.closeLightbox() }
     }
@@ -67,6 +81,95 @@ struct MediaDetailPage {
 
   aboutToDisappear(): void {
     this.requestVersion++
+    this.stopSyncTimer()
+    if (this.noticeTimer >= 0) {
+      clearTimeout(this.noticeTimer)
+      this.noticeTimer = -1
+    }
+  }
+
+  private startSyncTimer(): void {
+    if (this.syncTimer !== -1) {
+      return
+    }
+    this.seenUiEpoch = this.vm.uiEpoch
+    this.syncTimer = setInterval(() => {
+      if (this.seenUiEpoch !== this.vm.uiEpoch) {
+        this.seenUiEpoch = this.vm.uiEpoch
+        this.syncSaveState()
+      }
+    }, 400)
+  }
+
+  private stopSyncTimer(): void {
+    if (this.syncTimer !== -1) {
+      clearInterval(this.syncTimer)
+      this.syncTimer = -1
+    }
+  }
+
+  private pendingEdit(): PendingMediaEdit | null {
+    const pending = this.vm.pendingMediaEdit
+    if (pending && pending.mediaId === this.mediaId) {
+      return pending
+    }
+    return null
+  }
+
+  private applyPendingEdit(): boolean {
+    const pending = this.pendingEdit()
+    if (!pending) {
+      this.savePending = false
+      this.saveFailed = false
+      this.saveProgress = 0
+      this.saveError = ''
+      return false
+    }
+    this.mediaItem = pending.preview
+    this.assets = MediaItem.sortedAssets(pending.preview)
+    this.loading = false
+    this.savePending = true
+    this.saveFailed = pending.failed
+    this.saveProgress = pending.progress
+    this.saveError = pending.errorText
+    return true
+  }
+
+  private syncSaveState(): void {
+    this.syncNotice()
+    if (this.applyPendingEdit()) {
+      return
+    }
+    const saved = this.vm.mediaEditSaved
+    if (saved && saved.id === this.mediaId) {
+      this.vm.consumeMediaEditSaved()
+      this.mediaItem = saved
+      this.assets = MediaItem.sortedAssets(saved)
+      this.loading = false
+      void this.loadMedia()
+    }
+  }
+
+  private syncNotice(): void {
+    if (this.vm.errorMessage && this.vm.errorMessage.length > 0) {
+      this.showNotice(this.vm.errorMessage, 'error')
+    } else if (this.vm.successMessage && this.vm.successMessage.length > 0) {
+      this.showNotice(this.vm.successMessage, 'success')
+    } else if (this.vm.noticeMessage && this.vm.noticeMessage.length > 0) {
+      this.showNotice(this.vm.noticeMessage, 'info')
+    }
+  }
+
+  private showNotice(message: string, kind: NoticeKind): void {
+    this.notice = message
+    this.noticeKind = kind
+    if (this.noticeTimer >= 0) {
+      clearTimeout(this.noticeTimer)
+    }
+    this.noticeTimer = setTimeout(() => {
+      this.notice = ''
+      this.noticeTimer = -1
+    }, 3600)
   }
 
   private current(version: number): boolean {
@@ -75,6 +178,9 @@ struct MediaDetailPage {
   }
 
   async loadMedia(): Promise<void> {
+    if (this.applyPendingEdit()) {
+      return
+    }
     const version = ++this.requestVersion
     let found = this.vm.consumePendingOpenMedia(this.mediaId)
     if (!found) {
@@ -97,7 +203,7 @@ struct MediaDetailPage {
     this.assets = MediaItem.sortedAssets(found)
     try {
       const signed = await this.vm.openMediaDetail(found)
-      if (!this.current(version)) {
+      if (!this.current(version) || this.pendingEdit()) {
         return
       }
       this.mediaItem = signed
@@ -188,6 +294,11 @@ struct MediaDetailPage {
 
   private openEdit(): void {
     if (this.openingEdit || !this.mediaItem) {
+      return
+    }
+    const pending = this.pendingEdit()
+    if (pending) {
+      this.showNotice(pending.failed ? '请先重试保存' : '正在保存，请稍候', 'info')
       return
     }
     this.openingEdit = true
@@ -324,6 +435,9 @@ struct MediaDetailPage {
 
               // ── Content ──
               Column({ space: 28 }) {
+                if (this.savePending) {
+                  this.SaveBanner()
+                }
                 Row({ space: 16 }) {
                   Row({ space: 6 }) {
                     Image($r('app.media.ic_calendar'))
@@ -458,9 +572,64 @@ struct MediaDetailPage {
       if (this.lightboxIndex >= 0 && this.lightboxIndex < this.assets.length) {
         this.Lightbox(this.assets[this.lightboxIndex])
       }
+
+      if (this.notice.length > 0) {
+        Column() {
+          LoverNoticeBar({
+            mood: this.mood,
+            message: this.notice,
+            kind: this.noticeKind,
+            onDismiss: () => { this.notice = '' },
+          })
+        }
+        .width('88%')
+        .position({ x: '6%', y: 12 })
+      }
     }
     .width('100%')
     .height('100%')
+  }
+
+  @Builder
+  SaveBanner() {
+    Column({ space: 8 }) {
+      Text(this.saveFailed ? '没有保存' : '正在保存')
+        .fontSize(15)
+        .fontFamily(Fonts.LATO)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.saveFailed ? this.mood.error : this.mood.accent)
+      if (this.saveFailed) {
+        Text(this.saveError.length > 0 ? this.saveError : '请重试，修改还留在这一页')
+          .fontSize(13)
+          .fontFamily(Fonts.LATO)
+          .fontColor(this.mood.stone)
+          .width('100%')
+        Text('重试')
+          .fontSize(14)
+          .fontFamily(Fonts.LATO)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Colors.white)
+          .padding({ left: 18, right: 18, top: 8, bottom: 8 })
+          .borderRadius(18)
+          .backgroundColor(this.mood.accent)
+          .onClick(() => {
+            this.vm.retryMediaEdit(this.mediaId)
+            this.applyPendingEdit()
+          })
+      } else {
+        Progress({ value: Math.round(this.saveProgress * 100), total: 100, type: ProgressType.Linear })
+          .width('100%')
+          .height(4)
+          .color(this.mood.accent)
+          .backgroundColor(SOFT_ROSE_FILL)
+      }
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .padding({ left: 18, right: 18, top: 14, bottom: 14 })
+    .backgroundColor('rgba(255,255,255,0.78)')
+    .border({ width: 1, color: SOFT_ROSE_BORDER })
+    .borderRadius(22)
   }
 
   private tailAssets(): TailAsset[] {

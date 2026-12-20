@@ -44,6 +44,27 @@ enum class LetterHistoryFilter(val apiValue: String, val label: String) {
     CAPSULE("capsule", "时间胶囊"),
 }
 
+/** 编辑时光保存中的详情预览。成功前详情页展示这份本地结果。 */
+data class PendingMediaEdit(
+    val mediaId: String,
+    val epoch: Long,
+    val preview: MediaItem,
+    val caption: String,
+    val date: String?,
+    val assetOrder: List<AppRepository.MediaEditOrderItem>?,
+    val completed: Int = 0,
+    val total: Int = 1,
+    val fileFraction: Float = 0f,
+    val failed: Boolean = false,
+    val errorText: String? = null,
+) {
+    val progress: Float
+        get() {
+            if (total <= 0) return 0f
+            return ((completed + fileFraction.coerceIn(0f, 1f)) / total).coerceIn(0f, 1f)
+        }
+}
+
 /** 时光页展示中的本地上传任务（未入库前） */
 data class PendingMediaUpload(
     val id: String,
@@ -87,6 +108,11 @@ class MainViewModel @Inject constructor(
     val promptTogetherDate = _promptTogetherDate.asStateFlow()
     private val _pendingMediaUploads = MutableStateFlow<List<PendingMediaUpload>>(emptyList())
     val pendingMediaUploads = _pendingMediaUploads.asStateFlow()
+    private val _pendingMediaEdit = MutableStateFlow<PendingMediaEdit?>(null)
+    val pendingMediaEdit = _pendingMediaEdit.asStateFlow()
+    private val _mediaEditSaved = MutableStateFlow<MediaItem?>(null)
+    val mediaEditSaved = _mediaEditSaved.asStateFlow()
+    private var mediaEditJob: Job? = null
     private val uploadJobs = mutableMapOf<String, Job>()
     private val foreground = MutableStateFlow(false)
     @Volatile private var leavingSession = false
@@ -110,6 +136,7 @@ class MainViewModel @Inject constructor(
                 if (state.sessionEpoch != epoch) {
                     epoch = state.sessionEpoch
                     clearUploads()
+                    clearMediaEdit()
                     pushRegisterJob?.cancel()
                     repository.resetMediaSession()
                 }
@@ -597,6 +624,88 @@ class MainViewModel @Inject constructor(
         requireSpace()
         date?.let { LocalDate.parse(it) }
         repository.updateMedia(id, caption, date, assetOrder)
+    }
+
+    /** 编辑保存立刻返回。详情页先展示本地结果，上传和同步在后台继续。 */
+    fun startMediaEdit(
+        preview: MediaItem,
+        caption: String,
+        date: String?,
+        assetOrder: List<AppRepository.MediaEditOrderItem>?,
+    ) {
+        requireSpace()
+        date?.let { LocalDate.parse(it) }
+        val existingPending = _pendingMediaEdit.value
+        if (existingPending != null) {
+            error(if (existingPending.failed) "请先重试保存" else "这段时光正在保存")
+        }
+        val pending = PendingMediaEdit(
+            mediaId = preview.id,
+            epoch = data.value.sessionEpoch,
+            preview = preview,
+            caption = caption,
+            date = date,
+            assetOrder = assetOrder,
+            total = assetOrder?.count { it is AppRepository.MediaEditOrderItem.New }?.coerceAtLeast(1) ?: 1,
+        )
+        _pendingMediaEdit.value = pending
+        runMediaEdit(pending)
+    }
+
+    fun retryMediaEdit(mediaId: String) {
+        val current = _pendingMediaEdit.value ?: return
+        if (current.mediaId != mediaId || !current.failed || mediaEditJob?.isActive == true) return
+        if (current.epoch != data.value.sessionEpoch) return
+        val retry = current.copy(failed = false, errorText = null, completed = 0, fileFraction = 0f)
+        _pendingMediaEdit.value = retry
+        runMediaEdit(retry)
+    }
+
+    fun consumeMediaEditSaved() {
+        _mediaEditSaved.value = null
+    }
+
+    private fun runMediaEdit(task: PendingMediaEdit) {
+        mediaEditJob?.cancel()
+        mediaEditJob = viewModelScope.launch {
+            try {
+                repository.updateMedia(task.mediaId, task.caption, task.date, task.assetOrder) { progress ->
+                    _pendingMediaEdit.update { current ->
+                        if (current?.mediaId != task.mediaId || current.failed) current
+                        else current.copy(
+                            completed = progress.completedFiles,
+                            total = progress.totalFiles.coerceAtLeast(1),
+                            fileFraction = progress.fileFraction,
+                        )
+                    }
+                }
+                if (task.epoch != data.value.sessionEpoch) return@launch
+                val fresh = runCatching {
+                    repository.ensureMediaOriginals(repository.loadMedia(task.mediaId))
+                }.getOrNull()
+                if (fresh != null) _mediaEditSaved.value = fresh
+                _pendingMediaEdit.value = null
+                noticeStore.success("已保存")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (task.epoch != data.value.sessionEpoch) return@launch
+                _pendingMediaEdit.update { current ->
+                    if (current?.mediaId != task.mediaId) current
+                    else current.copy(
+                        failed = true,
+                        errorText = error.message?.takeIf { it.isNotBlank() } ?: "保存失败，请重试",
+                    )
+                }
+            }
+        }
+    }
+
+    private fun clearMediaEdit() {
+        mediaEditJob?.cancel()
+        mediaEditJob = null
+        _pendingMediaEdit.value = null
+        _mediaEditSaved.value = null
     }
 
     fun deleteMedia(id: String) = launchAction("已删除") {

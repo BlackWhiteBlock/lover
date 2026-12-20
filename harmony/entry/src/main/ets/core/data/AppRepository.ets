@@ -713,15 +713,34 @@ export class AppRepository {
     caption: string,
     date: string | null,
     steps: MediaEditStep[],
+    onProgress: ((completed: number, total: number, fileFraction: number) => void) | null = null,
   ): Promise<void> {
     const order: MediaAssetOrderItem[] = []
     const epoch = this.tokenStore.epoch
+    let total = 0
+    for (let i = 0; i < steps.length; i++) {
+      if (steps[i].file) {
+        total += 1
+      }
+    }
+    let uploaded = 0
+    if (total > 0 && onProgress) {
+      onProgress(0, total, 0)
+    }
     for (let i = 0; i < steps.length; i++) {
       const step = steps[i]
       if (step.file) {
         const file = step.file
         const thumbnailAssetId = await this.uploadCover(file, epoch)
-        const assetId = await this.uploadFile(file, 'media', epoch)
+        const assetId = await this.uploadFile(file, 'media', epoch, (fraction: number) => {
+          if (onProgress) {
+            onProgress(uploaded, Math.max(total, 1), fraction)
+          }
+        })
+        uploaded += 1
+        if (onProgress) {
+          onProgress(uploaded, Math.max(total, 1), 1)
+        }
         const added: MediaAssetOrderItem = {
           type: file.isVideo ? MediaType.VIDEO : MediaType.IMAGE,
           assetId,

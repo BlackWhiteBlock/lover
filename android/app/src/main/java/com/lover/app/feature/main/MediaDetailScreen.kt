@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -66,8 +67,10 @@ import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.lover.app.core.design.Stone
 import com.lover.app.core.design.LocalMood
+import com.lover.app.core.media.LocalMediaThumb
 import com.lover.app.core.media.listMediaImageRequest
 import com.lover.app.core.media.rememberLocalVideoUri
+import com.lover.app.core.design.Rose
 import com.lover.app.core.model.CoupleMember
 import com.lover.app.core.model.MediaAssetPart
 import com.lover.app.core.model.MediaItem
@@ -86,6 +89,8 @@ fun MediaDetailScreen(
     members: List<CoupleMember>,
     onClose: () -> Unit,
     onEdit: () -> Unit,
+    saveState: PendingMediaEdit? = null,
+    onRetrySave: () -> Unit = {},
 ) {
     BackHandler(onBack = onClose)
     var lightboxIndex by remember { mutableStateOf<Int?>(null) }
@@ -124,13 +129,22 @@ fun MediaDetailScreen(
                     .height(heroHeight),
             ) {
                 if (coverUrl.isNotBlank() && cover != null) {
-                    val context = LocalContext.current
-                    AsyncImage(
-                        model = listMediaImageRequest(context, coverUrl, cover.assetId),
-                        contentDescription = title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    if (coverUrl.isLocalMediaUrl()) {
+                        LocalMediaThumb(
+                            uri = Uri.parse(coverUrl),
+                            modifier = Modifier.fillMaxSize(),
+                            contentDescription = title,
+                            showVideoBadge = false,
+                        )
+                    } else {
+                        val context = LocalContext.current
+                        AsyncImage(
+                            model = listMediaImageRequest(context, coverUrl, cover.assetId),
+                            contentDescription = title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 } else {
                     Box(Modifier.fillMaxSize().background(LocalMood.current.blush))
                 }
@@ -231,6 +245,9 @@ fun MediaDetailScreen(
                     .navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(28.dp),
             ) {
+                if (saveState != null) {
+                    MediaEditSaveBanner(saveState = saveState, onRetry = onRetrySave)
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -437,12 +454,20 @@ private fun MemoryMediaTile(
             .clickable(onClick = onClick),
     ) {
         if (url.isNotBlank()) {
-            AsyncImage(
-                model = listMediaImageRequest(context, url, asset.assetId),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
+            if (url.isLocalMediaUrl()) {
+                LocalMediaThumb(
+                    uri = Uri.parse(url),
+                    modifier = Modifier.fillMaxSize(),
+                    showVideoBadge = false,
+                )
+            } else {
+                AsyncImage(
+                    model = listMediaImageRequest(context, url, asset.assetId),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
         if (asset.type == MediaType.VIDEO) {
             Box(
@@ -585,6 +610,60 @@ private fun VideoPreviewPage(
         }
     }
 }
+
+@Composable
+private fun MediaEditSaveBanner(
+    saveState: PendingMediaEdit,
+    onRetry: () -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(Color.White.copy(alpha = 0.78f))
+            .border(1.dp, SoftRoseBorder, RoundedCornerShape(22.dp))
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            if (saveState.failed) "没有保存" else "正在保存",
+            color = if (saveState.failed) MaterialTheme.colorScheme.error else LocalMood.current.accent,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Medium,
+        )
+        if (saveState.failed) {
+            Text(
+                saveState.errorText?.takeIf { it.isNotBlank() } ?: "请重试，修改还留在这一页",
+                color = Stone,
+                fontSize = 13.sp,
+            )
+            Text(
+                "重试",
+                color = Color.White,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Rose)
+                    .clickable(onClick = onRetry)
+                    .padding(horizontal = 18.dp, vertical = 8.dp),
+            )
+        } else {
+            LinearProgressIndicator(
+                progress = { saveState.progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(999.dp)),
+                color = Rose,
+                trackColor = SoftRoseFill,
+            )
+        }
+    }
+}
+
+private fun String.isLocalMediaUrl(): Boolean =
+    startsWith("content:") || startsWith("file:")
 
 private fun formatMemoryDate(raw: String): String = runCatching {
     val date = LocalDate.parse(raw.take(10))

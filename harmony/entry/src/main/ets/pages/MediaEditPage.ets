@@ -51,6 +51,8 @@ struct MediaEditPage {
   private originalCaption: string = ''
   private originalDate: string = ''
   private originalOrder: string = ''
+  private sourceItem: MediaItem | null = null
+  private handedOff: boolean = false
   private active: boolean = false
   private owner: string = ''
   private page: PageScope = new PageScope()
@@ -109,6 +111,7 @@ struct MediaEditPage {
     this.isOwner = uid.length > 0 && !!item.uploaderId && item.uploaderId === uid
     this.canEditMedia = true
     this.canDelete = this.isOwner || item.origin === 'outing'
+    this.sourceItem = item
     this.cells = this.buildCells(item)
     this.originalOrder = this.orderKey()
     this.ready = true
@@ -192,7 +195,7 @@ struct MediaEditPage {
   aboutToDisappear(): void {
     this.active = false
     this.page.dispose()
-    if (!this.saving) {
+    if (!this.saving && !this.handedOff) {
       this.cleanup()
     }
     if (this.noticeTimer >= 0) {
@@ -638,18 +641,27 @@ struct MediaEditPage {
     const epoch = this.page.epoch
     try {
       const dateToSave = (this.canEditMedia && this.date !== this.originalDate) ? this.date : null
-      if (this.canEditMedia && this.mediaDirty()) {
-        await this.vm.updateMediaOrdered(this.mediaId, this.caption.trim(), dateToSave, this.editSteps())
-      } else {
-        await this.vm.updateMedia(this.mediaId, this.caption.trim(), dateToSave, null)
+      const canEditAssets = this.canEditMedia && this.mediaDirty()
+      const preview = this.buildPreview(dateToSave)
+      const files: MediaFileInput[] = []
+      for (let i = 0; i < this.cells.length; i++) {
+        const file = this.cells[i].file
+        if (file) {
+          files.push(file)
+        }
       }
+      this.vm.startMediaEdit(
+        preview,
+        this.caption.trim(),
+        dateToSave,
+        canEditAssets ? this.editSteps() : [],
+        canEditAssets,
+        files,
+      )
+      this.handedOff = true
       if (this.current() && this.page.current(epoch)) {
         this.active = false
         this.page.back(epoch)
-      } else if (this.current()) {
-        this.originalOrder = this.orderKey()
-        this.originalCaption = this.caption
-        this.originalDate = this.date
       }
     } catch (e) {
       if (this.current()) {
@@ -658,10 +670,64 @@ struct MediaEditPage {
     } finally {
       if (this.current()) {
         this.saving = false
-      } else {
-        this.cleanup()
       }
     }
+  }
+
+  private buildPreview(dateToSave: string | null): MediaItem {
+    const source = this.sourceItem ?? new MediaItem()
+    const preview = new MediaItem()
+    preview.id = this.mediaId
+    preview.caption = this.caption.trim()
+    preview.mediaDate = dateToSave ?? this.originalDate
+    preview.uploaderId = source.uploaderId
+    preview.createdAt = source.createdAt
+    preview.updatedAt = source.updatedAt
+    preview.origin = source.origin
+    preview.outingMeetAt = source.outingMeetAt
+    preview.outingCompletedAt = source.outingCompletedAt
+    const assets: MediaAssetPart[] = []
+    for (let i = 0; i < this.cells.length; i++) {
+      const cell = this.cells[i]
+      const part = new MediaAssetPart()
+      part.sortOrder = i
+      if (cell.file) {
+        const file = cell.file
+        part.id = `local-${i}`
+        part.assetId = `local-${i}`
+        part.type = file.isVideo ? MediaType.VIDEO : MediaType.IMAGE
+        part.url = this.localFileUrl(file.cachePath.length > 0 ? file.cachePath : file.previewPath)
+        part.thumbnailUrl = this.localPreview(file)
+      } else {
+        const remote = this.findRemote(cell.partId)
+        part.id = cell.partId
+        part.assetId = remote?.assetId ?? cell.partId
+        part.type = cell.isVideo ? MediaType.VIDEO : MediaType.IMAGE
+        part.thumbnailAssetId = remote?.thumbnailAssetId ?? null
+        part.url = (remote?.url && remote.url.length > 0) ? remote.url : cell.url
+        part.thumbnailUrl = (remote?.thumbnailUrl && remote.thumbnailUrl.length > 0) ? remote.thumbnailUrl : cell.url
+      }
+      assets.push(part)
+    }
+    preview.assets = assets
+    return preview
+  }
+
+  private findRemote(partId: string): MediaAssetPart | null {
+    const assets = this.sourceItem?.assets ?? []
+    for (let i = 0; i < assets.length; i++) {
+      if (assets[i].id === partId) {
+        return assets[i]
+      }
+    }
+    return null
+  }
+
+  private localFileUrl(path: string): string {
+    if (path.startsWith('file://') || path.startsWith('http') || path.startsWith('data:')) {
+      return path
+    }
+    return path.length > 0 ? `file://${path}` : ''
   }
 
   async confirmDelete(): Promise<void> {

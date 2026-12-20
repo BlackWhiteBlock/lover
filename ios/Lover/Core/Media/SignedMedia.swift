@@ -31,6 +31,12 @@ actor SignedImageCache {
         let identity = cacheKey.flatMap { $0.isEmpty ? nil : $0 } ?? stableSignedMediaCacheKey(raw)
         let key = "\(longEdge):\(identity)" as NSString
         if let hit = cache.object(forKey: key) { return hit }
+        if url.isFileURL {
+            guard let image = DisplayImageFit.thumbnail(at: url, longEdge: longEdge),
+                  let cg = image.cgImage else { return nil }
+            cache.setObject(image, forKey: key, cost: cg.bytesPerRow * cg.height)
+            return image
+        }
         guard let (file, response) = try? await URLSession.shared.download(from: url) else { return nil }
         defer { try? FileManager.default.removeItem(at: file) }
         guard !Task.isCancelled, let http = response as? HTTPURLResponse,

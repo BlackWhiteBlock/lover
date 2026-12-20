@@ -106,6 +106,24 @@ struct MediaAssetPart: Decodable, Equatable, Identifiable {
     private enum CodingKeys: String, CodingKey {
         case id, type, assetId, thumbnailAssetId, sortOrder, url, thumbnailUrl
     }
+
+    init(
+        id: String,
+        type: String,
+        assetId: String,
+        thumbnailAssetId: String? = nil,
+        sortOrder: Int,
+        url: String,
+        thumbnailUrl: String? = nil
+    ) {
+        self.id = id
+        self.type = type
+        self.assetId = assetId
+        self.thumbnailAssetId = thumbnailAssetId
+        self.sortOrder = sortOrder
+        self.url = url
+        self.thumbnailUrl = thumbnailUrl
+    }
 }
 
 struct MediaItem: Decodable, Equatable, Identifiable {
@@ -145,6 +163,15 @@ struct MediaItem: Decodable, Equatable, Identifiable {
     private enum CodingKeys: String, CodingKey {
         case id, caption, mediaDate, uploaderId, createdAt, assets
         case origin, outingMeetAt, outingCompletedAt
+    }
+
+    func previewCopy(caption: String, mediaDate: String, assets: [MediaAssetPart]) -> MediaItem {
+        var copy = self
+        copy.caption = caption
+        copy.mediaDate = mediaDate
+        copy.assets = assets
+        copy.hasCompleteAssetList = true
+        return copy
     }
 }
 

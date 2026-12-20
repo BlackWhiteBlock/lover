@@ -166,6 +166,8 @@ fun MainScreen(
     val state by viewModel.data.collectAsState()
     val tab by viewModel.selectedTab.collectAsState()
     val pendingUploads by viewModel.pendingMediaUploads.collectAsState()
+    val pendingMediaEdit by viewModel.pendingMediaEdit.collectAsState()
+    val mediaEditSaved by viewModel.mediaEditSaved.collectAsState()
     val promptTogether by viewModel.promptTogetherDate.collectAsState()
     val mediaUnreadCount by viewModel.mediaUnreadCount.collectAsState()
     val letterUnreadCount by viewModel.letterUnreadCount.collectAsState()
@@ -177,6 +179,11 @@ fun MainScreen(
     val scope = rememberCoroutineScope()
     var editor by remember { mutableStateOf<Editor?>(null) }
     var mediaDetail by remember { mutableStateOf<MediaItem?>(null) }
+    LaunchedEffect(mediaEditSaved?.id, mediaEditSaved?.updatedAt) {
+        val saved = mediaEditSaved ?: return@LaunchedEffect
+        if (mediaDetail?.id == saved.id) mediaDetail = saved
+        viewModel.consumeMediaEditSaved()
+    }
     var detailJob by remember { mutableStateOf<Job?>(null) }
     fun openDetail(id: String, cached: MediaItem? = null) {
         detailJob?.cancel()
@@ -407,7 +414,10 @@ fun MainScreen(
             val current = mediaDetail
             if (current != null) {
                 val cached = state.media.firstOrNull { it.id == current.id }
-                val live = if (cached != null) {
+                val pendingEdit = pendingMediaEdit?.takeIf { it.mediaId == current.id }
+                val live = if (pendingEdit != null) {
+                    pendingEdit.preview
+                } else if (cached != null) {
                     current.copy(
                         caption = cached.caption,
                         mediaDate = cached.mediaDate,
@@ -431,8 +441,16 @@ fun MainScreen(
                 MediaDetailScreen(
                     item = live,
                     members = state.couple?.members.orEmpty(),
+                    saveState = pendingEdit,
                     onClose = { mediaDetail = null },
-                    onEdit = { mediaEdit = live },
+                    onEdit = {
+                        if (pendingEdit != null) {
+                            viewModel.reportInfo(if (pendingEdit.failed) "请先重试保存" else "正在保存，请稍候")
+                        } else {
+                            mediaEdit = live
+                        }
+                    },
+                    onRetrySave = { viewModel.retryMediaEdit(live.id) },
                 )
             }
         }
@@ -485,17 +503,14 @@ fun MainScreen(
                             mediaDetail = item
                             mediaEdit = null
                         },
-                        onSave = { caption, date, assetOrder ->
-                            viewModel.updateMedia(
-                                id = item.id,
+                        onSave = { caption, date, assetOrder, preview ->
+                            viewModel.startMediaEdit(
+                                preview = preview,
                                 caption = caption,
                                 date = date,
                                 assetOrder = assetOrder,
                             )
-                            mediaDetail = item.copy(
-                                caption = caption,
-                                mediaDate = date ?: item.mediaDate,
-                            )
+                            mediaDetail = preview
                             mediaEdit = null
                         },
                         onDelete = {

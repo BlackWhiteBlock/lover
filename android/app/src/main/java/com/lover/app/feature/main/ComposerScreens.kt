@@ -763,6 +763,7 @@ fun MediaEditScreen(
         caption: String,
         date: String?,
         assetOrder: List<AppRepository.MediaEditOrderItem>?,
+        preview: MediaItem,
     ) -> Unit,
     onDelete: () -> Unit,
     onNotice: (String) -> Unit = {},
@@ -824,7 +825,17 @@ fun MediaEditScreen(
                 null
             }
             if (cells.isNotEmpty()) submit {
-                onSave(caption, if (canEditMedia && date != item.mediaDate) date else null, order)
+                val savedDate = if (canEditMedia && date != item.mediaDate) date else null
+                onSave(
+                    caption,
+                    savedDate,
+                    order,
+                    item.copy(
+                        caption = caption.trim(),
+                        mediaDate = savedDate ?: item.mediaDate,
+                        assets = mediaPreviewAssets(context, cells),
+                    ),
+                )
             }
         },
         showTopAction = false,

@@ -22,6 +22,19 @@ struct PendingMediaUpload: Identifiable {
     }
 }
 
+/// 编辑时光保存中的详情预览。成功前详情页展示这份本地结果。
+struct PendingMediaEdit {
+    var mediaId: String
+    var preview: MediaItem
+    var caption: String
+    var date: String
+    var cells: [MediaDraftCell]
+    var canEditAssets: Bool
+    var progress: Double = 0
+    var failed: Bool = false
+    var errorText: String = ""
+}
+
 @MainActor
 @Observable
 final class NoticeCenter {
@@ -89,6 +102,9 @@ final class AppRepository {
     var mediaRequestEpoch = 0
     var pendingMediaUploads: [PendingMediaUpload] = []
     var mediaUploadTasks: [UUID: Task<Void, Never>] = [:]
+    var pendingMediaEdit: PendingMediaEdit?
+    var mediaEditSaved: MediaItem?
+    var mediaEditTask: Task<Void, Never>?
 
     /// 默认自建 APIClient；测试可注入带 stub 会话的实例，行为不变。
     init(api: APIClient? = nil) {

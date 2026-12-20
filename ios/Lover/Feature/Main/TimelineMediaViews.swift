@@ -337,6 +337,7 @@ struct MemoryDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.mood) private var mood
     @Environment(AppRepository.self) private var repository
+    @Environment(NoticeCenter.self) private var notices
     @State var item: MediaItem
     @State private var full: MediaItem?
     @State private var lightboxTarget: MemoryLightboxTarget?
@@ -344,7 +345,11 @@ struct MemoryDetailView: View {
     @State private var deleted = false
     @State private var loadFailed = false
 
-    private var shown: MediaItem { full ?? item }
+    private var pendingEdit: PendingMediaEdit? {
+        guard let pending = repository.pendingMediaEdit, pending.mediaId == item.id else { return nil }
+        return pending
+    }
+    private var shown: MediaItem { pendingEdit?.preview ?? full ?? item }
     private var assets: [MediaAssetPart] { shown.assets.sorted { $0.sortOrder < $1.sortOrder } }
     private var title: String {
         shown.caption.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -385,7 +390,15 @@ struct MemoryDetailView: View {
         .onChange(of: editing) { _, active in
             guard !active else { return }
             if deleted { dismiss() }
+            else if pendingEdit != nil { return }
             else { Task { await loadDetail(markRead: false) } }
+        }
+        .onChange(of: repository.mediaEditSaved) { _, saved in
+            guard let saved, saved.id == item.id else { return }
+            item = saved
+            full = saved
+            repository.mediaEditSaved = nil
+            Task { await loadDetail(markRead: false) }
         }
         .fullScreenCover(item: $lightboxTarget) { target in
             if assets.indices.contains(target.index) {
@@ -414,7 +427,13 @@ struct MemoryDetailView: View {
             HStack {
                 glassButton(symbol: "chevron.left") { dismiss() }
                 Spacer()
-                glassButton(symbol: "pencil") { editing = true }
+                glassButton(symbol: "pencil") {
+                    if let pendingEdit {
+                        notices.info(pendingEdit.failed ? "请先重试保存" : "正在保存，请稍候")
+                    } else {
+                        editing = true
+                    }
+                }
             }
             .padding(.horizontal, 20)
             .padding(.top, 54)
@@ -440,6 +459,9 @@ struct MemoryDetailView: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 28) {
+            if let pendingEdit {
+                mediaEditSaveBanner(pendingEdit)
+            }
             HStack(spacing: 16) {
                 Label(formatMemoryDate(shown.mediaDate), systemImage: "calendar")
                 Text(uploaderName)
@@ -557,12 +579,48 @@ struct MemoryDetailView: View {
         .frame(maxWidth: .infinity)
     }
 
+    private func mediaEditSaveBanner(_ pending: PendingMediaEdit) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(pending.failed ? "没有保存" : "正在保存")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(pending.failed ? mood.error : mood.accent)
+            if pending.failed {
+                Text(pending.errorText.isEmpty ? "请重试，修改还留在这一页" : pending.errorText)
+                    .font(.system(size: 13))
+                    .foregroundStyle(mood.stone)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("重试") { repository.retryMediaEdit(mediaId: pending.mediaId) }
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 8)
+                    .background(mood.accent, in: Capsule())
+                    .buttonStyle(.plain)
+            } else {
+                ProgressView(value: pending.progress)
+                    .tint(mood.accent)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.white.opacity(0.78), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color(hex: 0xFFF1F2)))
+    }
+
     private func loadDetail(markRead: Bool) async {
         if markRead {
             await repository.markMediaRead(id: item.id)
         }
+        if pendingEdit != nil { return }
+        if let saved = repository.mediaEditSaved, saved.id == item.id {
+            item = saved
+            full = saved
+            repository.mediaEditSaved = nil
+        }
         let latest = repository.session.media.first(where: { $0.id == item.id }) ?? item
         let original = await repository.ensureOriginals(latest)
+        guard pendingEdit == nil else { return }
         item = latest
         full = original
         loadFailed = original.assets.contains { $0.url.isEmpty }

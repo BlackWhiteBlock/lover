@@ -283,7 +283,8 @@ extension AppRepository {
         caption: String,
         date: String,
         cells: [MediaDraftCell],
-        canEditAssets: Bool = true
+        canEditAssets: Bool = true,
+        onProgress: (@MainActor (Double) -> Void)? = nil
     ) async throws {
         if id == nil {
             let picks = cells.compactMap { cell -> PickedMedia? in
@@ -299,6 +300,12 @@ extension AppRepository {
         var order: [AssetOrderBody]? = nil
         if canEditAssets {
             order = []
+            let locals = cells.compactMap { cell -> PickedMedia? in
+                if case .local(let pick) = cell { return pick }
+                return nil
+            }
+            var uploadedCount = 0
+            if !locals.isEmpty { onProgress?(0) }
             for cell in cells {
                 switch cell {
                 case .remote(let part):
@@ -307,7 +314,12 @@ extension AppRepository {
                     }
                     order?.append(AssetOrderBody(partId: part.id, type: nil, assetId: nil, thumbnailAssetId: nil))
                 case .local(let pick):
-                    let uploaded = try await uploadPart(pick)
+                    let uploaded = try await uploadPart(pick) { fraction in
+                        let total = max(locals.count, 1)
+                        onProgress?(min(max((Double(uploadedCount) + fraction) / Double(total), 0), 1))
+                    }
+                    uploadedCount += 1
+                    onProgress?(Double(uploadedCount) / Double(max(locals.count, 1)))
                     order?.append(AssetOrderBody(partId: nil, type: uploaded.type, assetId: uploaded.assetId, thumbnailAssetId: uploaded.thumbnailAssetId))
                 }
             }
@@ -315,6 +327,7 @@ extension AppRepository {
                 throw BackendError(code: "EMPTY", message: "请至少保留一项照片或视频")
             }
         }
+        onProgress?(1)
         let updated = try await api.updateMedia(
             id: id ?? "",
             body: UpdateMediaBody(
@@ -328,6 +341,126 @@ extension AppRepository {
             session.media[index] = signed
         }
         await refreshMedia(year: mediaYear)
+    }
+
+    /// 编辑保存立刻返回。详情页先展示本地结果，上传和同步在后台继续。
+    func startMediaEdit(
+        preview: MediaItem,
+        caption: String,
+        date: String,
+        cells: [MediaDraftCell],
+        canEditAssets: Bool
+    ) {
+        if let pending = pendingMediaEdit {
+            notices.error(pending.failed ? "请先重试保存" : "这段时光正在保存")
+            return
+        }
+        pendingMediaEdit = PendingMediaEdit(
+            mediaId: preview.id,
+            preview: preview,
+            caption: caption,
+            date: date,
+            cells: cells,
+            canEditAssets: canEditAssets
+        )
+        runMediaEdit()
+    }
+
+    func retryMediaEdit(mediaId: String) {
+        guard pendingMediaEdit?.mediaId == mediaId, pendingMediaEdit?.failed == true else { return }
+        pendingMediaEdit?.failed = false
+        pendingMediaEdit?.errorText = ""
+        pendingMediaEdit?.progress = 0
+        runMediaEdit()
+    }
+
+    private func runMediaEdit() {
+        guard let task = pendingMediaEdit else { return }
+        mediaEditTask?.cancel()
+        let owner = session.generation
+        mediaEditTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.saveMedia(
+                    id: task.mediaId,
+                    caption: task.caption,
+                    date: task.date,
+                    cells: task.cells,
+                    canEditAssets: task.canEditAssets,
+                    onProgress: { progress in
+                        guard self.pendingMediaEdit?.mediaId == task.mediaId else { return }
+                        self.pendingMediaEdit?.progress = progress
+                    }
+                )
+                guard self.session.generation == owner, !Task.isCancelled else { return }
+                let latest = self.session.media.first(where: { $0.id == task.mediaId })
+                let fresh = latest == nil ? nil : await self.ensureOriginals(latest!)
+                guard self.session.generation == owner, !Task.isCancelled else { return }
+                self.mediaEditSaved = fresh ?? latest
+                self.pendingMediaEdit = nil
+                self.mediaEditTask = nil
+                self.notices.success("已保存")
+            } catch is CancellationError {
+                return
+            } catch {
+                guard self.session.generation == owner else { return }
+                self.pendingMediaEdit?.failed = true
+                self.pendingMediaEdit?.errorText = (error as? BackendError)?.message ?? "保存失败，请重试"
+                self.mediaEditTask = nil
+            }
+        }
+    }
+
+    func mediaEditPreview(existing: MediaItem, caption: String, date: String, cells: [MediaDraftCell]) -> MediaItem {
+        var assets: [MediaAssetPart] = []
+        for (index, cell) in cells.enumerated() {
+            switch cell {
+            case .remote(var part):
+                part.sortOrder = index
+                if part.url.isEmpty, let preview = part.previewURL {
+                    part.url = preview
+                }
+                assets.append(part)
+            case .local(let pick):
+                let urls = localPreviewURLs(pick)
+                assets.append(MediaAssetPart(
+                    id: "local-\(pick.id.uuidString)",
+                    type: pick.isVideo ? "video" : "image",
+                    assetId: "local-\(pick.id.uuidString)",
+                    sortOrder: index,
+                    url: urls.original,
+                    thumbnailUrl: urls.thumb
+                ))
+            }
+        }
+        return existing.previewCopy(
+            caption: caption.trimmingCharacters(in: .whitespacesAndNewlines),
+            mediaDate: date,
+            assets: assets
+        )
+    }
+
+    private func localPreviewURLs(_ pick: PickedMedia) -> (original: String, thumb: String?) {
+        var original = ""
+        if case .file(let file) = pick.payload {
+            original = file.url.absoluteString
+        }
+        var thumb: String?
+        if let data = pick.thumbnailJPEG, !data.isEmpty {
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("media-edit-\(pick.id.uuidString).jpg")
+            try? data.write(to: url, options: .atomic)
+            thumb = url.absoluteString
+            if original.isEmpty { original = thumb ?? "" }
+        } else if !pick.isVideo, original.isEmpty, case .bytes(let data) = pick.payload, !data.isEmpty {
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("media-edit-\(pick.id.uuidString).jpg")
+            try? data.write(to: url, options: .atomic)
+            original = url.absoluteString
+            thumb = original
+        }
+        if thumb == nil, !original.isEmpty { thumb = original }
+        return (original, thumb)
     }
 
     func updateMedia(id: String, caption: String, date: String, picks: [PickedMedia]) async throws {
@@ -433,6 +566,10 @@ extension AppRepository {
         mediaUploadTasks.values.forEach { $0.cancel() }
         mediaUploadTasks.removeAll()
         pendingMediaUploads.removeAll()
+        mediaEditTask?.cancel()
+        mediaEditTask = nil
+        pendingMediaEdit = nil
+        mediaEditSaved = nil
         mediaRequestEpoch += 1
         mediaLoading = false
         loadingMore = false

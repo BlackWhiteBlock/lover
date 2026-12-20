@@ -49,6 +49,30 @@ export class PendingMediaUpload {
   }
 }
 
+/** 编辑时光保存中的详情预览。成功前详情页展示这份本地结果。 */
+export class PendingMediaEdit {
+  mediaId: string = ''
+  epoch: number = 0
+  preview: MediaItem = new MediaItem()
+  caption: string = ''
+  date: string | null = null
+  steps: MediaEditStep[] = []
+  canEditAssets: boolean = true
+  files: MediaFileInput[] = []
+  completed: number = 0
+  total: number = 1
+  fileFraction: number = 0
+  failed: boolean = false
+  errorText: string = ''
+
+  get progress(): number {
+    if (this.total <= 0) {
+      return 0
+    }
+    return Math.min(1, Math.max(0, (this.completed + Math.min(this.fileFraction, 1)) / this.total))
+  }
+}
+
 class HeldTimelineUpload {
   id: string = ''
   ownerId: string = ''
@@ -73,6 +97,9 @@ export class AppViewModel {
   restoreComplete: boolean = false
   promptTogetherDate: boolean = false
   pendingMediaUploads: PendingMediaUpload[] = []
+  pendingMediaEdit: PendingMediaEdit | null = null
+  mediaEditSaved: MediaItem | null = null
+  private mediaEditRunning: boolean = false
   private heldUploads: HeldTimelineUpload[] = []
   private runningUploads: string[] = []
   letterHistoryFilter: string = 'all'
@@ -137,6 +164,8 @@ export class AppViewModel {
     this.heldUploads = []
     this.runningUploads = []
     this.pendingMediaUploads = []
+    this.clearMediaEdit(true)
+    this.mediaEditSaved = null
     this.pendingOpenMedia = null
     this.clearComposePending()
     this.promptTogetherDate = false
@@ -823,6 +852,133 @@ export class AppViewModel {
     id: string, caption: string, date: string | null, steps: MediaEditStep[],
   ): Promise<void> {
     await this.launchAction('已保存', () => this.repository.updateMediaOrdered(id, caption, date, steps))
+  }
+
+  /** 编辑保存立刻返回。详情页先展示本地结果，上传和同步在后台继续。 */
+  startMediaEdit(
+    preview: MediaItem,
+    caption: string,
+    date: string | null,
+    steps: MediaEditStep[],
+    canEditAssets: boolean,
+    files: MediaFileInput[],
+  ): void {
+    if (this.pendingMediaEdit) {
+      throw new Error(this.pendingMediaEdit.failed ? '请先重试保存' : '这段时光正在保存')
+    }
+    const pending = new PendingMediaEdit()
+    pending.mediaId = preview.id
+    pending.epoch = this.sessionEpoch
+    pending.preview = preview
+    pending.caption = caption
+    pending.date = date
+    pending.steps = steps
+    pending.canEditAssets = canEditAssets
+    pending.files = files
+    let total = 0
+    for (let i = 0; i < steps.length; i++) {
+      if (steps[i].file) {
+        total += 1
+      }
+    }
+    pending.total = Math.max(total, 1)
+    this.pendingMediaEdit = pending
+    this.bumpUi()
+    void this.runMediaEdit(pending)
+  }
+
+  retryMediaEdit(mediaId: string): void {
+    const current = this.pendingMediaEdit
+    if (!current || current.mediaId !== mediaId || !current.failed || this.mediaEditRunning) {
+      return
+    }
+    if (current.epoch !== this.sessionEpoch) {
+      return
+    }
+    current.failed = false
+    current.errorText = ''
+    current.completed = 0
+    current.fileFraction = 0
+    this.pendingMediaEdit = current
+    this.bumpUi()
+    void this.runMediaEdit(current)
+  }
+
+  consumeMediaEditSaved(): MediaItem | null {
+    const saved = this.mediaEditSaved
+    this.mediaEditSaved = null
+    return saved
+  }
+
+  private async runMediaEdit(task: PendingMediaEdit): Promise<void> {
+    this.mediaEditRunning = true
+    try {
+      if (task.canEditAssets) {
+        await this.repository.updateMediaOrdered(
+          task.mediaId,
+          task.caption,
+          task.date,
+          task.steps,
+          (completed: number, total: number, fileFraction: number) => {
+            if (!this.pendingMediaEdit || this.pendingMediaEdit.mediaId !== task.mediaId || this.pendingMediaEdit.failed) {
+              return
+            }
+            this.pendingMediaEdit.completed = completed
+            this.pendingMediaEdit.total = Math.max(total, 1)
+            this.pendingMediaEdit.fileFraction = fileFraction
+            this.bumpUi()
+          },
+        )
+      } else {
+        await this.repository.updateMedia(task.mediaId, task.caption, task.date, null)
+      }
+      if (task.epoch !== this.sessionEpoch) {
+        return
+      }
+      let fresh = this.data.media.find((item: MediaItem) => item.id === task.mediaId) ?? null
+      if (!fresh) {
+        fresh = await this.fetchMediaDetail(task.mediaId)
+      }
+      if (fresh) {
+        try {
+          fresh = await this.openMediaDetail(fresh)
+        } catch (_e) {
+          // 保留列表里已有的预览地址
+        }
+      }
+      if (task.epoch !== this.sessionEpoch) {
+        return
+      }
+      this.mediaEditSaved = fresh
+      this.clearMediaEdit(true)
+      this.successMessage = '已保存'
+      this.errorMessage = null
+      this.armNoticeAutoDismiss()
+      this.bumpUi()
+    } catch (error) {
+      if (task.epoch !== this.sessionEpoch) {
+        return
+      }
+      const err = error instanceof Error ? error : new Error(String(error))
+      if (this.pendingMediaEdit && this.pendingMediaEdit.mediaId === task.mediaId) {
+        this.pendingMediaEdit.failed = true
+        this.pendingMediaEdit.errorText = err.message && err.message.length > 0 ? err.message : '保存失败，请重试'
+      }
+      this.bumpUi()
+    } finally {
+      this.mediaEditRunning = false
+    }
+  }
+
+  private clearMediaEdit(releaseFiles: boolean): void {
+    const pending = this.pendingMediaEdit
+    this.pendingMediaEdit = null
+    this.mediaEditRunning = false
+    if (releaseFiles && pending) {
+      for (let i = 0; i < pending.files.length; i++) {
+        void MediaFileAccess.removePicked(pending.files[i])
+      }
+    }
   }
 
   /** 选图，不写入创作页队列。编辑时光「继续添加」用。 */

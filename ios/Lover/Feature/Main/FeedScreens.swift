@@ -2406,20 +2406,33 @@ struct MediaComposeSheet: View {
             finishDraft(publish: true)
             return
         }
-        busy = true
-        defer { busy = false }
-        do {
-            try await repository.saveMedia(
-                id: existing?.id,
+        if let existing {
+            if cells.contains(where: { cell in
+                if case .local(let pick) = cell { return !pick.ready }
+                return false
+            }) {
+                notices.error("照片或视频还在读取，请稍候")
+                return
+            }
+            if let pending = repository.pendingMediaEdit {
+                notices.error(pending.failed ? "请先重试保存" : "这段时光正在保存")
+                return
+            }
+            let savedDate = canEditMedia ? dayString(date) : existing.mediaDate
+            let preview = repository.mediaEditPreview(
+                existing: existing,
                 caption: caption,
-                date: canEditMedia ? dayString(date) : (existing?.mediaDate ?? dayString(date)),
+                date: savedDate,
+                cells: cells
+            )
+            repository.startMediaEdit(
+                preview: preview,
+                caption: caption,
+                date: savedDate,
                 cells: cells,
                 canEditAssets: canEditMedia
             )
-            notices.success("已保存")
             dismiss()
-        } catch {
-            notices.error((error as? BackendError)?.message ?? "保存失败")
         }
     }
 
