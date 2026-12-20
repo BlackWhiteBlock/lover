@@ -56,6 +56,12 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission(),
     ) { }
 
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        com.lover.app.core.push.LoverPush.notifyArrived()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         val systemSplash = installSplashScreen()
         systemSplash.setKeepOnScreenCondition { false }
@@ -132,6 +138,12 @@ private fun LoverSessionRoot(
         mainViewModel.coupleRevealEvent.collect { linkId ->
             revealLinkId = linkId
             revealVisible = true
+        }
+    }
+
+    LaunchedEffect(mainViewModel) {
+        com.lover.app.core.push.LoverPush.notifications.collect {
+            mainViewModel.refreshSessionQuietly()
         }
     }
 

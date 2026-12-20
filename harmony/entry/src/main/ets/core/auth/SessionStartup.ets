@@ -1,6 +1,7 @@
 import { common } from '@kit.AbilityKit'
 import { AppViewModel } from '../data/AppViewModel'
 import { finishAction } from '../nav/AppNav'
+import { PushBridge } from '../push/PushBridge'
 
 /** Index 独占启动恢复（含重试）；Ability 只在启动完成后的回前台做静默刷新。 */
 export class SessionStartup {
@@ -25,7 +26,18 @@ export class SessionStartup {
     const vm = SessionStartup.vm ?? AppViewModel.init(context)
     SessionStartup.vm = vm
     vm.setForeground(SessionStartup.foreground)
+    PushBridge.onNotification = () => {
+      SessionStartup.refreshOnNotification()
+    }
     return vm
+  }
+
+  static refreshOnNotification(): void {
+    const vm = SessionStartup.vm
+    if (!vm) return
+    if (SessionStartup.ready && vm.restoreComplete && vm.data.sessionReady && vm.data.profileCompleted) {
+      finishAction(vm.refreshSessionQuietly())
+    }
   }
 
   static setForeground(context: common.UIAbilityContext, visible: boolean): void {
@@ -47,6 +59,7 @@ export class SessionStartup {
 
   static detach(context: common.UIAbilityContext): void {
     if (SessionStartup.context !== context) return
+    PushBridge.onNotification = null
     SessionStartup.context = null
     SessionStartup.vm?.detach(context)
     SessionStartup.vm = null

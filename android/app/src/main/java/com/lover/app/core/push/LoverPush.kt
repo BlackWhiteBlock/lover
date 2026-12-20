@@ -13,6 +13,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.withTimeoutOrNull
 
 data class PushToken(val id: String, val vendor: String)
@@ -41,6 +43,12 @@ object LoverPush {
 
     private class PendingToken(val vendor: String, val result: CompletableDeferred<String> = CompletableDeferred())
     private val waiting = AtomicReference<PendingToken?>()
+    private val _notifications = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val notifications: SharedFlow<Unit> = _notifications
+
+    fun notifyArrived() {
+        _notifications.tryEmit(Unit)
+    }
 
     fun prepare(context: Context) {
         val app = context.applicationContext

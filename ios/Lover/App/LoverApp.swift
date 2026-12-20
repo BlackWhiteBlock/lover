@@ -19,6 +19,9 @@ struct LoverApp: App {
                     LoverPush.onToken = { id in
                         Task { await repository.reportPush(id) }
                     }
+                    LoverPush.onNotification = {
+                        Task { await repository.refreshSessionQuietly() }
+                    }
                     await repository.bootstrap()
                 }
         }

@@ -4,6 +4,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit'
 import { window } from '@kit.ArkUI'
 import { SessionStartup } from '../core/auth/SessionStartup'
 import { ensureBrandFonts, resetBrandFontsFlag } from '../core/design/BrandFonts'
+import { PushBridge } from '../core/push/PushBridge'
 
 const TAG = 'EntryAbility'
 const DOMAIN = 0x0001
@@ -41,6 +42,11 @@ export default class EntryAbility extends UIAbility {
   onWindowStageDestroy(): void {
     hilog.info(DOMAIN, TAG, 'onWindowStageDestroy')
     SessionStartup.setForeground(this.context, false)
+  }
+
+  onNewWant(_want: Want, _launchParam: AbilityConstant.LaunchParam): void {
+    hilog.info(DOMAIN, TAG, 'onNewWant')
+    PushBridge.notifyArrived()
   }
 
   onForeground(): void {

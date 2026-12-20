@@ -42,5 +42,10 @@ class XiaomiPushReceiver : PushMessageReceiver() {
 
     override fun onNotificationMessageArrived(context: Context, message: MiPushMessage) {
         LoverPush.disableBadges(context)
+        LoverPush.notifyArrived()
+    }
+
+    override fun onNotificationMessageClicked(context: Context, message: MiPushMessage) {
+        LoverPush.notifyArrived()
     }
 }

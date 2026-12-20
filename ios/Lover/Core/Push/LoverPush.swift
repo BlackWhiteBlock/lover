@@ -5,6 +5,7 @@ import UserNotifications
 @MainActor
 enum LoverPush {
     static var onToken: ((String) -> Void)?
+    static var onNotification: (() -> Void)?
     private static let defaultsKey = "lover.push.registrationId"
     private static let sandboxKey = "lover.push.sandbox"
 
@@ -67,6 +68,14 @@ final class LoverAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        [.banner, .sound]
+        LoverPush.onNotification?()
+        return [.banner, .sound]
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse
+    ) async {
+        LoverPush.onNotification?()
     }
 }
