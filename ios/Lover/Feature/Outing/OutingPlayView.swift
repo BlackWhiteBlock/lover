@@ -742,10 +742,14 @@ struct OutingPlayView: View {
         let detail = [whenText, place.area].filter { !$0.isEmpty }.joined(separator: " · ")
         let canComplete = item.mediaItemId.isEmpty
         return ZStack(alignment: .bottomLeading) {
-            Image("OutingIdle").resizable().scaledToFill()
-            if let url = place.imageUrl, !url.isEmpty {
-                RemoteImage(urlString: url)
-            }
+            Color.clear
+                .overlay {
+                    Image("OutingIdle").resizable().scaledToFill()
+                    if let url = place.imageUrl, !url.isEmpty {
+                        RemoteImage(urlString: url)
+                    }
+                }
+                .clipped()
             LinearGradient(
                 colors: [Color.black.opacity(0.08), Color(hex: 0x4A2A32).opacity(0.72)],
                 startPoint: .top,
@@ -938,7 +942,11 @@ struct OutingPlayView: View {
             RoundedRectangle(cornerRadius: 34, style: .continuous)
                 .fill(Color(hex: 0x4A2A32))
             if let url = place?.imageUrl, !url.isEmpty {
-                RemoteImage(urlString: url)
+                Color.clear
+                    .overlay {
+                        RemoteImage(urlString: url)
+                    }
+                    .clipped()
             } else {
                 // 对齐安卓 PlaceCard：无远程图时用 outing_idle 背景图（ContentScale.Crop）。
                 Color.clear
@@ -1348,9 +1356,13 @@ struct OutingInviteCard: View {
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
-                RemoteImage(urlString: invite.place.imageUrl, onLoad: { loaded in
-                    loadedPhotoURL = loaded ? invite.place.imageUrl : nil
-                })
+                Color.clear
+                    .overlay {
+                        RemoteImage(urlString: invite.place.imageUrl, onLoad: { loaded in
+                            loadedPhotoURL = loaded ? invite.place.imageUrl : nil
+                        })
+                    }
+                    .clipped()
                 if onPhoto {
                     LinearGradient(
                         colors: [Color.black.opacity(0.22), Color(hex: 0x4A2A32).opacity(0.55)],
