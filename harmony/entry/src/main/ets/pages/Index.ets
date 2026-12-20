@@ -1,6 +1,6 @@
 /**
  * Splash — two heart petals approach, tips meet, rotate ±15° → logo.
- * Timing mirrors Android SplashScreen.kt (~6.8s).
+ * Timing keeps the Android splash sequence, shortened to 3.5s so store cold-start can finish under 4s.
  */
 import { AppNav, finishAction, PageScope } from '../core/nav/AppNav'
 import { SessionStartup } from '../core/auth/SessionStartup'
@@ -20,6 +20,18 @@ import {
   SPLASH_TOTAL_MS,
   SPLASH_STAGE_GAP,
   SPLASH_SCALE_DUR_MS,
+  SPLASH_FADE_MS,
+  SPLASH_FADE_LEFT_LEAD_MS,
+  SPLASH_FADE_RIGHT_LEAD_MS,
+  SPLASH_RIGHT_STAGGER_MS,
+  SPLASH_ROTATE_MS,
+  SPLASH_GLOW_MS,
+  SPLASH_RIPPLE_MS,
+  SPLASH_RIPPLE2_DELAY_MS,
+  SPLASH_RIPPLE3_DELAY_MS,
+  SPLASH_WORD_DELAY_MS,
+  SPLASH_WORD_MS,
+  SPLASH_WASH_MS,
 } from './SplashHearts'
 
 @Entry
@@ -142,24 +154,24 @@ struct Index {
 
   private loopWash(toHigh: boolean): void {
     const target = toHigh ? 1.1 : 0.94
-    this.animBezier(2800, 0.4, 0, 0.2, 1, () => {
+    this.animBezier(SPLASH_WASH_MS, 0.4, 0, 0.2, 1, () => {
       this.washPulse = target
     })
-    this.schedule(() => this.loopWash(!toHigh), 2800)
+    this.schedule(() => this.loopWash(!toHigh), SPLASH_WASH_MS)
   }
 
   runSplash(): void {
     // 1) Fade petals in
     this.schedule(() => {
-      this.animTo(400, Curve.EaseOut, () => {
+      this.animTo(SPLASH_FADE_MS, Curve.EaseOut, () => {
         this.leftOpacity = 1
       })
-    }, SPLASH_APPROACH_DELAY_MS - 100)
+    }, SPLASH_APPROACH_DELAY_MS - SPLASH_FADE_LEFT_LEAD_MS)
     this.schedule(() => {
-      this.animTo(400, Curve.EaseOut, () => {
+      this.animTo(SPLASH_FADE_MS, Curve.EaseOut, () => {
         this.rightOpacity = 1
       })
-    }, SPLASH_APPROACH_DELAY_MS - 60)
+    }, SPLASH_APPROACH_DELAY_MS - SPLASH_FADE_RIGHT_LEAD_MS)
 
     // 2) Approach from sides → tips meet at center
     this.schedule(() => {
@@ -171,23 +183,23 @@ struct Index {
       this.animBezier(SPLASH_APPROACH_DUR_MS, 0.33, 0, 0.2, 1, () => {
         this.rightX = 0
       })
-    }, SPLASH_APPROACH_DELAY_MS + 40)
+    }, SPLASH_APPROACH_DELAY_MS + SPLASH_RIGHT_STAGGER_MS)
 
     // 3) Impact: rotate ±15° + bounce + glow/ripples
     this.schedule(() => {
-      this.animBezier(700, 0.34, 1.56, 0.64, 1, () => {
+      this.animBezier(SPLASH_ROTATE_MS, 0.34, 1.56, 0.64, 1, () => {
         this.leftRotate = 15
       })
-      this.animBezier(700, 0.34, 1.56, 0.64, 1, () => {
+      this.animBezier(SPLASH_ROTATE_MS, 0.34, 1.56, 0.64, 1, () => {
         this.rightRotate = -15
       })
       this.animTo(SPLASH_SCALE_DUR_MS, Curve.Linear, () => {
         this.leftScaleT = 1
       })
-      this.animTo(1100, Curve.FastOutSlowIn, () => {
+      this.animTo(SPLASH_GLOW_MS, Curve.FastOutSlowIn, () => {
         this.glowT = 1
       })
-      this.animBezier(1500, 0.22, 1, 0.36, 1, () => {
+      this.animBezier(SPLASH_RIPPLE_MS, 0.22, 1, 0.36, 1, () => {
         this.ripple1 = 1
       })
     }, SPLASH_IMPACT_MS)
@@ -196,26 +208,26 @@ struct Index {
       this.animTo(SPLASH_SCALE_DUR_MS, Curve.Linear, () => {
         this.rightScaleT = 1
       })
-    }, SPLASH_IMPACT_MS + 40)
+    }, SPLASH_IMPACT_MS + SPLASH_RIGHT_STAGGER_MS)
 
     this.schedule(() => {
-      this.animBezier(1500, 0.22, 1, 0.36, 1, () => {
+      this.animBezier(SPLASH_RIPPLE_MS, 0.22, 1, 0.36, 1, () => {
         this.ripple2 = 1
       })
-    }, SPLASH_IMPACT_MS + 140)
+    }, SPLASH_IMPACT_MS + SPLASH_RIPPLE2_DELAY_MS)
     this.schedule(() => {
-      this.animBezier(1500, 0.22, 1, 0.36, 1, () => {
+      this.animBezier(SPLASH_RIPPLE_MS, 0.22, 1, 0.36, 1, () => {
         this.ripple3 = 1
       })
-    }, SPLASH_IMPACT_MS + 300)
+    }, SPLASH_IMPACT_MS + SPLASH_RIPPLE3_DELAY_MS)
 
     // 4) Wordmark
     this.schedule(() => {
-      this.animBezier(1000, 0.22, 1, 0.36, 1, () => {
+      this.animBezier(SPLASH_WORD_MS, 0.22, 1, 0.36, 1, () => {
         this.wordOpacity = 1
         this.wordY = 0
       })
-    }, SPLASH_IMPACT_MS + 650)
+    }, SPLASH_IMPACT_MS + SPLASH_WORD_DELAY_MS)
 
     // 5) Fade out → navigate
     this.schedule(() => {

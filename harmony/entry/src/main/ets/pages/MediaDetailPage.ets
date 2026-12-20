@@ -597,7 +597,7 @@ struct MediaDetailPage {
         .fontSize(15)
         .fontFamily(Fonts.LATO)
         .fontWeight(FontWeight.Medium)
-        .fontColor(this.saveFailed ? this.mood.error : this.mood.accent)
+        .fontColor(this.saveFailed ? Colors.error : this.mood.accent)
       if (this.saveFailed) {
         Text(this.saveError.length > 0 ? this.saveError : '请重试，修改还留在这一页')
           .fontSize(13)

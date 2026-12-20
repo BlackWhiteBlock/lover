@@ -3,12 +3,25 @@
  * Petals use PNG (SVG Image is unreliable on Harmony).
  */
 export const SPLASH_SVG_SIZE: number = 148
-export const SPLASH_APPROACH_DELAY_MS: number = 700
-export const SPLASH_APPROACH_DUR_MS: number = 2200
+/** 上架检测要求冷启动在 4000ms 内完成。整条时间轴按 3500/6800 加快，动作顺序不变。 */
+export const SPLASH_APPROACH_DELAY_MS: number = 360
+export const SPLASH_APPROACH_DUR_MS: number = 1132
 export const SPLASH_IMPACT_MS: number = SPLASH_APPROACH_DELAY_MS + SPLASH_APPROACH_DUR_MS
-export const SPLASH_TOTAL_MS: number = 6800
+export const SPLASH_TOTAL_MS: number = 3500
 export const SPLASH_STAGE_GAP: number = 16
-export const SPLASH_SCALE_DUR_MS: number = 900
+export const SPLASH_SCALE_DUR_MS: number = 463
+export const SPLASH_FADE_MS: number = 206
+export const SPLASH_FADE_LEFT_LEAD_MS: number = 51
+export const SPLASH_FADE_RIGHT_LEAD_MS: number = 31
+export const SPLASH_RIGHT_STAGGER_MS: number = 21
+export const SPLASH_ROTATE_MS: number = 360
+export const SPLASH_GLOW_MS: number = 566
+export const SPLASH_RIPPLE_MS: number = 772
+export const SPLASH_RIPPLE2_DELAY_MS: number = 72
+export const SPLASH_RIPPLE3_DELAY_MS: number = 154
+export const SPLASH_WORD_DELAY_MS: number = 335
+export const SPLASH_WORD_MS: number = 515
+export const SPLASH_WASH_MS: number = 1441
 
 /** Tip origin 50% / 87.5% of petal box */
 const TIP_OX: number = 0.5
@@ -55,20 +68,20 @@ export function glowKeyframe(t: number): number[] {
 }
 
 export function scaleKeyframe(t: number): number {
-  const ms = Math.min(1, Math.max(0, t)) * SPLASH_SCALE_DUR_MS
-  if (ms <= 0) {
+  const u = Math.min(1, Math.max(0, t))
+  if (u <= 0) {
     return 1
   }
-  if (ms <= 200) {
-    return lerp(1, 1.22, ms / 200)
+  if (u <= 200 / 900) {
+    return lerp(1, 1.22, u / (200 / 900))
   }
-  if (ms <= 480) {
-    return lerp(1.22, 0.87, (ms - 200) / 280)
+  if (u <= 480 / 900) {
+    return lerp(1.22, 0.87, (u - 200 / 900) / (280 / 900))
   }
-  if (ms <= 700) {
-    return lerp(0.87, 1.06, (ms - 480) / 220)
+  if (u <= 700 / 900) {
+    return lerp(0.87, 1.06, (u - 480 / 900) / (220 / 900))
   }
-  return lerp(1.06, 1, (ms - 700) / 200)
+  return lerp(1.06, 1, (u - 700 / 900) / (200 / 900))
 }
 
 function lerp(a: number, b: number, u: number): number {
