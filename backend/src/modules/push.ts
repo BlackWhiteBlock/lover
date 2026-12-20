@@ -6,7 +6,7 @@ const deviceSchema = z.object({
   registrationId: z.string().trim().min(1).max(1024),
   platform: z.enum(['android', 'harmony', 'ios']),
   vendor: z.enum(['apns', 'huawei', 'honor', 'xiaomi', 'oppo', 'vivo', 'harmony']),
-  sandbox: z.boolean().default(false),
+  sandbox: z.boolean().optional(),
 }).strict();
 
 const removeSchema = z.object({
@@ -18,6 +18,7 @@ export function registerPush(app: FastifyInstance, context: AppContext, auth: Au
 
   app.put('/api/push/device', { preHandler: auth }, async (request) => {
     const input = deviceSchema.parse(request.body);
+    const sandbox = input.sandbox ?? (input.vendor === 'apns' ? context.config.push.apns.useSandbox : false);
     await db.query(
       `insert into push_devices (registration_id, user_id, platform, vendor, sandbox, updated_at)
        values ($1, $2, $3, $4, $5, now())
@@ -27,7 +28,7 @@ export function registerPush(app: FastifyInstance, context: AppContext, auth: Au
              vendor = excluded.vendor,
              sandbox = excluded.sandbox,
              updated_at = now()`,
-      [input.registrationId, request.user.id, input.platform, input.vendor, input.sandbox],
+      [input.registrationId, request.user.id, input.platform, input.vendor, sandbox],
     );
     return { ok: true };
   });

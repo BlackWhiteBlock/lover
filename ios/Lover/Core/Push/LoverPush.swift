@@ -6,18 +6,25 @@ import UserNotifications
 enum LoverPush {
     static var onToken: ((String) -> Void)?
     private static let defaultsKey = "lover.push.registrationId"
+    private static let sandboxKey = "lover.push.sandbox"
 
     static func savedId() -> String {
-        UserDefaults.standard.string(forKey: defaultsKey) ?? ""
+        guard let savedSandbox = UserDefaults.standard.object(forKey: sandboxKey) as? Bool,
+              savedSandbox == sandbox else {
+            return ""
+        }
+        return UserDefaults.standard.string(forKey: defaultsKey) ?? ""
     }
 
     static func save(_ token: String) {
         guard !token.isEmpty else { return }
         UserDefaults.standard.set(token, forKey: defaultsKey)
+        UserDefaults.standard.set(sandbox, forKey: sandboxKey)
     }
 
     static func clear() {
         UserDefaults.standard.removeObject(forKey: defaultsKey)
+        UserDefaults.standard.removeObject(forKey: sandboxKey)
     }
 
     /// 调试包走 APNs 沙盒，正式包走生产。服务端按这个标记选地址。

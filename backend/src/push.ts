@@ -39,7 +39,7 @@ async function sendOne(context: AppContext, device: DeviceRow, title: string, al
   try {
     switch (device.vendor) {
       case 'apns':
-        await sendApns(context.config, token, device.sandbox, title, alert);
+        await sendApns(context, token, device.sandbox, title, alert);
         break;
       case 'huawei':
         await sendHuawei(context.config, token, title, alert);
@@ -67,10 +67,13 @@ async function sendOne(context: AppContext, device: DeviceRow, title: string, al
   }
 }
 
-async function sendApns(config: Config, token: string, sandbox: boolean, title: string, alert: string) {
-  const { teamId, keyId, bundleId, privateKey, useSandbox } = config.push.apns;
-  if (!teamId || !keyId || !privateKey) return;
-  const host = (sandbox || useSandbox) ? 'https://api.sandbox.push.apple.com' : 'https://api.push.apple.com';
+async function sendApns(context: AppContext, token: string, sandbox: boolean, title: string, alert: string) {
+  const { teamId, keyId, bundleId, privateKey } = context.config.push.apns;
+  if (!teamId || !keyId || !privateKey) {
+    console.error('push apns missing credentials');
+    return;
+  }
+  const host = sandbox ? 'https://api.sandbox.push.apple.com' : 'https://api.push.apple.com';
   const authorization = apnsJwt(teamId, keyId, privateKey);
   const body = JSON.stringify({
     aps: {
@@ -80,8 +83,12 @@ async function sendApns(config: Config, token: string, sandbox: boolean, title: 
     },
   });
   const response = await postApns(host, token, authorization, bundleId, body);
-  if (response.status === 410) {
-    console.error(`push apns 410 token expired`);
+  if (response.status === 410 || (response.status === 400 && response.text.includes('BadDeviceToken'))) {
+    console.error(`push apns ${response.status} removing stale token ${response.text.slice(0, 120)}`);
+    await context.db.query(
+      `delete from push_devices where registration_id = $1 and vendor = 'apns'`,
+      [token],
+    ).catch(() => {});
     return;
   }
   if (response.status !== 200) {
