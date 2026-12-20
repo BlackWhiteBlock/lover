@@ -1278,6 +1278,8 @@ struct ProfilePage: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }
