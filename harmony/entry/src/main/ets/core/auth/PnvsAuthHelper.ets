@@ -247,22 +247,21 @@ export class PnvsAuthHelper {
       top: { anchor: '__container__', align: VerticalAlign.Top },
     }
 
-    // 协议复选框
+    // 协议复选框紧跟在一键登录按钮下方，不贴卡片底部
     config.privacyCbWidth = 18
     config.privacyCbHeight = 18
-    config.privacyCbMargin = { left: 24, bottom: 28 }
+    config.privacyCbMargin = { left: 24, top: 16 }
     config.privacyCbIsOn = false
     config.privacyCbSelectColor = BUTTON_COLOR
     config.privacyCbTipText = '请先勾选同意协议'
     config.privacyCbAlignRuleOption = {
       left: { anchor: '__container__', align: HorizontalAlign.Start },
-      bottom: { anchor: '__container__', align: VerticalAlign.Bottom },
+      top: { anchor: 'loginBtn', align: VerticalAlign.Bottom },
     }
 
-    // 协议栏：距底 28
-    config.privacyMargin = { left: 48, right: 24, bottom: 28 }
+    config.privacyMargin = { left: 48, right: 24 }
     config.privacyAlignRuleOption = {
-      middle: { anchor: '__container__', align: HorizontalAlign.Center },
+      left: { anchor: '__container__', align: HorizontalAlign.Start },
       top: { anchor: 'clause_checkBox', align: VerticalAlign.Top },
     }
     config.privacyFontSize = 12
@@ -285,13 +284,20 @@ export class PnvsAuthHelper {
     config.privacyAlertAutoCancel = true
     config.privacyAlertAlignment = DialogAlignment.Center
     config.privacyAlertWidth = 300
-    config.privacyAlertHeight = 260
+    config.privacyAlertHeight = 228
     config.privacyAlertMaskColor = '#73000000'
     config.privacyAlertBackgroundColor = CARD_COLOR
     config.privacyAlertBorderRadius = 20
     config.privacyAlertTitleText = '请阅读并同意以下条款'
     config.privacyAlertTitleFontColor = INK_COLOR
     config.privacyAlertTitleFontSize = 16
+    config.privacyAlertContentVisibility = Visibility.Visible
+    config.privacyAlertContentLineHeight = 20
+    config.privacyAlertContentMargin = { left: 20, top: 12, right: 20 }
+    config.privacyAlertContentAlignRuleOption = {
+      top: { anchor: 'prvacy_title', align: VerticalAlign.Bottom },
+      middle: { anchor: '__container__', align: HorizontalAlign.Center },
+    }
     config.privacyAlertSpanBeforeText = '我已阅读并同意'
     config.privacyAlertSpanBeforeFontSize = 13
     config.privacyAlertSpanBeforeFontColor = STONE_COLOR
@@ -306,12 +312,18 @@ export class PnvsAuthHelper {
     config.privacyAlertOperatorFontColor = BUTTON_COLOR
     config.privacyAlertOperatorFontSize = 13
     config.privacyAlertConfirmBtnText = '同意并登录'
+    config.privacyAlertConfirmBtnVisibility = Visibility.Visible
     config.privacyAlertConfirmBtnFontSize = 16
     config.privacyAlertConfirmBtnFontColor = Color.White
     config.privacyAlertConfirmBtnBackGroundColor = BUTTON_COLOR
     config.privacyAlertConfirmBtnBorder = 22
-    config.privacyAlertConfirmBtnWidth = '70%'
+    config.privacyAlertConfirmBtnWidth = 252
     config.privacyAlertConfirmBtnHeight = 44
+    config.privacyAlertConfirmBtnMargin = { bottom: 18 }
+    config.privacyAlertConfirmBtnAlignRuleOption = {
+      middle: { anchor: '__container__', align: HorizontalAlign.Center },
+      bottom: { anchor: '__container__', align: VerticalAlign.Bottom },
+    }
     config.privacyAlertCancelBtnText = '取消'
     config.privacyAlertCancelBtnFontColor = STONE_COLOR
     config.privacyAlertCancelBtnBackGroundColor = CARD_COLOR
