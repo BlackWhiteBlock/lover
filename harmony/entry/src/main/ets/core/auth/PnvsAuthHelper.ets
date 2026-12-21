@@ -284,7 +284,7 @@ export class PnvsAuthHelper {
     config.privacyAlertAutoCancel = true
     config.privacyAlertAlignment = DialogAlignment.Center
     config.privacyAlertWidth = 300
-    config.privacyAlertHeight = 228
+    config.privacyAlertHeight = 268
     config.privacyAlertMaskColor = '#73000000'
     config.privacyAlertBackgroundColor = CARD_COLOR
     config.privacyAlertBorderRadius = 20
@@ -317,18 +317,19 @@ export class PnvsAuthHelper {
     config.privacyAlertConfirmBtnFontColor = Color.White
     config.privacyAlertConfirmBtnBackGroundColor = BUTTON_COLOR
     config.privacyAlertConfirmBtnBorder = 22
-    config.privacyAlertConfirmBtnWidth = 252
+    config.privacyAlertConfirmBtnWidth = '80%'
     config.privacyAlertConfirmBtnHeight = 44
-    config.privacyAlertConfirmBtnMargin = { bottom: 18 }
+    // 按钮行高度是自适应的，贴底会把按钮挤出确认框。按 SDK 默认在这一行里垂直居中。
+    config.privacyAlertConfirmBtnMargin = { top: 8, bottom: 16 }
     config.privacyAlertConfirmBtnAlignRuleOption = {
       middle: { anchor: '__container__', align: HorizontalAlign.Center },
-      bottom: { anchor: '__container__', align: VerticalAlign.Bottom },
+      center: { anchor: '__container__', align: VerticalAlign.Center },
     }
     config.privacyAlertCancelBtnText = '取消'
     config.privacyAlertCancelBtnFontColor = STONE_COLOR
     config.privacyAlertCancelBtnBackGroundColor = CARD_COLOR
     config.privacyAlertCancelBtnBorderColor = CARD_COLOR
-    config.privacyAlertCancelBtnVisibility = Visibility.Hidden
+    config.privacyAlertCancelBtnVisibility = Visibility.None
 
     return config
   }
