@@ -13,10 +13,10 @@ export function isReviewPhone(value: string) {
   return canonicalPhone(value) === REVIEW_PHONE;
 }
 
-/** 已绑定的审核号，以及单身演示号，都可以用固定验证码登录。 */
+/** 已绑定的审核号、其伴侣号，以及单身演示号，都可以用固定验证码登录。 */
 export function isFixedCodePhone(value: string) {
   const phone = canonicalPhone(value);
-  return phone === REVIEW_PHONE || phone === REVIEW_SOLO_PHONE;
+  return phone === REVIEW_PHONE || phone === REVIEW_PARTNER_PHONE || phone === REVIEW_SOLO_PHONE;
 }
 
 export function isReviewCode(phone: string, code: string) {

@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { AppContext } from '../types.js';
-import { REVIEW_PHONE, REVIEW_SOLO_PHONE } from '../review-account.js';
+import { REVIEW_PARTNER_PHONE, REVIEW_PHONE, REVIEW_SOLO_PHONE } from '../review-account.js';
 import { reviewLoginEnabled } from '../review-login.js';
 
 const saveSchema = z.object({
@@ -15,7 +15,7 @@ export function registerReviewLoginAdmin(
 ) {
   app.get('/api/admin/review-login', adminAuth, async () => ({
     enabled: await reviewLoginEnabled(context.db),
-    phone: `${REVIEW_PHONE}、${REVIEW_SOLO_PHONE}`,
+    phone: `${REVIEW_PHONE}、${REVIEW_PARTNER_PHONE}、${REVIEW_SOLO_PHONE}`,
   }));
 
   app.post('/api/admin/review-login', adminAuth, async (request) => {
@@ -27,6 +27,6 @@ export function registerReviewLoginAdmin(
        set enabled = excluded.enabled, updated_at = now()`,
       [input.enabled],
     );
-    return { enabled: input.enabled, phone: `${REVIEW_PHONE}、${REVIEW_SOLO_PHONE}` };
+    return { enabled: input.enabled, phone: `${REVIEW_PHONE}、${REVIEW_PARTNER_PHONE}、${REVIEW_SOLO_PHONE}` };
   });
 }
