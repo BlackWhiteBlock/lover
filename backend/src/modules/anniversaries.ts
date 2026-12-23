@@ -19,6 +19,18 @@ const inputSchema = z.object({
 const updateSchema = inputSchema.partial().strict().refine((value) => Object.keys(value).length > 0);
 const idSchema = z.object({ id: z.string().uuid() }).strict();
 
+export function mergeAnniversaryUpdate(
+  current: Record<string, unknown>,
+  input: z.infer<typeof updateSchema>,
+) {
+  return inputSchema.parse({
+    title: input.title ?? current.title,
+    date: input.date ?? current.date,
+    type: input.type ?? current.type,
+    coverAssetId: input.coverAssetId !== undefined ? input.coverAssetId : current.coverAssetId,
+  });
+}
+
 export function registerAnniversaries(app: FastifyInstance, context: AppContext, auth: AuthHandler) {
   const { db } = context;
 
@@ -93,7 +105,7 @@ export function registerAnniversaries(app: FastifyInstance, context: AppContext,
     const input = updateSchema.parse(request.body);
     const current = await find(context, spaceIds, id);
     if (!current) throw notFound('纪念日不存在');
-    const merged = inputSchema.parse({ ...current, ...input });
+    const merged = mergeAnniversaryUpdate(current, input);
     await assertCover(context, String(current.space_id ?? spaceIds[0]), merged.coverAssetId);
     const result = await db.query(
       `update anniversaries set title = $3, date = $4, type = $5, cover_asset_id = $6, updated_at = now()
